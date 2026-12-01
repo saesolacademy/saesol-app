@@ -416,3 +416,9 @@ table.match select, table.match input[type=month], table.match input[type=text] 
 .seg button.on[data-hv='○'] { background: var(--lime); color: var(--ink); font-weight: 700; }
 .seg button.on[data-hv='△'] { background: var(--orange); color: #fff; font-weight: 700; }
 .seg button.on[data-hv='×'] { background: var(--red); color: #fff; font-weight: 700; }
+.linkbtn { background: none; border: 0; color: #3f7d12; cursor: pointer; padding: 4px 0; text-decoration: underline; }
+.istu { padding: 12px 14px; }
+.iline { gap: 6px; margin-top: 6px; flex-wrap: nowrap; }
+.iline select, .iline input { padding: 8px 10px; }
+.ichk { background: #fff; border: 1px dashed var(--line); border-radius: 10px; padding: 8px 10px; margin-top: 8px; }
+@media (max-width: 640px) { .iline { display: grid; grid-template-columns: 1fr auto; } .iline select { grid-column: 1 / -1; width: 100% !important; } .iline input { min-width: 0 !important; } }

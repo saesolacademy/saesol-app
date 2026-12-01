@@ -163,6 +163,8 @@ export const SCHEMA = [
     note TEXT,
     hw TEXT,
     achieve TEXT,
+    progress TEXT,
+    hw_items TEXT,
     PRIMARY KEY (log_id, student_id)
   )`,
   // 학생별 할인 (항목과 금액은 설정의 discount_items)
@@ -470,6 +472,9 @@ export const TEACHER_VIEW_LABELS = {
 
 const MIGRATIONS = [
   'ALTER TABLE courses ADD COLUMN log_tracks TEXT',
+  'ALTER TABLE courses ADD COLUMN log_indiv TEXT',
+  'ALTER TABLE class_log_notes ADD COLUMN progress TEXT',
+  'ALTER TABLE class_log_notes ADD COLUMN hw_items TEXT',
   'ALTER TABLE class_logs ADD COLUMN lessons TEXT',
   'ALTER TABLE class_logs ADD COLUMN homework_items TEXT',
   'ALTER TABLE class_logs ADD COLUMN class_mood TEXT',
