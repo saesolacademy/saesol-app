@@ -221,6 +221,8 @@
     { group: '기본 정보', items: [['students', '🎒', '학생 명부'], ['books', '📚', '교재 관리'], ['courses', '🗂️', '반 학생 넣기', 'manager']] },
   ];
 
+  // 감독 계정이 볼 수 있는 화면: 대시보드 · 출결 · 단어시험 채점 · 문자 발송 기록 · 학생 명부(제한)
+  const MANAGER_PAGES = ['', 'attendance', 'word', 'messages', 'students', 'books', 'courses', 'me'];
   // 채점 전용 앱(/score): 메뉴 없이 채점 화면만
   const SCORE = window.APP_MODE === 'score';
   function renderScoreShell() {
@@ -242,10 +244,10 @@
         <aside class="side">
           <div class="brand"><div class="brand-mark">${h(state.academy.slice(0, 1))}</div><div><div class="brand-name">${h(state.academy)}</div><div class="brand-sub">새솔 ALL IN ONE</div></div></div>
           <nav class="nav">
-            ${NAV.filter((g) => !g.owner || me.role === 'owner').map((g) => `
+            ${NAV.filter((g) => (!g.owner || me.role === 'owner') && (!isManager() || g.items.some((it) => MANAGER_PAGES.includes(it[0])))).map((g) => `
               <div class="nav-group ${g.owner ? 'owner' : ''}">
                 ${g.group ? `<div class="nav-title">${g.owner ? '☆ ' : ''}${h(g.group)}</div>` : ''}
-                ${g.items.filter((it) => it[3] !== 'manager' || isManager()).map(([k, ico, label]) => `<a href="#/${k}" data-nav="${k}"><span class="ico">${ico}</span>${h(label)}</a>`).join('')}
+                ${g.items.filter((it) => (it[3] !== 'manager' || isManager()) && (!isManager() || MANAGER_PAGES.includes(it[0]))).map(([k, ico, label]) => `<a href="#/${k}" data-nav="${k}"><span class="ico">${ico}</span>${h(isManager() && k === 'attendance' ? '출결' : label)}</a>`).join('')}
               </div>`).join('')}
           </nav>
           <div class="side-foot">
@@ -282,7 +284,7 @@
     if (!SCORE) $('#shell').classList.remove('menu-open');
     const main = $('#main');
     const page = PAGES[key];
-    if (!page || (page.owner && !isOwner()) || (page.allow && !page.allow())) {
+    if (!page || (page.owner && !isOwner()) || (page.allow && !page.allow()) || (isManager() && !MANAGER_PAGES.includes(key))) {
       main.innerHTML = errBox('없는 화면이에요');
       return;
     }
@@ -347,9 +349,15 @@
     $$('[data-rqtab]', box).forEach((b) => (b.onclick = () => { state.reqTab = b.dataset.rqtab; redraw(); }));
     $('#rqNew', box).onclick = () => modal({
       title: isOwner() ? '선생님께 요청 남기기' : '원장님께 요청 남기기',
-      body: `${isOwner() ? `<label class="field"><span>누구에게?</span><select name="to_id"><option value="">모든 선생님</option>${rq.people.map((p) => `<option value="${p.id}">${h(p.name)}${p.staff_role === 'manager' ? ' (감독)' : ''}</option>`).join('')}</select></label>` : ''}
+      body: `${isOwner() ? `<div class="field"><span>누구에게? <span class="small muted">(여러 명 골라도 돼요 · 아무도 안 고르면 모든 선생님)</span></span>
+          <div class="chips mt-s">${rq.people.map((p) => `<label class="pick"><input type="checkbox" class="rqto" value="${p.id}" hidden>${h(p.name)}${p.staff_role === 'manager' ? ' (감독)' : ''}</label>`).join('')}</div></div>` : ''}
         <label class="field"><span>요청 내용</span><textarea name="content" required placeholder="${isOwner() ? '예: 이번 주 금요일까지 중2 시험 범위 정리해 주세요' : '예: 3층 교실 프린터 토너가 떨어졌어요'}"></textarea></label>`,
-      onSubmit: async (d) => { await api('POST', '/api/requests', d); state.reqTab = 'sent'; toast('요청을 남겼어요'); redraw(); },
+      onOpen: (f) => $$('.rqto', f).forEach((c) => (c.onchange = () => c.parentElement.classList.toggle('on', c.checked))),
+      onSubmit: async (d, f) => {
+        const ids = $$('.rqto:checked', f).map((c) => Number(c.value));
+        const r = await api('POST', '/api/requests', { content: d.content, ...(ids.length ? { to_ids: ids } : {}) });
+        state.reqTab = 'sent'; toast(ids.length > 1 ? `${ids.length}명에게 요청을 남겼어요` : '요청을 남겼어요'); redraw();
+      },
     });
     $$('[data-rqsave]', box).forEach((b) => (b.onclick = async () => {
       const it = b.closest('.req-item');
@@ -455,12 +463,16 @@
     const reports = d.reports || [];
     const checkedNew = d.mine.filter((t) => t.done && t.done.report_status === 'checked' && t.done.checked_at && t.done_date === d.date);
     const sec = owner ? await api('GET', '/api/security/alerts').catch(() => ({ count: 0, events: [] })) : { count: 0, events: [] };
+    const rf = await api('GET', '/api/risks/flags').catch(() => ({ flags: [] }));
     const rq = await api('GET', '/api/requests').catch(() => ({ received: [], sent: [], people: [], statuses: [] }));
     const hwp = await api('GET', '/api/hwchecks/pending').catch(() => ({ open: [], unchecked: [] }));
     const rts = await api('GET', '/api/word/retests').then((r) => r.retests.filter((t) => t.retest_at && t.retest_at.slice(0, 10) <= d.date)).catch(() => []);
     box.innerHTML = `
       ${sec.count ? `<div class="banner" style="background:#fde3e1;border-color:#f3b0aa;color:#7a1a12;margin-bottom:14px">🚨 <b>보안 알림 ${sec.count}건</b> — ${sec.events.slice(0, 3).map((e) => `${prettyTime(e.created_at)} ${h(e.kind)} (${h(e.device)})`).join(' · ')}
         <div class="small" style="margin-top:4px">원장님이 아니라면 <b>내 정보에서 로그인 비밀번호</b>와 <b>매출 비밀번호</b>를 바로 바꿔 주세요. <button class="btn sm" id="secSeen" style="margin-left:6px">확인했어요</button></div></div>` : ''}
+      ${rf.flags.length ? `<div class="card riskboard" style="margin-bottom:14px"><div class="row"><h2 style="margin:0">🚨 이탈 신호 <span class="red-t">${rf.flags.length}건</span></h2><span class="small muted">해지할 때까지 계속 떠 있어요</span><span class="space"></span><a class="btn sm" href="#/risks">전체 보기</a></div>
+        ${rf.flags.map((x) => `<div class="hw-stu"><div class="row" style="gap:8px">${sAvatar({ id: x.student_id, name: x.student_name, photo_v: x.photo_v }, 28)}<b><a href="#/students/${x.student_id}">${h(x.student_name)}</a></b>${x.subjects ? x.subjects.split(', ').map((sb) => `<span class="chip red">${h(sb)}</span>`).join('') : '<span class="chip red">전체</span>'}<span class="small muted">${h(x.created_by_name || '')} 표시 · ${prettyTime(x.created_at)}</span><span class="space"></span><button class="btn sm danger-ghost" data-rfres="${x.id}">🔓 해지</button></div>
+          <div style="margin:4px 0 0 36px">${h(x.reason)}</div><div class="small muted" style="margin-left:36px">수강: ${h(x.courses || '-')}</div></div>`).join('')}</div>` : ''}
       ${hwp.open.length || hwp.unchecked.length ? hwBoard(hwp) : ''}
       ${rts.length ? `<div class="card" style="margin-bottom:14px"><div class="row"><h2 style="margin:0">🔤 오늘 영어 재시험 ${rts.length}명</h2><span class="space"></span><a class="btn sm" href="#/word">재시험 일정 전체 보기</a></div>${retestBoard(rts, true)}</div>` : ''}
       ${reports.length ? `<div class="banner warn">📨 <b>보고 도착 ${reports.length}건</b> — 아래 "보고 도착"에서 확인해 주세요</div>` : ''}
@@ -485,6 +497,11 @@
     wireReqBoard(box, rq, draw);
     $$('[data-rgo]', box).forEach((b) => (b.onclick = () => (location.hash = `#/word?date=${todayStr()}&course=${b.dataset.course}&re=${b.dataset.rgo}`)));
     wireHwBoard(box, draw);
+    $$('[data-rfres]', box).forEach((b) => (b.onclick = () => modal({
+      title: '이탈 신호 해지', submitText: '해지',
+      body: `<label class="field"><span>어떻게 해결됐나요? (선택)</span><textarea name="resolution" placeholder="예: 상담 후 계속 다니기로 함"></textarea></label>`,
+      onSubmit: async (d) => { await api('PATCH', `/api/risks/${b.dataset.rfres}`, d); toast('이탈 신호를 해지했어요'); draw(); },
+    })));
     if ($('#secSeen', box)) $('#secSeen', box).onclick = async () => { await api('POST', '/api/security/alerts/seen'); draw(); };
     $('#tdMine', box).onclick = () => taskModal(null, 'personal', [], draw);
     $('#tdMineMng', box).onclick = () => taskManageModal('personal', draw);
@@ -508,6 +525,35 @@
     }));
   }
 
+
+  // ───────── 수강 강좌 수 표 (원장 대시보드·매출 화면) ─────────
+  function countCardHtml(cc, id) {
+    if (!cc) return '';
+    const sj = cc.subjects;
+    return `<div class="card mt" id="${id}">
+      <div class="row"><h2 style="margin:0">📚 수강 강좌 수 <span class="chip green" style="vertical-align:middle">총 ${cc.total}강좌 · ${cc.students}명</span></h2><span class="space"></span><button class="btn sm" data-ccex>빼는 반 고르기</button></div>
+      <div class="table-wrap mt"><table class="list cc-table" id="${id}Tbl"><thead><tr><th>구분</th>${sj.map((x) => `<th>${x}</th>`).join('')}<th>합계</th><th>학생 수</th></tr></thead><tbody>
+        ${cc.table.map((r) => `<tr><td><b>${r.level}</b></td>${sj.map((x) => `<td>${r[x] || 0}</td>`).join('')}<td><b>${r.합계}</b></td><td>${r.students}명</td></tr>`).join('')}
+        <tr style="background:#eef6e3"><td><b>합계</b></td>${sj.map((x) => `<td><b>${cc.col[x] || 0}</b></td>`).join('')}<td><b>${cc.total}</b></td><td><b>${cc.students}명</b></td></tr>
+      </tbody></table></div>
+      <div class="small muted mt">재원생이 듣는 반을 한 명·한 반씩 셌어요 (예: 한 학생이 영어·수학을 들으면 2강좌). 초·중·고는 학생 학년으로 나눠요.
+        ${cc.excluded.length ? `<br>🚫 세지 않는 반: <b>${cc.excluded.map((c) => `${h(c.name)} (${c.n}명)`).join(', ')}</b>` : ''}</div>
+    </div>`;
+  }
+  function wireCountCard(root, cc, save, rerender) {
+    const b = root && $('[data-ccex]', root);
+    if (!b) return;
+    b.onclick = () => modal({
+      title: '강좌 수에서 뺄 반 고르기', submitText: '저장',
+      body: `<p class="small muted">체크한 반의 학생은 강좌 수에 넣지 않아요. (매출 계산에는 영향이 없어요)</p>
+        <div style="max-height:50vh;overflow:auto">${cc.courses.map((c) => `<label class="row" style="padding:6px 2px;border-bottom:1px solid var(--line);gap:8px"><input type="checkbox" name="ex" value="${c.id}" ${c.off ? 'checked' : ''} style="width:auto"><b>${h(c.name)}</b><span class="small muted">${h(c.subject)} · ${c.n}명</span></label>`).join('') || '<div class="empty">운영 중인 반이 없어요</div>'}</div>`,
+      onSubmit: async (f, form) => {
+        const ids = $$('input[name=ex]:checked', form).map((x) => Number(x.value));
+        const r = await save(ids);
+        toast('저장했어요'); rerender(r);
+      },
+    });
+  }
   async function pageDashboard(el) {
     const d = await api('GET', '/api/dashboard');
     const s = d.stats;
@@ -515,7 +561,8 @@
     const [y, m, dd] = d.today.split('-');
     const alertTxt = s.today_alerts.length ? s.today_alerts.map((a) => `${a.status} ${a.n}`).join(' · ') : '지각·결석 없음';
     const checked = s.today_courses.filter((c) => c.checked_count > 0).length;
-    const ml = d.missing_logs || [];
+    const MG = isManager();
+    const ml = MG ? [] : d.missing_logs || [];
     el.innerHTML = `
       ${ml.length ? `<div class="banner warn">📘 <b>아직 안 쓴 수업 일지 ${ml.length}개</b> — ${ml.slice(0, 3).map((m) => `<a href="#/attendance?date=${m.date}&course=${m.course_id}">${prettyDate(m.date)} ${h(m.course_name)}${isOwner() || isManager() ? ` (${h(m.teacher_name || '')})` : ''}</a>`).join(', ')}${ml.length > 3 ? ` 외 ${ml.length - 3}개` : ''} <a href="#/logs" class="space-l">모아 보기 →</a></div>` : ''}
       ${d.send_mode === 'preview' ? `<div class="banner info">🔔 지금은 <b>미리보기 모드</b>예요. 문자가 실제로 나가지 않고 발송 기록에만 남아요.${isOwner() ? ' <a href="#/settings">설정에서 바꾸기</a>' : ''}</div>` : ''}
@@ -527,7 +574,7 @@
 
       <div id="todo" class="mt"></div>
 
-      ${d.periods.length ? `<div class="grid g3 mt">${d.periods.map((p) => `
+      ${d.periods.length && !MG ? `<div class="grid g3 mt">${d.periods.map((p) => `
         <a class="card dcard ${p.phase}" href="#/feedback?period=${p.id}">
           <div>
             <div class="t">📝 ${h(p.title)}</div>
@@ -537,12 +584,13 @@
           <div class="dbadge"><small>${h(p.badge)}</small><b>${h(p.dday)}</b></div>
         </a>`).join('')}</div>` : ''}
 
-      <div class="grid g4 mt">
-        <div class="card stat"><div class="label">🎒 재원생</div><div class="num">${s.students}<small>명</small></div><div class="sub">이번 달 신규 ${s.new_this_month}명</div></div>
+      <div class="grid ${s.count_hidden ? 'g3' : 'g4'} mt">
+        ${s.count_hidden ? '' : `<div class="card stat"><div class="label">🎒 재원생</div><div class="num">${s.students}<small>명</small></div><div class="sub">이번 달 신규 ${s.new_this_month}명</div></div>`}
         <a class="card stat" href="#/attendance" style="text-decoration:none"><div class="label">📅 오늘 수업</div><div class="num">${s.today_courses.length}<small>개</small></div><div class="sub">출결 완료 ${checked} · 남음 ${s.today_courses.length - checked}</div></a>
         <a class="card stat ${s.today_alerts.length ? 'warn' : ''}" href="#/attendance" style="text-decoration:none"><div class="label">🔔 오늘 출결 알림</div><div class="num">${s.today_alerts.reduce((a, b) => a + b.n, 0)}<small>건</small></div><div class="sub">${h(alertTxt)}</div></a>
-        <a class="card stat ${s.risk_high ? 'warn' : ''}" href="#/risks" style="text-decoration:none"><div class="label">🚨 이탈 신호</div><div class="num">${s.risk_total}<small>명</small></div><div class="sub">높음 ${s.risk_high} · 상담 후속 ${s.consult_pending}건</div></a>
+        ${MG ? '' : `<a class="card stat ${s.risk_high ? 'warn' : ''}" href="#/risks" style="text-decoration:none"><div class="label">🚨 이탈 신호</div><div class="num">${s.risk_total}<small>명</small></div><div class="sub">높음 ${s.risk_high} · 상담 후속 ${s.consult_pending}건</div></a>`}
       </div>
+      ${d.course_count ? countCardHtml(d.course_count, 'ccDash') : ''}
 
       <div class="grid g2 mt">
         <div class="card">
@@ -554,7 +602,7 @@
               <td style="text-align:right">${c.checked_count ? `<span class="chip green">출결 ${c.checked_count}/${c.student_count}</span>` : '<span class="btn sm">출결하기</span>'}</td>
             </tr>`).join('')}</tbody></table>` : '<div class="empty">오늘은 수업이 없어요</div>'}
         </div>
-        <div class="card">
+        <div class="card" ${MG ? 'hidden' : ''}>
           <h2>살펴볼 학생</h2>
           ${d.risks.length ? d.risks.map((r) => `
             <div class="item"><div class="row"><a class="title" href="#/students/${r.id}">${h(r.name)}</a><span class="small muted">${h(r.school || '')} ${h(r.grade || '')}</span><span class="space"></span>${statusChip(r.level)}</div>
@@ -563,6 +611,9 @@
         </div>
       </div>`;
     $$('[data-go]', el).forEach((tr) => (tr.onclick = () => (location.hash = tr.dataset.go)));
+    if (d.course_count) {
+      wireCountCard($('#ccDash', el), d.course_count, (ids) => api('PUT', '/api/course-count/exclude', { ids }), () => router());
+    }
     renderTodo($('#todo', el)).catch((e) => ($('#todo', el).innerHTML = `<div class="card small muted">할 일을 불러오지 못했어요: ${h(e.message)}</div>`));
   }
 
@@ -594,7 +645,7 @@
     if ($('#other')) $('#other').onchange = (e) => e.target.value && go(e.target.value);
     if (courseId) {
       await renderSheet($('#sheet'), courseId, date);
-      await renderLog($('#logbox'), courseId, date);
+      if (!isManager()) await renderLog($('#logbox'), courseId, date); // 감독은 출결만 (수업 일지는 안 보여요)
     }
   }
 
@@ -1736,17 +1787,17 @@
               <button class="btn sm" data-consult="${r.id}">💬 상담 기록</button></div>
             <ul class="reasons">${r.reasons.map((x) => `<li>${h(x)}</li>`).join('')}</ul>
             <div class="row small muted" style="margin-top:6px">마지막 상담: ${r.last_consult ? prettyDate(r.last_consult) : '없음'}
-              ${r.flags.map((f) => `<button class="btn sm" data-resolve="${f.id}">"${h(f.reason.slice(0, 14))}" 해결됨</button>`).join('')}</div>
+              ${r.flags.map((f) => `<button class="btn sm danger-ghost" data-resolve="${f.id}">🔓 "${h(f.reason.slice(0, 14))}" 해지</button>`).join('')}</div>
           </div>`).join('') : '<div class="empty">지금은 이탈 신호가 있는 학생이 없어요 🙂</div>'}
       </div>
       <div class="small muted mt">자동 기준: 최근 2번 연속 결석 / 30일 결석 2번 이상 / 30일 지각·조퇴 3번 이상. "높음"은 연속 결석, 결석 3번 이상, 또는 직접 표시한 경우예요.</div>`;
     $('#add').onclick = () => flagModal();
     $$('[data-consult]', el).forEach((b) => (b.onclick = () => consultModal({ student_id: Number(b.dataset.consult) })));
     $$('[data-resolve]', el).forEach((b) => (b.onclick = () => modal({
-      title: '해결됨으로 표시',
+      title: '이탈 신호 해지',
       body: `<label class="field"><span>어떻게 해결됐나요? (선택)</span><textarea name="resolution" placeholder="예: 상담 후 계속 다니기로 함"></textarea></label>`,
-      submitText: '해결됨',
-      onSubmit: async (d) => { await api('PATCH', `/api/risks/${b.dataset.resolve}`, d); toast('해결됨으로 바꿨어요'); reload(); },
+      submitText: '해지',
+      onSubmit: async (d) => { await api('PATCH', `/api/risks/${b.dataset.resolve}`, d); toast('이탈 신호를 해지했어요'); reload(); },
     })));
   }
 
@@ -1756,12 +1807,47 @@
   }
 
   async function flagModal(studentId) {
-    const opts = await studentOptions(studentId);
+    const { students } = await api('GET', '/api/students?status=재원');
+    // 수강 과목: "영어 초등영어A, 수학 초등수학A" → [{subject, course}]
+    const coursesOf = (st) => String(st.courses || '').split(', ').filter(Boolean).map((x) => { const i = x.indexOf(' '); return { subject: x.slice(0, i), course: x.slice(i + 1) }; });
+    let picked = students.find((x) => x.id === studentId) || null;
     modal({
-      title: '이탈 신호 직접 표시',
-      body: `<label class="field"><span>학생</span><select name="student_id" required><option value="">고르세요</option>${opts}</select></label>
-             <label class="field"><span>걱정되는 이유</span><textarea name="reason" required placeholder="예: 학부모님이 다른 학원 알아보는 중"></textarea></label>`,
-      onSubmit: async (d) => { await api('POST', '/api/risks', d); toast('표시했어요'); reload(); },
+      title: '🚨 이탈 신호 직접 표시',
+      body: `<div class="field"><span>학생 이름</span>
+          <input type="search" id="fq" placeholder="이름을 입력하세요 (예: 김민)" autocomplete="off" value="${h(picked ? picked.name : '')}">
+          <div id="fsug" class="suggest"></div></div>
+        <div id="fpick"></div>
+        <label class="field"><span>걱정되는 이유</span><textarea name="reason" required placeholder="예: 학부모님이 다른 학원 알아보는 중"></textarea></label>
+        <div class="small muted">표시하면 이 학생이 듣는 <b>모든 반 선생님</b>과 원장님 대시보드에 알림이 떠요. 원장님이나 선생님이 <b>해지</b>할 때까지 계속 떠 있어요.</div>`,
+      onOpen: (f) => {
+        const drawPick = () => {
+          if (!picked) { $('#fpick', f).innerHTML = ''; return; }
+          const cs = coursesOf(picked);
+          const subs = [...new Set(cs.map((c) => c.subject))];
+          $('#fpick', f).innerHTML = `<div class="lesson-card"><div class="row">${sAvatar(picked, 30)}<b>${h(picked.name)}</b><span class="small muted">${h(picked.school || '')} ${h(picked.grade || '')}</span><span class="space"></span><button type="button" class="btn sm" id="funpick">다른 학생</button></div>
+            ${subs.length ? `<div class="small muted mt-s">어떤 과목 때문인가요? (여러 개 골라도 돼요 · 안 고르면 전체)</div>
+            <div class="chips mt-s">${subs.map((sb) => `<label class="pick"><input type="checkbox" class="fsub" value="${h(sb)}" hidden>${h(sb)} <span class="small muted">${h(cs.filter((c) => c.subject === sb).map((c) => c.course).join(', '))}</span></label>`).join('')}</div>` : '<div class="small muted mt-s">아직 반에 들어가 있지 않은 학생이에요</div>'}</div>`;
+          $$('.fsub', f).forEach((c) => (c.onchange = () => c.parentElement.classList.toggle('on', c.checked)));
+          $('#funpick', f).onclick = () => { picked = null; $('#fq', f).value = ''; drawPick(); $('#fq', f).focus(); };
+        };
+        const sug = () => {
+          const qv = $('#fq', f).value.trim();
+          if (!qv || (picked && picked.name === qv)) { $('#fsug', f).innerHTML = ''; return; }
+          const hits = students.filter((x) => x.name.includes(qv) || (x.school || '').includes(qv)).slice(0, 8);
+          $('#fsug', f).innerHTML = hits.map((x) => `<button type="button" class="sug" data-fs="${x.id}">${sAvatar(x, 24)}<b>${h(x.name)}</b><span class="small muted">${h(x.school || '')} ${h(x.grade || '')} · ${h(x.courses || '반 없음')}</span></button>`).join('') || '<div class="small muted" style="padding:6px">맞는 학생이 없어요</div>';
+          $$('[data-fs]', f).forEach((b) => (b.onclick = () => { picked = students.find((x) => x.id === Number(b.dataset.fs)); $('#fq', f).value = picked.name; $('#fsug', f).innerHTML = ''; drawPick(); $('textarea[name=reason]', f).focus(); }));
+        };
+        $('#fq', f).oninput = () => { if (picked && picked.name !== $('#fq', f).value.trim()) { picked = null; drawPick(); } sug(); };
+        $('#fq', f).onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); const b = $('[data-fs]', f); if (b) b.click(); } };
+        drawPick();
+        if (!picked) setTimeout(() => $('#fq', f).focus(), 50);
+      },
+      onSubmit: async (d, f) => {
+        if (!picked) throw new Error('학생 이름을 입력하고 목록에서 골라 주세요');
+        await api('POST', '/api/risks', { student_id: picked.id, reason: d.reason, subjects: $$('.fsub:checked', f).map((c) => c.value) });
+        toast(`${picked.name} 학생 이탈 신호를 표시했어요 · 수강하는 반 선생님들께 알림이 떠요`);
+        reload();
+      },
     });
   }
 
@@ -2141,6 +2227,8 @@
         <div class="small muted mt">💡 선생님 급여·수당은 아래 비용에서 <b>선생님을 골라</b> 넣어야 선생님별 순이익에 들어가요. 교재비는 선생님별로 나누지 않고 합계에만 들어가요.</div>
       </div>
 
+      ${countCardHtml(d.course_count, 'ccFin')}
+
       <div class="grid g2 mt">
         <div class="card">
           <div class="row"><h2 style="margin:0">🧾 ${mLabel} 비용 ${won(T.cost)}</h2><span class="space"></span><button class="btn sm" id="expCopy">지난달 비용 가져오기</button><button class="btn sm primary" id="expAdd">＋ 비용</button></div>
@@ -2158,12 +2246,14 @@
         </div>
       </div>`;
     $('#finMonth').onchange = (e) => (location.hash = `#/finance?month=${e.target.value}`);
+    wireCountCard($('#ccFin', el), d.course_count, (ids) => finApi('PUT', '/api/course-count/exclude', { ids }), () => router());
     $('#finLockBtn').onclick = () => { finLock(true); toast('잠갔어요'); };
     $('#finXls').onclick = () => downloadXlsx(`매출수익_${month}.xlsx`, [
       { name: '요약', rows: [['항목', '금액'], ['총매출(받은 돈)', T.revenue], ['교육비 청구', T.tuition_billed], ['교육비 받은 돈', T.tuition_received], ['교육비 미수', T.tuition_unpaid], ['교재 배부 금액', T.book_given], ['교재 배부 권수', T.book_qty], ['교재비 받은 돈', T.book_received], ['비용 합계', T.cost], ['선생님 비용', T.teacher_cost], ['공통 비용', T.common_cost], ['순이익', T.profit], ['이익률(%)', T.margin ?? '']] },
       { name: '선생님별', rows: [['선생님', '반 수', '학생 수', '청구 매출', '받은 매출', '미수', '매출 비중(%)', '선생님 비용', '순이익', '이익률(%)'], ...d.by_teacher.map((r) => [r.name, r.courses, r.students, r.billed, r.received, r.unpaid, r.share, r.cost, r.profit, r.margin ?? ''])] },
       { name: '비용', rows: [['항목', '선생님', '금액', '메모'], ...d.expenses.map((x) => [x.category, x.teacher_name || '공통', x.amount, x.memo || ''])] },
       { name: '6개월', rows: [['달', '매출', '비용', '순이익'], ...d.trend.map((t) => [t.month, t.revenue, t.cost, t.profit])] },
+      { name: '강좌 수', rows: [['구분', ...d.course_count.subjects, '합계', '학생 수'], ...d.course_count.table.map((r) => [r.level, ...d.course_count.subjects.map((x) => r[x] || 0), r.합계, r.students]), ['합계', ...d.course_count.subjects.map((x) => d.course_count.col[x] || 0), d.course_count.total, d.course_count.students], [], ['세지 않는 반', d.course_count.excluded.map((c) => c.name).join(', ')]] },
     ]);
     $('#expAdd').onclick = () => modal({
       title: `${mLabel} 비용 넣기`,
@@ -2438,6 +2528,7 @@
   async function pageStudent(el, id) {
     const d = await api('GET', `/api/students/${id}`);
     const s = d.student, v = d.view, own = isOwner(), edit = canEditStudents();
+    const LIM = !!d.limited; // 감독: 인적사항·연락처·출결·영단어·재시험만
     const tz = todayStr();
     const since30 = (() => { const t = new Date(); t.setDate(t.getDate() - 30); return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`; })();
     const att30 = d.attendance.filter((a) => a.date >= since30);
@@ -2508,7 +2599,20 @@
       (d.words || []).length && (() => { const w30 = d.words.filter((w) => w.date >= since30 && w.attempt === 1); const p = w30.filter((w) => w.passed).length; const re = d.words.filter((w) => w.date >= since30 && w.attempt > 1).length;
         return tile('🔤 단어시험 (30일)', w30.length ? `${Math.round((p / w30.length) * 100)}<small>% 통과</small>` : '-', `본시험 ${w30.length}번 · 재시험 ${re}번`, w30.length && p / w30.length < 0.7 ? 'warn' : ''); })(),
       tile('🚨 이탈 신호', openFlags.length ? `${openFlags.length}건` : '없음', openFlags.length ? h(openFlags[0].reason) : '걱정 표시 없음', openFlags.length ? 'warn' : ''),
-    ].filter(Boolean);
+    ].filter(Boolean).filter((t) => !LIM || /최근 30일 출석|단어시험/.test(t));
+
+    // 감독용: 출결 기록 · 영단어 결과 · 재시험 일정
+    const openRe = (d.words || []).filter((w) => !w.passed && !(d.words || []).some((x) => (x.parent_id || x.id) === (w.parent_id || w.id) && x.attempt > w.attempt));
+    const reLabel = (at) => { if (!at) return '날짜 정하는 중'; const [dd, t] = at.split(' '); if (!t) return `${prettyDate(dd)} 기타`; const [hh, mn] = t.split(':').map(Number); return `${prettyDate(dd)} ${hh < 12 ? '오전' : '오후'} ${hh % 12 || 12}시${mn ? ` ${mn}분` : ''}`; };
+    const limHtml = !LIM ? '' : `
+      <div class="grid g2 mt">
+        <div class="card"><h2>✅ 출결 기록 <span class="small muted">최근 180일</span></h2>
+          ${d.attendance.length ? `<div class="table-wrap"><table class="list"><thead><tr><th>날짜</th><th>반</th><th>출결</th><th>메모</th></tr></thead><tbody>${d.attendance.slice(0, 120).map((a) => `<tr><td style="white-space:nowrap">${prettyDate(a.date)}</td><td>${h(a.course_name || '')}</td><td>${statusChip(a.status)}</td><td class="small">${h(a.memo || '')}</td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">출결 기록이 없어요</div>'}</div>
+        <div class="card"><h2>🔤 재시험 일정</h2>
+          ${openRe.length ? openRe.map((w) => `<div class="s-item ${w.retest_at && w.retest_at.slice(0, 10) < tz ? 'bad' : ''}"><div class="s-main"><b>${h(w.book || '영단어')} ${h(w.range || '')}</b><div class="small muted">${h(w.course_name || '')} · ${w.score}/${w.total} ✗ · ${prettyDate(w.date)}${w.retest_memo ? ` · ${h(w.retest_memo)}` : ''}</div></div><div class="s-when">${h(reLabel(w.retest_at))}</div></div>`).join('') : '<div class="empty">재시험이 없어요</div>'}
+          <h2 class="mt">📝 영단어 결과</h2>
+          ${(d.words || []).length ? `<div class="table-wrap"><table class="list"><thead><tr><th>날짜</th><th>교재·범위</th><th>점수</th><th>결과</th></tr></thead><tbody>${d.words.slice(0, 60).map((w) => `<tr><td style="white-space:nowrap">${prettyDate(w.date)}</td><td>${h(w.book || '')} ${h(w.range || '')}</td><td>${w.score}/${w.total}</td><td>${w.passed ? '<span class="chip green">통과</span>' : '<span class="chip red">불통</span>'}${w.attempt > 1 ? ` <span class="small muted">${w.attempt - 1}차 재시험</span>` : ''}</td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">단어시험 기록이 없어요</div>'}</div>
+      </div>`;
 
     // ── 학습 기록: 성취도 누적(강사·날짜) / 숙제 30일 / 상담 누적
     const achList = (d.achieves || []).filter((x) => x.achieve || x.note || x.progress);
@@ -2562,8 +2666,7 @@
           <div class="muted">${h(s.school || '')} ${h(s.grade || '')}${v.birth && s.birth_date ? ` · ${ageOf(s.birth_date)}` : ''}${d.courses.length ? ` · ${d.courses.filter((c) => c.active).map((c) => h(c.subject)).join(', ')}` : ''}</div>
         </div>
         <div class="profile-actions no-print">
-          <button class="btn" id="consult">💬 상담 기록</button>
-          <button class="btn" id="flag">🚨 걱정 표시</button>
+          ${LIM ? '' : '<button class="btn" id="consult">💬 상담 기록</button><button class="btn" id="flag">🚨 걱정 표시</button>'}
           <button class="btn" onclick="window.print()">🖨️ 인쇄</button>
           ${isOwner() || isManager() ? '<button class="btn" id="appBtn">📱 새솔로그</button>' : ''}
           ${edit ? '<button class="btn primary" id="edit">인적사항 고치기</button>' : ''}
@@ -2572,7 +2675,8 @@
 
       <div class="glance mt">${tiles.join('')}</div>
 
-      <div class="card mt" id="recCard">
+      ${limHtml}
+      <div class="card mt" id="recCard" ${LIM ? 'hidden' : ''}>
         <div class="row"><h2 style="margin:0">학습 기록</h2><span class="space"></span>
           <div class="rtabs no-print">
             <button class="btn sm primary" data-rtab="ach">📈 성취도·메모 누적 ${achList.length}</button>
@@ -2615,7 +2719,7 @@
         </div>
       </div>
 
-      <div class="card mt">
+      <div class="card mt" ${LIM ? 'hidden' : ''}>
         <div class="row"><h2 style="margin:0">기록 타임라인 <span class="small muted">모든 선생님 기록 · 최근 것부터</span></h2></div>
         ${tl.length ? `
         <div class="tabs no-print mt">${['전체', ...types].map((t, i) => `<button class="btn sm ${i ? '' : 'primary'}" data-tltype="${i ? h(t) : ''}">${i ? ICON[t] + ' ' : ''}${h(t)} ${i ? tl.filter((x) => x.type === t).length : tl.length}</button>`).join('')}</div>
@@ -2640,7 +2744,7 @@
           <td style="text-align:right">${own || b.given_by === state.me.id ? `<button class="btn sm danger no-print" data-delbook="${b.id}">삭제</button>` : ''}</td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">교재 배부 기록이 없어요</div>'}
       </div>` : ''}
 
-      <div class="card mt no-print"><h2>최근 보낸 문자</h2>${d.messages.length ? `<table class="list"><tbody>${d.messages.map((m) => `<tr><td style="white-space:nowrap">${prettyTime(m.created_at)}</td><td>${h(m.kind)}</td><td class="small">${h(fmtPhone(m.to_phone) || '')}</td><td>${statusChip(m.status)}</td><td><details><summary class="small">${h(m.body.slice(0, 30))}…</summary><div class="preview">${h(m.body)}</div></details></td></tr>`).join('')}</tbody></table>` : '<div class="empty">보낸 문자가 없어요</div>'}</div>
+      <div class="card mt no-print" ${LIM ? 'hidden' : ''}><h2>최근 보낸 문자</h2>${d.messages.length ? `<table class="list"><tbody>${d.messages.map((m) => `<tr><td style="white-space:nowrap">${prettyTime(m.created_at)}</td><td>${h(m.kind)}</td><td class="small">${h(fmtPhone(m.to_phone) || '')}</td><td>${statusChip(m.status)}</td><td><details><summary class="small">${h(m.body.slice(0, 30))}…</summary><div class="preview">${h(m.body)}</div></details></td></tr>`).join('')}</tbody></table>` : '<div class="empty">보낸 문자가 없어요</div>'}</div>
       ${own ? '' : '<div class="small muted mt">🔒 원장님이 정한 범위의 정보만 보여요.</div>'}`;
 
     // 타임라인 고르기
@@ -2667,8 +2771,8 @@
       $$('#achBody tr', el).forEach((tr) => (tr.style.display = !b.dataset.ateach || tr.dataset.ateacher === b.dataset.ateach ? '' : 'none'));
     }));
     $('#photoBtn').onclick = () => pickStudentPhoto(id, reload);
-    $('#consult').onclick = () => consultModal({ student_id: id });
-    $('#flag').onclick = () => flagModal(id);
+    if ($('#consult')) $('#consult').onclick = () => consultModal({ student_id: id });
+    if ($('#flag')) $('#flag').onclick = () => flagModal(id);
 
     if ($('#addBook')) $('#addBook').onclick = async () => {
       const { books } = await api('GET', '/api/catalog');
@@ -2789,7 +2893,7 @@
           <td class="small">${h(scheduleText(c))}</td>
           ${own ? `<td>${c.fee != null ? Number(c.fee).toLocaleString('ko-KR') + '원' : '-'}</td>` : ''}
           <td>${c.student_count}명</td>
-          <td style="text-align:right;white-space:nowrap"><button class="btn sm" data-setup="${c.id}">📚 교재·일지</button> <button class="btn sm" data-stu="${c.id}">학생 넣기·빼기</button>${own ? ` <button class="btn sm" data-edit="${c.id}">고치기</button>` : ''}${own && !c.active ? ` <button class="btn sm danger" data-cdel="${c.id}">🗑 삭제</button>` : ''}</td></tr>`).join('')}</tbody>
+          <td style="text-align:right;white-space:nowrap">${isManager() ? '' : `<button class="btn sm" data-setup="${c.id}">📚 교재·일지</button> `}<button class="btn sm" data-stu="${c.id}">학생 넣기·빼기</button>${own ? ` <button class="btn sm" data-edit="${c.id}">고치기</button>` : ''}${own && !c.active ? ` <button class="btn sm danger" data-cdel="${c.id}">🗑 삭제</button>` : ''}</td></tr>`).join('')}</tbody>
       </table></div>${courses.length ? '' : '<div class="empty">아직 반이 없어요</div>'}</div>`;
     const byId = new Map(courses.map((c) => [c.id, c]));
     const form = (c = {}) => {
@@ -2951,21 +3055,27 @@
       <div class="page-head"><div><h1>선생님 계정</h1><p>선생님마다 아이디를 만들어 드리세요. 강사는 자기 반 학생만 보고, 감독은 전체 학생을 보며 학생 등록·반 배정을 할 수 있어요. 원장 전용 메뉴와 수납은 원장님만 봐요.</p></div>
         <button class="btn primary" id="add">＋ 선생님 추가</button></div>
       <div class="card"><div class="table-wrap"><table class="list">
-        <thead><tr><th></th><th>이름</th><th>아이디</th><th>역할</th><th>연락처</th><th>담당 반</th><th>상태</th><th></th></tr></thead>
+        <thead><tr><th></th><th>이름</th><th>아이디</th><th>역할</th><th>고용 형태</th><th>재원생 수</th><th>연락처</th><th>담당 반</th><th>상태</th><th></th></tr></thead>
         <tbody>${users.map((u) => `<tr style="${u.active ? '' : 'opacity:.5'}"><td style="width:52px">${avatar(u.id, u.photo_v, u.name, 38)}</td><td><b>${h(u.name)}</b></td><td>${h(u.login_id)}</td><td>${roleChip(u)}</td>
+          <td>${u.role === 'owner' ? '-' : u.employ_type ? `<span class="chip ${u.employ_type === '프리랜서' ? 'blue' : ''}">${h(u.employ_type)}</span>` : '<span class="small muted">미정</span>'}</td>
+          <td>${u.role === 'owner' ? '<span class="small muted">항상 보임</span>' : `<button class="btn sm ${u.show_count ? 'primary' : ''}" data-cnt="${u.id}" title="선생님 대시보드에 재원생 수 보이기">${u.show_count ? 'ON 보임' : 'OFF 숨김'}</button>`}</td>
           <td>${h(fmtPhone(u.phone))}</td><td>${u.course_count}개</td><td>${u.active ? '<span class="chip green">사용 중</span>' : '<span class="chip">중지</span>'}</td>
           <td style="text-align:right"><button class="btn sm" data-edit="${u.id}">관리</button></td></tr>`).join('')}</tbody>
       </table></div></div>
       <div class="small muted mt">선생님이 그만두시면 [관리] → "사용 중지"를 눌러 주세요. 기록은 그대로 남고 로그인만 막혀요.</div>`;
     const byId = new Map(users.map((u) => [u.id, u]));
+    $$('[data-cnt]', el).forEach((b) => (b.onclick = async () => { const u = byId.get(Number(b.dataset.cnt)); await api('PATCH', `/api/users/${u.id}`, { show_count: !u.show_count }); toast(`${u.name} 선생님 대시보드 재원생 수 ${u.show_count ? '숨김' : '보임'}`); reload(); }));
     $('#add').onclick = () => modal({
       title: '선생님 추가',
       body: `<label class="field"><span>이름</span><input type="text" name="name" required placeholder="예: Dee"></label>
         <label class="field"><span>아이디 (영어·숫자 3자 이상)</span><input type="text" name="login_id" required autocapitalize="off"></label>
         <label class="field"><span>처음 비밀번호 (8자 이상, 선생님께 알려 드리세요)</span><input type="text" name="password" required minlength="8"></label>
         <label class="field"><span>연락처 (선택)</span><input type="tel" name="phone"></label>
-        <label class="field"><span>역할</span><select name="role"><option value="teacher">강사 (자기 반 학생만)</option><option value="manager">감독 (전체 학생 열람·학생 등록·반 배정)</option><option value="owner">원장 (모든 권한)</option></select></label>`,
-      onSubmit: async (d) => { await api('POST', '/api/users', d); toast('계정을 만들었어요'); reload(); },
+        <label class="field"><span>역할</span><select name="role"><option value="teacher">강사 (자기 반 학생만)</option><option value="manager">감독 (전체 학생 열람·학생 등록·반 배정)</option><option value="owner">원장 (모든 권한)</option></select></label>
+        <label class="field"><span>고용 형태</span><select name="employ_type"><option value="">정하지 않음</option><option value="근로자" ${'' === '근로자' ? 'selected' : ''}>근로자</option><option value="프리랜서" ${'' === '프리랜서' ? 'selected' : ''}>프리랜서</option></select></label>
+          <label class="inline-check"><input type="checkbox" name="show_count" > 선생님 대시보드에 <b>재원생 수</b> 보이기 <span class="small muted">(보통 근로자 OFF · 프리랜서 ON)</span></label>`,
+      onOpen: (f) => { $('select[name=employ_type]', f).onchange = (e) => ($('input[name=show_count]', f).checked = e.target.value === '프리랜서'); },
+      onSubmit: async (d) => { await api('POST', '/api/users', { ...d, show_count: !!d.show_count }); toast('계정을 만들었어요'); reload(); },
     });
     $$('[data-edit]', el).forEach((b) => (b.onclick = () => {
       const u = byId.get(Number(b.dataset.edit));
@@ -2976,8 +3086,11 @@
           <label class="field"><span>연락처</span><input type="tel" name="phone" value="${h(fmtPhone(u.phone))}"></label>
           <label class="field"><span>새 비밀번호 (바꿀 때만 적어 주세요)</span><input type="text" name="password" minlength="8"></label>
           ${u.role === 'teacher' ? `<label class="field"><span>역할</span><select name="role"><option value="teacher" ${u.staff_role !== 'manager' ? 'selected' : ''}>강사 (자기 반 학생만)</option><option value="manager" ${u.staff_role === 'manager' ? 'selected' : ''}>감독 (전체 학생 열람·학생 등록·반 배정)</option></select></label>` : ''}
+          ${u.role === 'teacher' ? `<label class="field"><span>고용 형태</span><select name="employ_type"><option value="">정하지 않음</option><option value="근로자" ${u.employ_type === '근로자' ? 'selected' : ''}>근로자</option><option value="프리랜서" ${u.employ_type === '프리랜서' ? 'selected' : ''}>프리랜서</option></select></label>
+          <label class="inline-check"><input type="checkbox" name="show_count" ${u.show_count ? 'checked' : ''}> 선생님 대시보드에 <b>재원생 수</b> 보이기 <span class="small muted">(보통 근로자 OFF · 프리랜서 ON)</span></label>` : ''}
           ${u.id === state.me.id ? '' : `<label class="inline-check"><input type="checkbox" name="active" ${u.active ? 'checked' : ''}> 사용 중 (끄면 로그인할 수 없어요)</label>`}`,
         onOpen: (f, close) => {
+          const et = $('select[name=employ_type]', f); if (et) et.onchange = (e) => ($('input[name=show_count]', f).checked = e.target.value === '프리랜서');
           $('[data-photo]', f).onclick = () => pickPhoto(u.id, () => { close(); if (u.id === state.me.id) renderShell(); reload(); });
           const del = $('[data-nophoto]', f);
           if (del) del.onclick = async () => { await api('DELETE', `/api/users/${u.id}/photo`); if (u.id === state.me.id) { state.me.photo_v = null; renderShell(); } close(); toast('사진을 지웠어요'); reload(); };
@@ -2985,6 +3098,7 @@
         onSubmit: async (d) => {
           const body = { name: d.name, phone: d.phone };
           if (d.role) body.role = d.role;
+          if (u.role === 'teacher') { body.employ_type = d.employ_type || ''; body.show_count = !!d.show_count; }
           if (d.password) body.password = d.password;
           if (u.id !== state.me.id) body.active = !!d.active;
           await api('PATCH', `/api/users/${u.id}`, body);

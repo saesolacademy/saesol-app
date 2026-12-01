@@ -480,3 +480,9 @@ table.match select, table.match input[type=month], table.match input[type=text] 
 .istu .ichk.sec-chk { border: 1.5px solid #d9c8fb; border-style: solid; }
 .btn.danger-ghost { color: #c62f2f; border-color: #f3c7c2; background: #fff; white-space: nowrap; }
 .btn.danger-ghost:hover { background: #fff1f0; }
+.suggest { border: 1px solid var(--line); border-radius: 12px; margin-top: 4px; overflow: hidden; background: #fff; }
+.suggest:empty { display: none; }
+.sug { display: flex; gap: 8px; align-items: center; width: 100%; border: 0; border-bottom: 1px solid #f0ede6; background: #fff; padding: 8px 10px; text-align: left; cursor: pointer; font: inherit; }
+.sug:last-child { border-bottom: 0; }
+.sug:hover { background: #f4f9ec; }
+.riskboard { border: 2px solid #f3b0aa; }

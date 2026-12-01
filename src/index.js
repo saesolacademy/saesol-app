@@ -123,6 +123,8 @@ const publicUser = (u) => ({ id: u.id, login_id: u.login_id, name: u.name, role:
 // ───────── 주소(라우트) 등록 ─────────
 
 const routes = [];
+// 감독이 쓸 수 없는 기능 (수업 일지·상담·피드백 작성·진도·이탈 신호·숙제 검사·요청 외)
+const MANAGER_BLOCK = [/^\/api\/classlog/, /^\/api\/logs/, /^\/api\/progress/, /^\/api\/consultations/, /^\/api\/feedback/, /^\/api\/risks/, /^\/api\/hwchecks/, /^\/api\/courses\/\d+\/(units|tracks|indiv|toc|log-fields|copy-setup)/];
 function route(method, path, handler, opts = {}) {
   const keys = [];
   const re = new RegExp('^' + path.replace(/:(\w+)/g, (_, k) => (keys.push(k), '([^/]+)')) + '$');
@@ -220,7 +222,7 @@ route(
   async ({ db }) => ({
     users: await q.all(
       db,
-      `SELECT u.id, u.login_id, u.name, u.role, u.staff_role, u.phone, u.photo_v, u.active, u.created_at,
+      `SELECT u.id, u.login_id, u.name, u.role, u.staff_role, u.phone, u.photo_v, u.active, u.created_at, u.employ_type, u.show_count,
         (SELECT COUNT(*) FROM courses c WHERE c.teacher_id = u.id AND c.active = 1) AS course_count
        FROM users u WHERE u.role IN ('owner','teacher')
        ORDER BY u.active DESC, u.role = 'owner' DESC, u.name`
@@ -239,7 +241,9 @@ route(
     const staffRole = body.role === 'manager' ? 'manager' : null;
     const exists = await q.first(db, 'SELECT id FROM users WHERE login_id = ?', body.login_id);
     if (exists) fail(400, '이미 쓰고 있는 아이디예요');
-    const r = await q.run(db, 'INSERT INTO users (login_id, password_hash, name, role, staff_role, phone) VALUES (?, ?, ?, ?, ?, ?)', body.login_id, await hashPassword(body.password), need(body.name, '이름'), role, staffRole, phone(body.phone));
+    const et = ['근로자', '프리랜서'].includes(body.employ_type) ? body.employ_type : null;
+    const sc = 'show_count' in body ? (body.show_count ? 1 : 0) : et === '프리랜서' ? 1 : 0;
+    const r = await q.run(db, 'INSERT INTO users (login_id, password_hash, name, role, staff_role, phone, employ_type, show_count) VALUES (?, ?, ?, ?, ?, ?, ?, ?)', body.login_id, await hashPassword(body.password), need(body.name, '이름'), role, staffRole, phone(body.phone), et, sc);
     return { ok: true, id: r.meta.last_row_id };
   },
   OWNER
@@ -254,6 +258,8 @@ route(
     if (!u) fail(404, '계정을 찾을 수 없어요');
     if ('name' in body) await q.run(db, 'UPDATE users SET name = ? WHERE id = ?', need(body.name, '이름'), id);
     if ('phone' in body) await q.run(db, 'UPDATE users SET phone = ? WHERE id = ?', phone(body.phone), id);
+    if ('employ_type' in body) await q.run(db, 'UPDATE users SET employ_type = ? WHERE id = ?', ['근로자', '프리랜서'].includes(body.employ_type) ? body.employ_type : null, id);
+    if ('show_count' in body) await q.run(db, 'UPDATE users SET show_count = ? WHERE id = ?', body.show_count ? 1 : 0, id);
     if ('role' in body && u.role === 'teacher') {
       await q.run(db, 'UPDATE users SET staff_role = ? WHERE id = ?', body.role === 'manager' ? 'manager' : null, id);
     }
@@ -490,7 +496,7 @@ route('GET', '/api/students/:id', async ({ db, user, params }) => {
   jobs.achieves = q.all(db, `SELECT l.date, l.course_id, c.name AS course_name, c.subject, l.teacher_id, u.name AS teacher_name, u.photo_v AS teacher_photo_v, n.achieve, n.hw, n.note, l.lessons, l.toc_lessons, n.progress, n.hw_items
     FROM class_log_notes n JOIN class_logs l ON l.id = n.log_id JOIN courses c ON c.id = l.course_id LEFT JOIN users u ON u.id = l.teacher_id
     WHERE n.student_id = ? AND (IFNULL(n.achieve, '') != '' OR IFNULL(n.hw, '') != '' OR IFNULL(n.note, '') != '' OR IFNULL(n.progress, '') != '') ORDER BY l.date DESC, l.id DESC LIMIT 1000`, id);
-  jobs.words = q.all(db, `SELECT w.id, w.date, w.book, w.range, w.total, w.score, w.pass_score, w.passed, w.attempt, w.photo_v, w.memo, w.teacher_id, u.name AS teacher_name, c.name AS course_name FROM word_tests w LEFT JOIN users u ON u.id = w.teacher_id LEFT JOIN courses c ON c.id = w.course_id WHERE w.student_id = ? ORDER BY w.date DESC, w.id DESC LIMIT 200`, id);
+  jobs.words = q.all(db, `SELECT w.id, w.date, w.book, w.range, w.total, w.score, w.pass_score, w.passed, w.attempt, w.parent_id, w.retest_at, w.retest_memo, w.photo_v, w.memo, w.teacher_id, u.name AS teacher_name, c.name AS course_name FROM word_tests w LEFT JOIN users u ON u.id = w.teacher_id LEFT JOIN courses c ON c.id = w.course_id WHERE w.student_id = ? ORDER BY w.date DESC, w.id DESC LIMIT 200`, id);
   if (view.fees) jobs.my_discounts = q.all(db, 'SELECT item_id FROM student_discounts WHERE student_id = ?', id);
   if (user.role === 'owner') jobs.bills = q.all(db, `SELECT bl.*, u.name AS sent_by_name FROM bills bl LEFT JOIN users u ON u.id = bl.sent_by WHERE bl.student_id = ? ORDER BY bl.id DESC LIMIT 24`, id);
   if (view.tuition) jobs.tuition = q.all(db, `SELECT p.*, u.name AS created_by_name FROM payments p LEFT JOIN users u ON u.id = p.created_by WHERE p.student_id = ? AND p.kind = '교육비' ORDER BY p.paid_date DESC, p.id DESC`, id);
@@ -537,6 +543,12 @@ route('GET', '/api/students/:id', async ({ db, user, params }) => {
     out.book_status = { total, paid, due: Math.max(0, total - paid), over: Math.max(0, paid - total) };
   }
   if (!view.parents) out.messages = out.messages.map((m) => ({ ...m, to_phone: maskPhone(m.to_phone) }));
+  // 감독: 인적사항·연락처·출결·영단어 결과·재시험 일정만 (수업 일지·상담·성취도·숙제·교재·문자는 안 보여요)
+  if (isManager(user)) {
+    for (const k of ['consultations', 'logs', 'achieves', 'feedbacks', 'flags', 'books', 'hw_checks', 'messages']) out[k] = [];
+    view.books = false;
+    return { student, view, month, ...out, limited: true };
+  }
 
   return { student, view, month, ...out };
 });
@@ -1232,9 +1244,64 @@ route('GET', '/api/finance/summary', async (ctx) => {
     month, categories: EXPENSE_CATS, teachers: teachers.map((t) => ({ id: t.id, name: t.role === 'owner' ? `${t.name} (원장)` : t.name })),
     totals: { tuition_billed: Math.round(billedAll), tuition_received: tuitionReceived, tuition_unpaid: Math.max(0, Math.round(billedAll) - tuitionReceived), book_given: bookGiven.a, book_qty: bookGiven.n, book_received: bookReceived, revenue, cost: totalCost, teacher_cost: teacherCost, common_cost: totalCost - teacherCost, profit: revenue - totalCost, margin: revenue ? Math.round(((revenue - totalCost) / revenue) * 1000) / 10 : null },
     by_teacher: rows, expenses, trend,
+    course_count: await courseCounts(db, await getSettings(db)),
   };
 });
 
+
+// ───────── 수강 강좌 수 (초·중·고 × 국·영·수) ─────────
+// 재원생이 듣는 (학생 × 반) 개수예요. LEEDI(레디)반·몬스터매스(월수)반처럼 원장님이 뺀 반은 세지 않아요.
+const COUNT_LEVELS = ['초등', '중등', '고등'];
+const COUNT_SUBJ = ['국어', '영어', '수학'];
+function autoExcluded(c) {
+  const n = String(c.name || '');
+  return /leedi|레디/i.test(n) || (/몬스터\s*(매스|math)/i.test(n) && /월\s*[·,/]?\s*수/.test(n));
+}
+function countLevel(st, c) {
+  const g = String(st.grade || '').trim(), sc = String(st.school || '').trim();
+  if (/^초|초\s?\d/.test(g) || /초(등학교)?$/.test(sc)) return '초등';
+  if (/^중|중\s?\d/.test(g) || /중(학교)?$/.test(sc)) return '중등';
+  if (/^고|고\s?\d/.test(g) || /고(등학교)?$/.test(sc)) return '고등';
+  const n = String(c.name || '');
+  if (/초등|^E/i.test(n)) return '초등';
+  if (/중등|^M/i.test(n)) return '중등';
+  if (/고등|^H/i.test(n)) return '고등';
+  return '기타';
+}
+function countExcludeIds(settings, courses) {
+  try {
+    const a = JSON.parse(settings.count_exclude || 'null');
+    if (Array.isArray(a)) return new Set(a.map(Number));
+  } catch {}
+  return new Set(courses.filter(autoExcluded).map((c) => c.id));
+}
+async function courseCounts(db, settings) {
+  const courses = await q.all(db, `SELECT c.id, c.name, c.subject, (SELECT COUNT(*) FROM enrollments e JOIN students s ON s.id = e.student_id WHERE e.course_id = c.id AND s.status = '재원') AS n FROM courses c WHERE c.active = 1 ORDER BY c.name`);
+  const ex = countExcludeIds(settings, courses);
+  const rows = await q.all(db, `SELECT e.student_id, s.grade, s.school, c.id, c.name, c.subject FROM enrollments e JOIN courses c ON c.id = e.course_id JOIN students s ON s.id = e.student_id WHERE c.active = 1 AND s.status = '재원'`);
+  const levels = [...COUNT_LEVELS, '기타'], subjs = [...COUNT_SUBJ, '기타'];
+  const m = {}; const stu = {};
+  for (const l of levels) { m[l] = Object.fromEntries(subjs.map((x) => [x, 0])); m[l].합계 = 0; stu[l] = new Set(); }
+  const col = Object.fromEntries(subjs.map((x) => [x, 0]));
+  const allStu = new Set();
+  let total = 0;
+  for (const r of rows) {
+    if (ex.has(r.id)) continue;
+    const l = countLevel(r, r), sj = COUNT_SUBJ.includes(r.subject) ? r.subject : '기타';
+    m[l][sj]++; m[l].합계++; col[sj]++; total++; stu[l].add(r.student_id); allStu.add(r.student_id);
+  }
+  const table = levels.filter((l) => l !== '기타' || m[l].합계).map((l) => ({ level: l, ...m[l], students: stu[l].size }));
+  return {
+    subjects: subjs.filter((x) => x !== '기타' || col[x]), table, col, total, students: allStu.size,
+    excluded: courses.filter((c) => ex.has(c.id)).map((c) => ({ id: c.id, name: c.name, n: c.n })),
+    courses: courses.map((c) => ({ id: c.id, name: c.name, subject: c.subject, n: c.n, off: ex.has(c.id) })),
+  };
+}
+route('PUT', '/api/course-count/exclude', async ({ db, body }) => {
+  const ids = (Array.isArray(body.ids) ? body.ids : []).map(Number).filter((x) => x > 0);
+  await q.run(db, `INSERT OR REPLACE INTO settings (key, value) VALUES ('count_exclude', ?)`, JSON.stringify(ids));
+  return { ok: true, ...(await courseCounts(db, await getSettings(db))) };
+}, OWNER);
 
 // ───────── 요청사항 (원장 ↔ 선생님) ─────────
 const REQ_STATUS = ['미완료', '확인 중', '답변 중', '완료'];
@@ -1262,6 +1329,14 @@ route('POST', '/api/requests', async ({ db, user, body }) => {
   if (!content) fail(400, '요청 내용을 적어 주세요');
   let to = Number(body.to_id) || null;
   if (user.role === 'owner') {
+    // 여러 선생님을 고르면 선생님마다 따로 요청이 가요 (각자 상태·회신)
+    const ids = [...new Set((Array.isArray(body.to_ids) ? body.to_ids : []).map(Number).filter(Boolean))];
+    if (ids.length) {
+      const ok = await q.all(db, `SELECT id FROM users WHERE role = 'teacher' AND active = 1 AND id IN (${ids.map(() => '?').join(',')})`, ...ids);
+      if (ok.length !== ids.length) fail(400, '받을 선생님을 다시 골라 주세요');
+      await db.batch(ok.map((u) => db.prepare('INSERT INTO requests (from_id, to_id, content) VALUES (?, ?, ?)').bind(user.id, u.id, content.slice(0, 2000))));
+      return { ok: true, count: ok.length };
+    }
     if (to && !(await q.first(db, `SELECT id FROM users WHERE id = ? AND role = 'teacher'`, to))) fail(400, '받을 선생님을 골라 주세요');
   } else {
     const owner = to ? await q.first(db, `SELECT id FROM users WHERE id = ? AND role = 'owner'`, to) : await q.first(db, `SELECT id FROM users WHERE role = 'owner' AND active = 1 ORDER BY id`);
@@ -2782,10 +2857,13 @@ function remindSettings(s) {
 // UTC로 저장된 시각 → 한국 날짜
 const kstDate = (utc) => (utc ? new Date(new Date(String(utc).replace(' ', 'T') + 'Z').getTime() + 9 * 3600e3).toISOString().slice(0, 10) : '0000-00-00');
 // from~to 사이에 수업이 있었는데 일지가 없는 반 (오늘은 수업이 끝나고 after_min 분이 지난 것만)
+const LOG_START = '2026-12-01';
 async function missingLogs(db, { from, to, teacherId = null, courseId = null, afterMin = 0, startDate = '' }) {
   const now = nowKST();
   if (to > now.date) to = now.date;
-  if (startDate && from < startDate) from = startDate; // 원장님이 정한 "이 날짜부터 확인"
+  // 실사용 시작: 2026년 12월 1일 수업부터 일지를 확인해요 (그 전 수업은 세지 않아요)
+  const floor = startDate && startDate > LOG_START ? startDate : LOG_START;
+  if (from < floor) from = floor;
   if (from > to) return [];
   const courses = await q.all(db, `SELECT c.id, c.name, c.subject, c.days, c.times, c.start_time, c.end_time, c.teacher_id, c.created_at, u.name AS teacher_name, u.phone AS teacher_phone, u.photo_v AS teacher_photo_v
     FROM courses c LEFT JOIN users u ON u.id = c.teacher_id WHERE c.active = 1 ${teacherId ? 'AND c.teacher_id = ?' : ''} ${courseId ? 'AND c.id = ?' : ''}`, ...[teacherId, courseId].filter(Boolean));
@@ -3078,7 +3156,7 @@ async function computeRisks(db, user) {
     if (streak) reasons.push('최근 2번 연속 결석');
     if (absent >= 2) reasons.push(`최근 30일 결석 ${absent}번`);
     if (late >= 3) reasons.push(`최근 30일 지각·조퇴 ${late}번`);
-    for (const f of myFlags) reasons.push(`${f.reason} (${f.created_by_name || ''} 표시)`);
+    for (const f of myFlags) reasons.push(`${f.subjects ? `[${f.subjects}] ` : ''}${f.reason} (${f.created_by_name || ''} 표시)`);
     if (!reasons.length) continue;
     const level = streak || absent >= 3 || myFlags.length ? '높음' : '주의';
     out.push({ ...s, absent, late, reasons, level, flags: myFlags, last_consult: lastConsult.get(s.id) || null });
@@ -3092,8 +3170,20 @@ route('GET', '/api/risks', async ({ db, user }) => ({ risks: await computeRisks(
 route('POST', '/api/risks', async ({ db, user, body }) => {
   const sid = Number(body.student_id);
   await mustSeeStudent(db, user, sid);
-  const r = await q.run(db, 'INSERT INTO risk_flags (student_id, reason, created_by) VALUES (?, ?, ?)', sid, need(body.reason, '이유'), user.id);
+  // 과목: 학생이 듣는 과목 중에서 여러 개 (안 고르면 전체)
+  const mySubjects = (await q.all(db, `SELECT DISTINCT c.subject FROM enrollments e JOIN courses c ON c.id = e.course_id WHERE e.student_id = ? AND c.active = 1`, sid)).map((r) => r.subject);
+  const subjects = [...new Set((Array.isArray(body.subjects) ? body.subjects : []).map(String))].filter((x) => mySubjects.includes(x));
+  const r = await q.run(db, 'INSERT INTO risk_flags (student_id, reason, subjects, created_by) VALUES (?, ?, ?, ?)', sid, need(body.reason, '이유'), subjects.join(', ') || null, user.id);
   return { ok: true, id: r.meta.last_row_id };
+});
+// 대시보드 알림: 직접 표시한 이탈 신호 (해지 전까지 계속). 학생이 듣는 반 선생님 모두에게 보여요.
+route('GET', '/api/risks/flags', async ({ db, user }) => {
+  const sc = studentScope(user, 'r.student_id');
+  const flags = await q.all(db, `SELECT r.id, r.student_id, r.reason, r.subjects, r.created_at, u.name AS created_by_name, s.name AS student_name, s.school, s.grade, s.photo_v,
+      (SELECT group_concat(c.subject || ' ' || c.name || IFNULL(' (' || t.name || ')', ''), ', ') FROM enrollments e JOIN courses c ON c.id = e.course_id LEFT JOIN users t ON t.id = c.teacher_id WHERE e.student_id = s.id AND c.active = 1) AS courses
+    FROM risk_flags r JOIN students s ON s.id = r.student_id LEFT JOIN users u ON u.id = r.created_by
+    WHERE r.resolved = 0 AND s.status = '재원' AND ${sc.sql} ORDER BY r.created_at DESC`, ...sc.params);
+  return { flags };
 });
 
 route('PATCH', '/api/risks/:id', async ({ db, user, body, params }) => {
@@ -3187,6 +3277,8 @@ route('GET', '/api/dashboard', async ({ db, user }) => {
   const order = { overdue: 0, open: 1, upcoming: 2 };
   cards.sort((a, b) => order[a.phase] - order[b.phase] || a.end_date.localeCompare(b.end_date));
 
+  // 원장이 선생님마다 정해요: 재원생 수 보이기(프리랜서 보통 켬) / 숨기기(근로자 보통 끔)
+  const hideCount = user.role !== 'owner' && !(await q.first(db, 'SELECT show_count FROM users WHERE id = ?', user.id)).show_count;
   const studentCount = await q.first(db, `SELECT COUNT(*) AS n FROM students s WHERE s.status = '재원' AND ${sc.sql}`, ...sc.params);
   const newThisMonth = await q.first(db, `SELECT COUNT(*) AS n FROM students s WHERE s.status = '재원' AND substr(s.created_at, 1, 7) = ? AND ${sc.sql}`, now.slice(0, 7), ...sc.params);
 
@@ -3230,8 +3322,9 @@ route('GET', '/api/dashboard', async ({ db, user }) => {
     send_mode: settings.send_mode === 'real' ? 'real' : 'preview',
     periods: cards.slice(0, 6),
     stats: {
-      students: studentCount.n,
-      new_this_month: newThisMonth.n,
+      students: hideCount ? null : studentCount.n,
+      new_this_month: hideCount ? null : newThisMonth.n,
+      count_hidden: hideCount,
       courses_by_subject: bySubject,
       today_courses: withTodayTime(todayCourses, wd),
       today_alerts: alerts,
@@ -3241,6 +3334,7 @@ route('GET', '/api/dashboard', async ({ db, user }) => {
       risk_total: risks.length,
     },
     risks: risks.slice(0, 5),
+    course_count: user.role === 'owner' ? await courseCounts(db, settings) : null,
   };
 });
 
@@ -3338,6 +3432,7 @@ export default {
           if (!ctx.user) fail(401, '로그인이 필요해요');
           if (!r.roles.includes(ctx.user.role)) fail(403, '이 메뉴를 쓸 권한이 없어요');
           if (r.om && !seesAll(ctx.user)) fail(403, '원장님이나 감독님만 할 수 있어요');
+          if (isManager(ctx.user) && MANAGER_BLOCK.some((re) => re.test(url.pathname))) fail(403, '감독 계정은 이 기능을 쓸 수 없어요');
         }
         if (request.method !== 'GET') ctx.body = await request.json().catch(() => ({}));
         const res = await r.handler(ctx);

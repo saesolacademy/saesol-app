@@ -18,6 +18,8 @@ export const SCHEMA = [
     phone TEXT,
     photo TEXT,
     photo_v INTEGER,
+    employ_type TEXT,
+    show_count INTEGER NOT NULL DEFAULT 0,
     active INTEGER NOT NULL DEFAULT 1,
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
   )`,
@@ -132,6 +134,7 @@ export const SCHEMA = [
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     student_id INTEGER NOT NULL,
     reason TEXT NOT NULL,
+    subjects TEXT,
     created_by INTEGER,
     resolved INTEGER NOT NULL DEFAULT 0,
     resolution TEXT,
@@ -460,7 +463,7 @@ export const DEFAULT_SETTINGS = {
   ]),
   book_suppliers: JSON.stringify(['샘터서점', '대한서정', '러닝북스', '조이매스', '인터넷 총판']),
   // 수업 일지 알림: 수업이 끝나고 after_min 분이 지나도 일지가 없으면 알림
-  log_remind: JSON.stringify({ on: true, after_min: 60, sms: true }),
+  log_remind: JSON.stringify({ on: true, after_min: 60, sms: true, start_date: '2026-12-01' }),
   tpl_log_remind: '[{학원}] {선생님}쌤, 오늘 {반} ({시간}) 수업 일지가 아직 없어요. 시간 되실 때 작성 부탁드려요 🙏',
   // 영단어 시험
   word_pass_pct: '90',
@@ -503,6 +506,9 @@ export const TEACHER_VIEW_LABELS = {
 };
 
 const MIGRATIONS = [
+  'ALTER TABLE risk_flags ADD COLUMN subjects TEXT',
+  'ALTER TABLE users ADD COLUMN employ_type TEXT',
+  'ALTER TABLE users ADD COLUMN show_count INTEGER NOT NULL DEFAULT 0',
   'ALTER TABLE courses ADD COLUMN log_tracks TEXT',
   'ALTER TABLE courses ADD COLUMN log_indiv TEXT',
   'ALTER TABLE courses ADD COLUMN log_toc TEXT',
