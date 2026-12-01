@@ -151,6 +151,7 @@ export const SCHEMA = [
     lessons TEXT,
     homework_items TEXT,
     toc_lessons TEXT,
+    draft INTEGER NOT NULL DEFAULT 0,
     class_mood TEXT,
     class_achieve TEXT,
     class_note TEXT,
@@ -400,6 +401,12 @@ export const SCHEMA = [
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     updated_at TEXT NOT NULL DEFAULT (datetime('now'))
   )`,
+  // 학생 앱 로그인 실패 잠금
+  `CREATE TABLE IF NOT EXISTS student_app_fails (
+    student_id INTEGER PRIMARY KEY,
+    fails INTEGER NOT NULL DEFAULT 0,
+    lock_until TEXT
+  )`,
   `CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY,
     value TEXT
@@ -500,6 +507,7 @@ const MIGRATIONS = [
   'ALTER TABLE courses ADD COLUMN log_indiv TEXT',
   'ALTER TABLE courses ADD COLUMN log_toc TEXT',
   'ALTER TABLE class_logs ADD COLUMN toc_lessons TEXT',
+  'ALTER TABLE class_logs ADD COLUMN draft INTEGER NOT NULL DEFAULT 0',
   'ALTER TABLE class_log_notes ADD COLUMN progress TEXT',
   'ALTER TABLE class_log_notes ADD COLUMN hw_items TEXT',
   'ALTER TABLE class_logs ADD COLUMN lessons TEXT',

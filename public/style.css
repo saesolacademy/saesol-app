@@ -432,3 +432,51 @@ table.match select, table.match input[type=month], table.match input[type=text] 
 .req-reply select { width: auto; }
 .req-reply input { flex: 1; min-width: 0; }
 @media (max-width: 640px) { .req-reply { flex-wrap: wrap; } .req-reply input { flex-basis: 100%; order: 3; } }
+/* ── 학생 앱 ── */
+.study-body { background: #f4f8ec; }
+.study-wrap { max-width: 520px; margin: 0 auto; padding: 14px 14px 0; }
+.study-login { text-align: center; margin-top: 40px; }
+.study-login h1 { margin: 10px 0 4px; }
+.study-login form { text-align: left; margin-top: 14px; }
+.btn.big { width: 100%; justify-content: center; padding: 13px; font-size: 16px; margin-top: 6px; }
+.study-top { display: flex; justify-content: space-between; align-items: center; margin: 4px 2px 12px; }
+.study-top h1 { margin: 0; font-size: 22px; }
+.study-sum { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 12px; }
+.sum-box { background: #fff; border-radius: 14px; padding: 12px 6px; text-align: center; border: 1px solid var(--line); font-size: 13px; }
+.sum-n { font-size: 26px; font-weight: 800; }
+.sum-box.ok .sum-n { color: #3f7d12; } .sum-box.warn .sum-n { color: #c77700; } .sum-box.bad .sum-n { color: #c62f2f; }
+.study-wrap .card { margin-bottom: 12px; padding: 14px; }
+.study-wrap h2 { font-size: 17px; margin: 0 0 6px; }
+.s-item { display: flex; gap: 10px; align-items: center; padding: 10px 2px; border-bottom: 1px solid #f0ede6; }
+.s-item:last-child { border-bottom: 0; }
+.s-item.bad { border-left: 4px solid #e5484d; padding-left: 8px; }
+.s-item.warn { border-left: 4px solid #f0a020; padding-left: 8px; }
+.s-main { flex: 1; min-width: 0; }
+.s-when { font-weight: 700; font-size: 14px; text-align: right; color: #2f5d0c; max-width: 45%; }
+.s-grp { margin-top: 6px; }
+.s-empty { color: var(--muted); padding: 10px 2px; }
+.s-alert { background: #fff3d6; border-color: #f3d48a; }
+.hwonly-bar { gap: 8px; background: #f7faf2; border-radius: 12px; padding: 10px 12px; }
+@media (max-width: 640px) { .hwonly-bar { flex-wrap: wrap; } .hwonly-bar .btn { flex: 1; justify-content: center; } }
+/* ── 수업 일지: 수업 진도(파랑) · 숙제(주황) · 숙제 검사(보라) 구분 ── */
+.sec { border-radius: 16px; padding: 14px 16px 16px; margin: 16px 0; border: 2px solid; }
+.sec-title { font-size: 19px; font-weight: 800; letter-spacing: -0.3px; display: flex; align-items: center; gap: 6px; }
+.sec-help { font-size: 13px; color: var(--muted); margin: 2px 0 8px; }
+.sec .lesson-card { background: #fff; }
+.sec textarea, .sec input[type=text] { background: #fff; }
+.sec-prog { background: #eef5ff; border-color: #b9d4fb; }
+.sec-prog .sec-title, .sec-prog .isec-title { color: #1d4ed8; }
+.sec-prog .pick.on { background: #3b82f6; border-color: #2563eb; color: #fff; }
+.sec-hw { background: #fff4e6; border-color: #f8cf9b; }
+.sec-hw .sec-title, .sec-hw .isec-title { color: #c2410c; }
+.sec-hw .pick.on { background: #f97316; border-color: #ea580c; color: #fff; }
+.sec-hw .linkbtn { color: #c2410c; }
+.sec-prog .linkbtn { color: #1d4ed8; }
+.sec-chk { background: #f5f0ff; border-color: #d9c8fb; }
+.sec-chk .sec-title, .sec-chk .isec-title { color: #6d28d9; }
+/* 개별 수업 학생 카드 안 */
+.isec { border-radius: 12px; padding: 10px 12px; margin-top: 10px; border-width: 1.5px; border-style: solid; }
+.isec-title { font-size: 15px; font-weight: 800; margin-bottom: 2px; }
+.istu .ichk.sec-chk { border: 1.5px solid #d9c8fb; border-style: solid; }
+.btn.danger-ghost { color: #c62f2f; border-color: #f3c7c2; background: #fff; white-space: nowrap; }
+.btn.danger-ghost:hover { background: #fff1f0; }

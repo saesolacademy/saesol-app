@@ -1,0 +1,100 @@
+// 새솔 학생 숙제 앱 — 안 끝난 숙제와 재시험 일정을 한 화면에서 봐요.
+(() => {
+  const $ = (s, el = document) => el.querySelector(s);
+  const h = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const app = $('#app');
+  const WD = ['일', '월', '화', '수', '목', '금', '토'];
+  const pd = (d) => { if (!d) return ''; const x = new Date(d.slice(0, 10) + 'T00:00:00'); return `${x.getMonth() + 1}월 ${x.getDate()}일(${WD[x.getDay()]})`; };
+  const rt = (at) => { if (!at) return ''; const [d, t] = at.split(' '); if (!t) return `${pd(d)} · 시간은 메모를 봐요`; const [hh, mm] = t.split(':').map(Number); return `${pd(d)} ${hh < 12 ? '오전' : '오후'} ${hh % 12 || 12}시${mm ? ` ${mm}분` : ''}`; };
+  const toast = (m) => { const d = document.createElement('div'); d.textContent = m; $('#toast').appendChild(d); setTimeout(() => d.remove(), 2400); };
+  async function api(method, path, body) {
+    const res = await fetch(path, { method, headers: body ? { 'content-type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined, credentials: 'same-origin' });
+    let d = {}; try { d = await res.json(); } catch {}
+    if (res.status === 401 && path !== '/api/student/login' && path !== '/api/student/password') { login(); throw new Error(d.error || '로그인이 필요해요'); }
+    if (!res.ok) throw new Error(d.error || '오류가 났어요');
+    return d;
+  }
+  function login(msg) {
+    app.innerHTML = `<div class="study-wrap"><div class="card study-login">
+      <img src="/icons/study-192.png" alt="" width="72" height="72" style="border-radius:18px">
+      <h1>새솔로그</h1><p class="small muted">선생님께 받은 아이디와 비밀번호를 넣어 주세요.<br>한 번만 들어오면 다음부터는 바로 열려요.</p>
+      <form id="lf"><label class="field"><span>아이디</span><input type="text" name="login_id" autocapitalize="off" autocomplete="username" required></label>
+        <label class="field"><span>비밀번호</span><input name="password" type="password" autocomplete="current-password" required></label>
+        <div class="err">${h(msg || '')}</div><button class="btn primary big">들어가기</button></form></div></div>`;
+    $('#lf').onsubmit = async (e) => {
+      e.preventDefault();
+      try { await api('POST', '/api/student/login', Object.fromEntries(new FormData(e.target))); home(); }
+      catch (err) { $('.err').textContent = err.message; }
+    };
+  }
+  async function home() {
+    let d;
+    try {
+      const me = await api('GET', '/api/me');
+      if (me.user.role !== 'student') return login('선생님 계정으로 들어와 있어요. 학생 아이디로 들어와 주세요.');
+      d = await api('GET', '/api/student/home');
+    } catch (e) { return; }
+    const today = d.today;
+    const rToday = d.retests.filter((r) => r.retest_at && r.retest_at.slice(0, 10) === today);
+    const rPast = d.retests.filter((r) => r.retest_at && r.retest_at.slice(0, 10) < today);
+    const rNext = d.retests.filter((r) => r.retest_at && r.retest_at.slice(0, 10) > today);
+    const rNone = d.retests.filter((r) => !r.retest_at);
+    const todo = d.late.length + d.current.reduce((a, c) => a + c.items.length, 0);
+    const retestRow = (r, cls) => `<div class="s-item ${cls || ''}"><div class="s-main"><b>${h(r.book || '영단어')} ${h(r.range || '')}</b><div class="small muted">${h(r.course_name || '')} · 지난 점수 ${r.score}/${r.total}${r.retest_memo ? ` · ${h(r.retest_memo)}` : ''}</div></div>
+      <div class="s-when">${r.retest_at ? h(rt(r.retest_at)) : '날짜 정하는 중'}</div></div>`;
+    app.innerHTML = `<div class="study-wrap">
+      <div class="study-top"><div><div class="small">${h(d.academy)}</div><h1>${h(d.student.name)} 학생</h1></div><button class="btn sm" id="menu">⚙️</button></div>
+      <div class="study-sum">
+        <div class="sum-box ${todo ? 'warn' : 'ok'}"><div class="sum-n">${todo}</div><div>할 숙제</div></div>
+        <div class="sum-box ${d.late.length ? 'bad' : 'ok'}"><div class="sum-n">${d.late.length}</div><div>밀린 숙제</div></div>
+        <div class="sum-box ${d.retests.length ? 'warn' : 'ok'}"><div class="sum-n">${d.retests.length}</div><div>재시험</div></div>
+      </div>
+
+      ${rToday.length ? `<div class="card s-alert">🔔 <b>오늘 재시험 ${rToday.length}개</b>${rToday.map((r) => `<div class="small">${h(rt(r.retest_at).replace(/^.*\) /, ''))} · ${h(r.book || '')} ${h(r.range || '')}</div>`).join('')}</div>` : ''}
+
+      <div class="card"><h2>📕 밀린 숙제 <span class="${d.late.length ? 'red-t' : ''}">${d.late.length}</span></h2>
+        ${d.late.map((x) => `<div class="s-item bad"><div class="s-main"><b>${h(x.item_text || '숙제')}</b><div class="small muted">${h(x.course_name)} · ${pd(x.src_date)} 숙제</div></div><span class="chip ${x.status === '×' ? 'red' : 'orange'}">${x.status === '×' ? '안 함' : '덜 함'}</span></div>`).join('') || '<div class="s-empty">밀린 숙제가 없어요 👏</div>'}
+        ${d.late.length ? '<div class="small muted mt-s">다 해서 선생님께 보여 드리면 선생님이 지워 주세요.</div>' : ''}</div>
+
+      <div class="card"><h2>✏️ 이번 숙제</h2>
+        ${d.current.map((c) => `<div class="s-grp"><div class="small muted"><b>${h(c.course_name)}</b> · ${pd(c.date)} 수업</div>${c.items.map((t, i) => `<div class="s-item"><div class="s-main">${i + 1}. ${h(t)}</div></div>`).join('')}</div>`).join('') || '<div class="s-empty">지금 받은 숙제가 없어요</div>'}</div>
+
+      <div class="card"><h2>🔤 재시험 일정</h2>
+        ${rPast.length ? `<div class="small red-t mt-s"><b>날짜가 지났어요 — 선생님께 꼭 말씀드리세요</b></div>${rPast.map((r) => retestRow(r, 'bad')).join('')}` : ''}
+        ${rToday.length ? `<div class="small mt-s"><b>오늘</b></div>${rToday.map((r) => retestRow(r, 'warn')).join('')}` : ''}
+        ${rNext.length ? `<div class="small mt-s"><b>앞으로</b></div>${rNext.map((r) => retestRow(r)).join('')}` : ''}
+        ${rNone.length ? `<div class="small mt-s muted"><b>날짜 정하는 중</b></div>${rNone.map((r) => retestRow(r)).join('')}` : ''}
+        ${d.retests.length ? '' : '<div class="s-empty">재시험이 없어요 👍</div>'}</div>
+      <div class="small muted" style="text-align:center;margin:10px 0 30px">아래로 당기거나 다시 열면 새로 불러와요</div>
+    </div>`;
+    $('#menu').onclick = menu;
+  }
+  function menu() {
+    const back = document.createElement('div');
+    back.className = 'modal-back';
+    back.innerHTML = `<div class="modal"><div class="modal-head"><h3>⚙️ 설정</h3><button class="btn sm" data-x>닫기</button></div>
+      <div class="modal-body"><form id="pf"><div class="form-sec">비밀번호 바꾸기</div>
+        <label class="field"><span>지금 비밀번호</span><input type="password" name="old_password" required autocomplete="current-password"></label>
+        <label class="field"><span>새 비밀번호 (4자 이상)</span><input type="password" name="new_password" required autocomplete="new-password"></label>
+        <label class="field"><span>새 비밀번호 한 번 더</span><input type="password" name="new2" required autocomplete="new-password"></label>
+        <div class="err"></div><button class="btn primary big">비밀번호 바꾸기</button></form>
+      <button class="btn big mt" id="lo" style="margin-bottom:16px">로그아웃</button></div></div>`;
+    document.body.appendChild(back);
+    const close = () => back.remove();
+    $('[data-x]', back).onclick = close;
+    back.onclick = (e) => { if (e.target === back) close(); };
+    $('#pf', back).onsubmit = async (e) => {
+      e.preventDefault();
+      const f = Object.fromEntries(new FormData(e.target));
+      try {
+        if (f.new_password !== f.new2) throw new Error('새 비밀번호 두 개가 달라요');
+        await api('POST', '/api/student/password', { old_password: f.old_password, new_password: f.new_password });
+        close(); toast('비밀번호를 바꿨어요');
+      } catch (err) { $('.err', back).textContent = err.message; }
+    };
+    $('#lo', back).onclick = async () => { await fetch('/api/logout', { method: 'POST', credentials: 'same-origin' }).catch(() => {}); close(); login(); };
+  }
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && $('.study-top')) home(); });
+  home().catch(() => login());
+  // 처음: 로그인 안 되어 있으면 /api/me 가 401 → login() 이 그려져요
+})();

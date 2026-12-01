@@ -167,7 +167,7 @@
       app.innerHTML = `<div class="auth"><div class="card"><h1>연결 오류</h1><p>${h(e.message)}</p></div></div>`;
       return;
     }
-    document.title = status.academy_name || '학원 관리';
+    document.title = '새솔 ALL IN ONE';
     if (status.needsSetup) {
       app.innerHTML = `
         <div class="auth"><form class="card" id="f">
@@ -196,7 +196,7 @@
     app.innerHTML = `
       <div class="auth"><form class="card" id="f">
         <h1>${h(status.academy_name)}${SCORE ? ' 채점' : ''}</h1>
-        <p>${SCORE ? '단어시험 채점 · 선생님 로그인' : '원장님·선생님 로그인'}</p>
+        <p>${SCORE ? '단어시험 채점 · 선생님 로그인' : '새솔 ALL IN ONE · 원장님·선생님 로그인'}</p>
         <label class="field"><span>아이디</span><input type="text" name="login_id" required autocapitalize="off" autocomplete="username"></label>
         <label class="field"><span>비밀번호</span><input type="password" name="password" required autocomplete="current-password"></label>
         <div class="err"></div>
@@ -240,7 +240,7 @@
       <div class="shell" id="shell">
         <div class="topbar"><button id="menuBtn" aria-label="메뉴">☰</button><b>${h(state.academy)}</b></div>
         <aside class="side">
-          <div class="brand"><div class="brand-mark">${h(state.academy.slice(0, 1))}</div><div><div class="brand-name">${h(state.academy)}</div><div class="brand-sub">학원 관리</div></div></div>
+          <div class="brand"><div class="brand-mark">${h(state.academy.slice(0, 1))}</div><div><div class="brand-name">${h(state.academy)}</div><div class="brand-sub">새솔 ALL IN ONE</div></div></div>
           <nav class="nav">
             ${NAV.filter((g) => !g.owner || me.role === 'owner').map((g) => `
               <div class="nav-group ${g.owner ? 'owner' : ''}">
@@ -612,7 +612,7 @@
     return a.map((x) => `<span class="chip lesson-chip">${h(x.area)}${x.book ? ` · ${h(x.book)}` : ''}${x.unit ? ` · UNIT ${x.unit}` : ''}</span>${withMemo && x.memo ? ` <span class="small">${h(x.memo)}</span>` : ''} `).join(withMemo ? '<br>' : '');
   }
   async function renderLog(box, courseId, date) {
-    const [{ log, notes, recent, units, hw_miss, fields, words, tracks = [], moods = [], hw_src: hwSrc = null, hw_checks: hwChecks = [], hw_open: hwOpen = [], indiv = null, indiv_src: indivSrc = [], indiv_checks: indivChecks = [], last_book: lastBookArr = [], toc = [] }, att] = await Promise.all([api('GET', `/api/classlog?course_id=${courseId}&date=${date}`), api('GET', `/api/attendance?course_id=${courseId}&date=${date}`)]);
+    const [{ log, notes, recent, units, hw_miss, fields, words, tracks = [], moods = [], hw_src: hwSrc = null, hw_checks: hwChecks = [], hw_open: hwOpen = [], indiv = null, indiv_src: indivSrc = [], indiv_checks: indivChecks = [], last_book: lastBookArr = [], toc = [], prev_lessons: prevLessons = null, last_hw_books: lastHwBooks = [] }, att] = await Promise.all([api('GET', `/api/classlog?course_id=${courseId}&date=${date}`), api('GET', `/api/attendance?course_id=${courseId}&date=${date}`)]);
     const noteOf = new Map(notes.map((n) => [n.student_id, n]));
     const wordOf = new Map();
     for (const w of words || []) { if (!wordOf.has(w.student_id)) wordOf.set(w.student_id, []); wordOf.get(w.student_id).push(w); }
@@ -628,9 +628,12 @@
     const T = tracks.length > 0; // 영역(Speaking·Grammar…)으로 쓰는 반
     let lessons = [];
     try { lessons = log && log.lessons ? JSON.parse(log.lessons) : []; } catch {}
+    // 교재 고정: 오늘 아직 안 썼으면 지난 수업의 영역·교재를 그대로 골라 둬요 (UNIT·내용은 비워 둬요)
+    const stickyL = !lessons.length && !!prevLessons;
+    if (stickyL) { try { lessons = JSON.parse(prevLessons).map((x) => ({ area: x.area, book: x.book })); } catch {} }
     const lessonOf = new Map(lessons.map((x) => [x.area, x]));
     const lessonHtml = !T ? '' : `
-          <div class="field"><span class="small muted">📗 오늘 수업 — 영역을 누르면 교재 · UNIT · 메모 칸이 열려요 (여러 개 골라도 돼요)</span>
+          <div class="sec sec-prog"><div class="sec-title">📘 수업 진도</div><div class="sec-help">영역을 누르면 교재 · UNIT · 수업 내용 칸이 열려요 (여러 개 골라도 돼요)</div>
             <div class="chips mt-s">${tracks.map((t) => `<button type="button" class="pick area-pick ${lessonOf.has(t.name) ? 'on' : ''}" data-area="${h(t.name)}">${h(t.name)}</button>`).join('')}</div>
             ${tracks.map((t) => { const L = lessonOf.get(t.name) || {}; return `
             <div class="lesson-card" data-larea="${h(t.name)}" ${lessonOf.has(t.name) ? '' : 'hidden'}>
@@ -646,7 +649,7 @@
     const classHtml = !T ? '' : `
           <div class="field"><span class="small muted">✨ 성취도 — 반 전체 분위기를 적거나, 학생을 골라 따로 적을 수 있어요</span>
             <div class="grid g2 mt-s">
-              <div class="lesson-card"><b>👥 반 전체</b>
+              <div class="lesson-card"><div class="row"><b>👥 반 전체</b><span class="space"></span><button type="button" class="btn sm danger-ghost" id="classClr">🗑 지우기</button></div>
                 <div class="small muted mt-s">수업 분위기</div>
                 <div class="chips">${moods.map((m) => `<button type="button" class="pick" data-mood="${h(m)}" ${log && log.class_mood === m ? 'data-on="1"' : ''}>${h(m)}</button>`).join('')}</div>
                 <div class="small muted mt-s">반 전체 성취도</div>
@@ -668,7 +671,7 @@
       return `<div class="seg sm hwc" data-hsid="${sid}" data-hidx="${i}">${['○', '△', '×'].map((v) => `<button type="button" data-hv="${v}" class="${c && c.status === v ? 'on' : ''}">${v}</button>`).join('')}</div>${c && c.done_at ? `<div class="small green-t">✓ 늦게 해 옴 ${prettyDate(c.done_at.slice(0, 10))}</div>` : ''}`;
     };
     const hwCheckHtml = !hwSrc || !hwSrc.items.length || !att.rows.length ? '' : `
-          <div class="field hwcheck"><div class="row"><span class="small muted">📋 <b>지난 숙제 검사</b> — ${prettyDate(hwSrc.date)}에 낸 숙제 ${hwSrc.items.length}건 · 누르면 바로 저장돼요 · △·×는 대시보드 "미이행 숙제"에 올라가요</span></div>
+          <div class="sec sec-chk hwcheck"><div class="sec-title">📋 지난 숙제 검사</div><div class="sec-help">${prettyDate(hwSrc.date)}에 낸 숙제 ${hwSrc.items.length}건 · 누르면 바로 저장돼요 · △·×는 대시보드 "미이행 숙제"에 올라가요</div>
             <div class="table-wrap"><table class="list"><thead><tr><th>학생</th>${hwSrc.items.map((t, i) => `<th style="min-width:150px"><div class="small">${i + 1}. ${h(t)}</div><button type="button" class="btn sm mt-s" data-hwall="${i}">모두 ○</button></th>`).join('')}</tr></thead>
               <tbody>${att.rows.map((r) => `<tr><td style="white-space:nowrap"><b>${h(r.name)}</b>${openOf.get(r.student_id) ? `<div class="small red-t">밀린 숙제 ${openOf.get(r.student_id)}건</div>` : ''}</td>${hwSrc.items.map((_, i) => `<td>${HWC(r.student_id, i)}</td>`).join('')}</tr>`).join('')}</tbody></table></div></div>`;
     // ── 교재 목차로 쓰는 반 (HM1-1 등): 교재 → 대단원 → 중단원 → 소단원 → 페이지
@@ -700,13 +703,14 @@
         <input type="text" data-tpage class="mt-s" value="${h(x.page || '')}" placeholder="페이지 · 메모 (예: p.36~40, 예제 3까지)"></div>`;
     };
     const tocHtml = !TOC ? '' : `
-          <div class="field"><span class="small muted">📗 오늘 수업 — 대단원 → 중단원 → 소단원을 고르고 페이지를 적어요</span>
+          <div class="sec sec-prog"><div class="sec-title">📘 수업 진도</div><div class="sec-help">대단원 → 중단원 → 소단원을 고르고 페이지를 적어요</div>
             <div id="tocLines">${(tocSaved.length ? tocSaved : [tocNext() || {}]).map(tocLine).join('')}</div>
             <button type="button" class="linkbtn small" id="tocAdd">＋ 줄 추가 (여러 단원을 나간 날)</button></div>`;
     // ── 개별 수업 반 (초등수학 A·B): 학생마다 진도·숙제 줄
     const I = !!indiv;
     const IB = indiv ? indiv.books : [];
     const lastBookOf = new Map(lastBookArr.map((x) => [x.student_id, x.book]));
+    const hwBooksOf = new Map(lastHwBooks.map((x) => [x.student_id, x.books]));
     const srcOf = new Map(indivSrc.map((x) => [x.student_id, x]));
     const ichk = new Map(indivChecks.map((c) => [`${c.src_log_id}|${c.item_idx}|${c.student_id}`, c]));
     const jparse = (v) => { try { return v ? JSON.parse(v) : []; } catch { return []; } };
@@ -721,15 +725,15 @@
               const open = openOf.get(r.student_id);
               return `<div class="lesson-card istu" data-isid="${r.student_id}">
                 <div class="row" style="gap:8px">${sAvatar({ id: r.student_id, name: r.name, photo_v: r.photo_v }, 28)}<b>${h(r.name)}</b>${r.status ? statusChip(r.status) : ''}${open ? `<span class="chip red">밀린 숙제 ${open}건</span>` : ''}</div>
-                ${src ? `<div class="ichk"><span class="small muted">📋 ${prettyDate(src.date)} 숙제 검사</span>${src.items.map((t, i) => { const c = ichk.get(`${src.log_id}|${i}|${r.student_id}`); return `<div class="row" style="gap:6px;margin-top:4px"><span class="small" style="flex:1">${i + 1}. ${h(t)}</span><div class="seg sm hwc" data-hsrc="${src.log_id}" data-hsid="${r.student_id}" data-hidx="${i}">${['○', '△', '×'].map((v) => `<button type="button" data-hv="${v}" class="${c && c.status === v ? 'on' : ''}">${v}</button>`).join('')}</div>${c && c.done_at ? '<span class="small green-t">✓ 늦게 해 옴</span>' : ''}</div>`; }).join('')}</div>` : ''}
-                <div class="small muted mt-s">📘 오늘 진도</div>
+                ${src ? `<div class="ichk sec-chk"><div class="isec-title">📋 지난 숙제 검사 <span class="small muted">${prettyDate(src.date)}</span></div>${src.items.map((t, i) => { const c = ichk.get(`${src.log_id}|${i}|${r.student_id}`); return `<div class="row" style="gap:6px;margin-top:4px"><span class="small" style="flex:1">${i + 1}. ${h(t)}</span><div class="seg sm hwc" data-hsrc="${src.log_id}" data-hsid="${r.student_id}" data-hidx="${i}">${['○', '△', '×'].map((v) => `<button type="button" data-hv="${v}" class="${c && c.status === v ? 'on' : ''}">${v}</button>`).join('')}</div>${c && c.done_at ? '<span class="small green-t">✓ 늦게 해 옴</span>' : ''}</div>`; }).join('')}</div>` : ''}
+                <div class="isec sec-prog"><div class="isec-title">📘 수업 진도</div>
                 <div class="ilines" data-kind="p">${(pg.length ? pg : [{ book: lastBookOf.get(r.student_id) || '' }]).map((x) => lineHtml('p', x)).join('')}</div>
-                <button type="button" class="linkbtn small" data-iadd="p">＋ 진도 줄</button>
-                <div class="small muted mt-s">✏️ 숙제</div>
-                <div class="ilines" data-kind="h">${(hw.length ? hw : [{}]).map((x) => lineHtml('h', x)).join('')}</div>
-                <button type="button" class="linkbtn small" data-iadd="h">＋ 숙제 줄</button>
+                <button type="button" class="linkbtn small" data-iadd="p">＋ 진도 줄</button></div>
+                <div class="isec sec-hw"><div class="isec-title">✏️ 숙제</div>
+                <div class="ilines" data-kind="h">${(hw.length ? hw : (hwBooksOf.get(r.student_id) || [lastBookOf.get(r.student_id) || '']).map((b2) => ({ book: b2 }))).map((x) => lineHtml('h', x)).join('')}</div>
+                <button type="button" class="linkbtn small" data-iadd="h">＋ 숙제 줄</button></div>
                 <details class="mt-s" ${n.achieve || n.note ? 'open' : ''}><summary class="small muted">성취도 · 메모</summary>
-                  <div class="row mt-s" style="gap:8px">${seg('ach_' + r.student_id, [['상', '상'], ['중', '중'], ['하', '하']], n.achieve)}<input type="text" name="note_${r.student_id}" value="${h(n.note || '')}" placeholder="예: 계산 실수 줄었음" style="flex:1"></div></details>
+                  <div class="row mt-s" style="gap:8px">${seg('ach_' + r.student_id, [['상', '상'], ['중', '중'], ['하', '하']], n.achieve)}<input type="text" name="note_${r.student_id}" value="${h(n.note || '')}" placeholder="예: 계산 실수 줄었음" style="flex:1"><button type="button" class="btn sm danger-ghost" data-achclr="${r.student_id}" title="성취도·메모 지우기">🗑</button></div></details>
                 <input type="hidden" name="hw_${r.student_id}" value="${h(n.hw || '')}">
               </div>`;
             }).join('')}
@@ -737,11 +741,12 @@
     const seg = (name, opts, val) => `<div class="seg sm">${opts.map(([v, l]) => `<button type="button" data-seg="${name}" data-v="${v}" class="${val === v ? 'on' : ''}">${l}</button>`).join('')}<input type="hidden" name="${name}" value="${h(val || '')}"></div>`;
     box.innerHTML = `
       <div class="card mt">
-        <div class="row"><h2 style="margin:0">📘 ${prettyDate(date)} 수업 일지</h2><span class="space"></span>${log ? `<span class="small muted">${h(log.teacher_name || '')} · ${prettyTime(log.updated_at)} 저장</span>` : '<span class="chip orange">아직 안 씀</span>'}</div>
+        <div class="row"><h2 style="margin:0">📘 ${prettyDate(date)} 수업 일지</h2><span class="space"></span>${log && log.draft ? `<span class="chip orange">✏️ 숙제만 저장됨 · 일지는 아직 안 씀</span>` : log ? `<span class="small muted">${h(log.teacher_name || '')} · ${prettyTime(log.updated_at)} 저장</span>` : '<span class="chip orange">아직 안 씀</span>'}</div>
         <form id="logf" class="mt">
+          ${stickyL ? '<div class="small muted">📌 지난 수업 교재를 그대로 골라 뒀어요. 바뀌었으면 다른 교재를 누르세요.</div>' : ''}
           ${lessonHtml}${tocHtml}
           ${T || I || TOC ? `<details ${log && log.content ? 'open' : ''}><summary class="small muted">✏️ ${I ? '반 전체 메모 (필요할 때만)' : '기타 메모 (필요할 때만)'}</summary><textarea name="content" class="mt-s" placeholder="예: 다음 시간 준비물">${h(log ? log.content || '' : '')}</textarea></details>`
-            : `<label class="field"><span>수업 내용 · 진도</span><textarea name="content" placeholder="예: 일차함수 그래프 그리기, 교재 p.38~44">${h(log ? log.content || '' : '')}</textarea></label>`}
+            : `<div class="sec sec-prog"><div class="sec-title">📘 수업 진도</div><textarea name="content" placeholder="예: 일차함수 그래프 그리기, 교재 p.38~44">${h(log ? log.content || '' : '')}</textarea></div>`}
           <div class="field" ${(T || I || TOC) && !units.length ? 'hidden' : ''}><div class="row"><span class="small muted">📚 교재 · 단원 — 눌러서 고르세요 · ${units.length ? `진도율 ${Math.round((doneN / units.length) * 100)}% (${doneN}/${units.length})` : '아직 교재·단원이 없어요'}</span><span class="space"></span><a href="#" id="editUnits" class="small">교재·단원·기타 항목 ${units.length || fields.length ? '고치기' : '설정하기'}</a></div>
             ${bookNames.filter(Boolean).length ? `<div class="chips mt-s">${bookNames.filter(Boolean).map((b) => `<button type="button" class="pick ${chosenBooks.has(b) ? 'on' : ''}" data-book="${h(b)}">📘 ${h(b)}</button>`).join('')}</div>` : ''}
             <div id="unitArea">${bookNames.map((b) => {
@@ -755,17 +760,17 @@
             <div class="row" style="margin-top:6px"><b class="small" style="min-width:90px">${h(fd.name)}</b>
               ${fd.options && fd.options.length ? `<div class="chips">${fd.options.map((o) => `<button type="button" class="pick ${extras[fd.name] === o ? 'on' : ''}" data-ex="${i}" data-v="${h(o)}">${h(o)}</button>`).join('')}</div>` : `<input type="text" data-ext="${i}" value="${h(extras[fd.name] || '')}" style="flex:1">`}
             </div>`).join('')}</div>` : ''}
-          ${T ? `<div class="field"><span class="small muted">✏️ 숙제 — 오늘 수업한 교재가 자동으로 들어가요 · UNIT이나 메모를 넣은 것만 숙제로 저장돼요</span>
+          ${T ? `<div class="sec sec-hw"><div class="sec-title">✏️ 숙제</div><div class="sec-help">오늘 수업한 교재가 자동으로 들어가요 · UNIT이나 메모를 넣은 것만 숙제로 저장돼요</div>
             <div id="hwRows"></div>
             <div id="hwLines"></div>
             <button type="button" class="btn sm mt-s" id="hwLineAdd">＋ 메모 줄 추가 (교재 말고 다른 과제)</button>
           </div>`
-            : I ? '' : `<label class="field"><span>숙제</span><input type="text" name="homework" value="${h(log ? log.homework || '' : '')}" placeholder="예: 쎈 p.45~50"></label>`}
+            : I ? '' : `<div class="sec sec-hw"><div class="sec-title">✏️ 숙제</div><input type="text" name="homework" value="${h(log ? log.homework || '' : '')}" placeholder="예: 쎈 p.45~50"></div>`}
           ${classHtml.replace("${'__CLASSACH__'}", '').replace('__CLASSACH__', seg('class_achieve', [['상', '상'], ['중', '중'], ['하', '하']], log ? log.class_achieve : ''))}
           ${hwCheckHtml}
           ${indivHtml()}
           ${att.rows.length && !I ? `<div class="field"><div class="row"><span class="small muted">학생별 ${hwCheckHtml ? '' : '숙제 검사 · '}성취도 · 메모 (선생님들끼리만 봐요 · 학부모 문자로 나가지 않아요)</span><span class="space"></span>${hwCheckHtml ? '' : '<button type="button" class="btn sm" id="hwAll">숙제 모두 ○</button>'}</div>
-            <div class="table-wrap"><table class="list logtable"><thead><tr><th>학생</th><th>출결</th>${hasWords ? '<th>단어시험</th>' : ''}${hwCheckHtml ? '' : '<th>숙제 검사</th>'}<th>성취도</th><th>메모</th></tr></thead><tbody>${att.rows.map((r) => {
+            <div class="table-wrap"><table class="list logtable"><thead><tr><th>학생</th><th>출결</th>${hasWords ? '<th>단어시험</th>' : ''}${hwCheckHtml ? '' : '<th>숙제 검사</th>'}<th>성취도</th><th>메모</th><th></th></tr></thead><tbody>${att.rows.map((r) => {
               const n = noteOf.get(r.student_id) || {};
               const m = missOf.get(r.student_id);
               return `<tr data-sid="${r.student_id}" ${T && !(n.note || n.achieve || (!hwCheckHtml && n.hw)) ? 'hidden' : ''}><td style="min-width:130px"><div class="row" style="flex-wrap:nowrap">${sAvatar({ id: r.student_id, name: r.name, photo_v: r.photo_v }, 26)}<div><b>${h(r.name)}</b>${m && m.miss ? `<div class="small red-t">최근 숙제 × ${m.miss}번</div>` : ''}</div></div></td>
@@ -773,9 +778,11 @@
                 ${hasWords ? `<td>${(wordOf.get(r.student_id) || []).map((w) => `<span class="wchip ${w.passed ? 'ok' : 'no'}">${w.attempt > 1 ? '재 ' : ''}${w.score}/${w.total} ${w.passed ? '✓' : '✗'}</span>`).join(' ') || '<span class="muted small">-</span>'}</td>` : ''}
                 ${hwCheckHtml ? `<td hidden><input type="hidden" name="hw_${r.student_id}" value="${h(n.hw || '')}"></td>` : `<td>${seg('hw_' + r.student_id, [['○', '○'], ['△', '△'], ['×', '×']], n.hw)}</td>`}
                 <td>${seg('ach_' + r.student_id, [['상', '상'], ['중', '중'], ['하', '하']], n.achieve)}</td>
-                <td style="min-width:200px"><input type="text" name="note_${r.student_id}" value="${h(n.note || '')}" placeholder="예: 질문 많이 함, 계산 실수"></td></tr>`;
+                <td style="min-width:200px"><input type="text" name="note_${r.student_id}" value="${h(n.note || '')}" placeholder="예: 질문 많이 함, 계산 실수"></td>
+                <td><button type="button" class="btn sm danger-ghost" data-achclr="${r.student_id}" title="이 학생 성취도·메모 지우기">🗑 지우기</button></td></tr>`;
             }).join('')}</tbody></table></div></div>` : ''}
-          <div class="row"><span class="space"></span><button class="btn primary">일지 저장</button></div>
+          <div class="row hwonly-bar"><span class="small muted">수업 끝나자마자 숙제만 먼저 저장하면 <b>새솔로그</b>에 바로 떠요. 일지는 퇴근 전에 마저 쓰세요.</span><span class="space"></span>
+            <button type="button" class="btn" id="hwOnly">✏️ 숙제만 먼저 저장</button><button class="btn primary">일지 저장</button></div>
         </form>
         ${recent.length ? `<div class="small muted mt"><b>지난 수업</b>${recent.map((x) => `<div style="margin-top:4px">${prettyDate(x.date)} — ${x.toc_lessons ? tocText(x.toc_lessons) + ' ' : ''}${lessonText(x.lessons)}${x.books ? `📘 ${h(x.books)} ` : ''}${h(x.content || '')}${x.homework ? ` · 숙제: ${h(x.homework)}` : ''}</div>`).join('')}</div>` : ''}
       </div>`;
@@ -917,10 +924,44 @@
       else { $$('[data-seg^="ach_"].on', tr).forEach((x) => x.click()); const inp = $('input[name^=note_]', tr); if (inp) inp.value = ''; }
     }));
     $('#editUnits', box).onclick = (e) => { e.preventDefault(); setupModal(courseId, () => renderLog(box, courseId, date)); };
+    // 성취도 지우기 (저장된 일지면 바로 지워져요)
+    $$('[data-achclr]', box).forEach((b) => (b.onclick = async () => {
+      const sid = b.dataset.achclr;
+      const name = (att.rows.find((r) => String(r.student_id) === sid) || {}).name || '';
+      if (!confirm(`${name} 학생의 성취도와 메모를 지울까요? (숙제·진도는 그대로 남아요)`)) return;
+      try {
+        await api('POST', '/api/classlog/clear-achieve', { course_id: courseId, date, student_id: Number(sid) });
+        $$(`[data-seg="ach_${sid}"].on`, box).forEach((x) => x.click());
+        const inp = $(`input[name="note_${sid}"]`, box); if (inp) inp.value = '';
+        if (T) { const chip = $(`[data-pickstu="${sid}"]`, box); if (chip && chip.classList.contains('on')) { chip.classList.remove('on'); const tr = $(`tr[data-sid="${sid}"]`, box); if (tr) tr.hidden = true; } }
+        toast(`${name} 학생 성취도를 지웠어요`);
+      } catch (e) { toast(e.message); }
+    }));
+    if ($('#classClr', box)) $('#classClr', box).onclick = async () => {
+      if (!confirm('반 전체 분위기·성취도·메모를 지울까요?')) return;
+      try {
+        await api('POST', '/api/classlog/clear-achieve', { course_id: courseId, date, whole_class: true });
+        $$('[data-mood].on', box).forEach((x) => x.classList.remove('on'));
+        $$('[data-seg="class_achieve"].on', box).forEach((x) => x.click());
+        const t = $('textarea[name=class_note]', box); if (t) t.value = '';
+        toast('반 전체 성취도를 지웠어요');
+      } catch (e) { toast(e.message); }
+    };
+    $('#hwOnly', box).onclick = async () => {
+      const f = Object.fromEntries(new FormData($('#logf', box)));
+      const hwItems = !T ? [] : $$('.hw-row', box).map((r) => { const sel = $('[data-hwbook], [data-hwbooktxt]', r), un = $('[data-hwunit].on', r); return { area: r.dataset.hwarea, book: sel ? sel.value.trim() : '', unit: un ? Number(un.dataset.hwunit) : null, memo: $('[data-hwmemo]', r).value.trim() }; }).filter((x) => x.unit || x.memo)
+        .concat($$('[data-hwline]', box).map((i) => ({ area: '', book: '', unit: null, memo: i.value.trim() })).filter((x) => x.memo));
+      const notesHw = !I ? [] : att.rows.map((r) => { const card = $(`.istu[data-isid="${r.student_id}"]`, box); return { student_id: r.student_id, hw_items: card ? $$('.ilines[data-kind="h"] .iline', card).map((ln) => ({ book: $('[data-ibook]', ln).value, memo: $('[data-imemo]', ln).value.trim() })).filter((x) => x.memo) : [] }; });
+      try {
+        await api('PUT', '/api/classlog', { course_id: courseId, date, hw_only: true, homework: T || I ? '' : f.homework || '', homework_items: hwItems, notes: notesHw });
+        toast('숙제를 저장했어요 · 새솔로그에 바로 보여요 (일지는 나중에 마저 써 주세요)');
+        renderLog(box, courseId, date);
+      } catch (err) { toast(err.message); }
+    };
     $('#logf', box).onsubmit = async (e) => {
       e.preventDefault();
       const f = Object.fromEntries(new FormData(e.target));
-      const linesOf = (sid, kind) => { const card = $(`.istu[data-isid="${sid}"]`, box); if (!card) return []; return $$(`.ilines[data-kind="${kind}"] .iline`, card).map((ln) => ({ book: $('[data-ibook]', ln).value, memo: $('[data-imemo]', ln).value.trim() })).filter((x) => kind === 'h' ? x.memo || x.book : x.memo); };
+      const linesOf = (sid, kind) => { const card = $(`.istu[data-isid="${sid}"]`, box); if (!card) return []; return $$(`.ilines[data-kind="${kind}"] .iline`, card).map((ln) => ({ book: $('[data-ibook]', ln).value, memo: $('[data-imemo]', ln).value.trim() })).filter((x) => x.memo); };
       const notesBody = att.rows.map((r) => ({ student_id: r.student_id, note: f['note_' + r.student_id] || '', hw: f['hw_' + r.student_id] || '', achieve: f['ach_' + r.student_id] || '', progress: linesOf(r.student_id, 'p'), hw_items: linesOf(r.student_id, 'h') }));
       const unit_ids = Object.keys(f).filter((k) => k.startsWith('u_')).map((k) => Number(k.slice(2)));
       try {
@@ -1505,6 +1546,7 @@
           <div class="card logcard">
             <div class="row"><span class="chip">${h(l.subject)}</span><b>${h(l.course_name)}</b>${withAvatar(l.teacher_id, l.teacher_photo_v, l.teacher_name, 20)}<span class="space"></span>${chips(l)}
               <a class="btn sm" href="#/attendance?date=${l.date}&course=${l.course_id}">열기</a></div>
+            ${l.draft ? '<div class="small" style="margin-top:4px"><span class="chip orange">✏️ 숙제만 저장됨 · 일지는 아직 안 씀</span></div>' : ''}
             ${l.lessons ? `<div style="margin-top:6px">${lessonText(l.lessons, true)}</div>` : ''}
             ${l.toc_lessons ? `<div style="margin-top:6px">${tocText(l.toc_lessons)}</div>` : ''}
             ${l.indiv_prog || l.indiv_hw ? `<div class="small" style="margin-top:4px">👤 학생별 진도 ${l.indiv_prog}명 · 숙제 ${l.indiv_hw}명 <span class="muted">(열기에서 자세히)</span></div>` : ''}
@@ -2523,6 +2565,7 @@
           <button class="btn" id="consult">💬 상담 기록</button>
           <button class="btn" id="flag">🚨 걱정 표시</button>
           <button class="btn" onclick="window.print()">🖨️ 인쇄</button>
+          ${isOwner() || isManager() ? '<button class="btn" id="appBtn">📱 새솔로그</button>' : ''}
           ${edit ? '<button class="btn primary" id="edit">인적사항 고치기</button>' : ''}
         </div>
       </div>
@@ -2675,6 +2718,25 @@
     $$('[data-delbook]', el).forEach((b) => (b.onclick = async () => { if (!confirm('이 교재 배부 기록을 지울까요?')) return; try { await api('DELETE', `/api/deliveries/${b.dataset.delbook}`); reload(); } catch (e) { toast(e.message); } }));
     if (!edit) return;
 
+    if ($('#appBtn')) $('#appBtn').onclick = async () => {
+      const st = await api('GET', `/api/students/${id}/app`);
+      const suggest = st.login_id || '';
+      modal({
+        title: `📱 ${s.name} 학생 앱 · 새솔로그`, submitText: st.on ? '저장' : '앱 열어 주기',
+        body: `<div class="howto">학생 앱 「새솔로그」 주소: <b>${location.origin}/study</b><div class="small muted" style="margin-top:4px">학생은 이 아이디·비밀번호로 한 번만 로그인하면, 다음부터는 앱을 열자마자 바로 들어가요. 비밀번호는 학생이 앱에서 직접 바꿀 수 있어요.</div></div>
+          <div class="mt">${st.on ? `<span class="chip green">사용 중</span> ${st.logged_in ? '<span class="small muted">학생이 로그인해 있어요</span>' : '<span class="small muted">아직 로그인 안 함</span>'}` : '<span class="chip">아직 안 열었어요</span>'}</div>
+          <label class="field mt"><span>아이디 (영어·숫자 3자 이상)</span><input type="text" name="login_id" value="${h(suggest)}" required autocapitalize="off" autocomplete="off" placeholder="예: saesol_minji"></label>
+          <label class="field"><span>비밀번호 ${st.on ? '(바꿀 때만 적으세요)' : '(4자 이상)'}</span><input type="text" name="password" autocomplete="off" ${st.on ? '' : 'required'} placeholder="${st.on ? '비워 두면 그대로예요' : '예: 0815'}"></label>
+          <label class="inline-check"><input type="checkbox" name="send" checked> 학생 휴대폰으로 주소·아이디·비밀번호 문자 보내기 (비밀번호를 새로 정할 때만)</label>
+          <div class="small muted">학생이 비밀번호를 잊어버렸으면 여기서 새 비밀번호를 적고 저장하면 돼요.</div>`,
+        foot: st.on ? '<button type="button" class="btn danger" id="appOff">앱 끄기</button>' : '',
+        onOpen: (f, close) => { const off = $('#appOff', f.parentElement); if (off) off.onclick = async () => { if (!confirm('이 학생은 더 이상 앱에 들어갈 수 없어요. 끌까요?')) return; await api('POST', `/api/students/${id}/app`, { action: 'off' }); close(); toast('학생 앱을 껐어요'); }; },
+        onSubmit: async (d) => {
+          const r = await api('POST', `/api/students/${id}/app`, { action: 'save', login_id: d.login_id, password: d.password, send: !!d.send });
+          toast(`저장했어요 · 아이디 ${r.login_id}${r.sent ? ` · 문자 ${r.sent}` : ''}`);
+        },
+      });
+    };
     $('#edit').onclick = () => modal({
       title: '인적사항 고치기', wide: true, body: studentForm(s),
       foot: isOwner() ? '<button type="button" class="btn danger" id="stuDel">🗑 학생 기록 삭제</button>' : '',
@@ -3536,11 +3598,12 @@
   // ───────── 시작 ─────────
   async function start() {
     try {
-      const [me, st] = await Promise.all([api('GET', '/api/me'), api('GET', '/api/settings')]);
-      if (me.user.role === 'student') throw new Error('학생 계정');
+      const me = await api('GET', '/api/me');
+      if (me.user.role === 'student') { location.replace('/study'); return; }
+      const st = await api('GET', '/api/settings');
       state.me = me.user;
       state.academy = st.academy_name || '학원';
-      document.title = SCORE ? `${state.academy} 채점` : state.academy;
+      document.title = SCORE ? `${state.academy} 채점` : '새솔 ALL IN ONE';
       renderShell();
       router();
     } catch {
