@@ -150,6 +150,7 @@ export const SCHEMA = [
     extras TEXT,
     lessons TEXT,
     homework_items TEXT,
+    toc_lessons TEXT,
     class_mood TEXT,
     class_achieve TEXT,
     class_note TEXT,
@@ -375,6 +376,30 @@ export const SCHEMA = [
     done_memo TEXT,
     UNIQUE (src_log_id, item_idx, student_id)
   )`,
+  // 교재 목차 (엑셀로 올린 것). 앱에 미리 들어 있는 목차는 src/toc.js
+  `CREATE TABLE IF NOT EXISTS book_toc (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    book TEXT NOT NULL,
+    subject TEXT NOT NULL,
+    big TEXT NOT NULL,
+    mid TEXT,
+    small TEXT,
+    page INTEGER,
+    seq INTEGER NOT NULL
+  )`,
+  // 요청사항: 원장 ↔ 선생님. to_id 가 비어 있으면 모든 선생님에게.
+  `CREATE TABLE IF NOT EXISTS requests (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    from_id INTEGER NOT NULL,
+    to_id INTEGER,
+    content TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT '미완료',
+    reply TEXT,
+    reply_by INTEGER,
+    replied_at TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+  )`,
   `CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY,
     value TEXT
@@ -473,6 +498,8 @@ export const TEACHER_VIEW_LABELS = {
 const MIGRATIONS = [
   'ALTER TABLE courses ADD COLUMN log_tracks TEXT',
   'ALTER TABLE courses ADD COLUMN log_indiv TEXT',
+  'ALTER TABLE courses ADD COLUMN log_toc TEXT',
+  'ALTER TABLE class_logs ADD COLUMN toc_lessons TEXT',
   'ALTER TABLE class_log_notes ADD COLUMN progress TEXT',
   'ALTER TABLE class_log_notes ADD COLUMN hw_items TEXT',
   'ALTER TABLE class_logs ADD COLUMN lessons TEXT',

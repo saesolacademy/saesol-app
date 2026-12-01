@@ -422,3 +422,13 @@ table.match select, table.match input[type=month], table.match input[type=text] 
 .iline select, .iline input { padding: 8px 10px; }
 .ichk { background: #fff; border: 1px dashed var(--line); border-radius: 10px; padding: 8px 10px; margin-top: 8px; }
 @media (max-width: 640px) { .iline { display: grid; grid-template-columns: 1fr auto; } .iline select { grid-column: 1 / -1; width: 100% !important; } .iline input { min-width: 0 !important; } }
+.toc-sel { display: grid; grid-template-columns: 1fr 1fr 1.4fr; gap: 6px; }
+@media (max-width: 640px) { .toc-sel { grid-template-columns: 1fr; } }
+.req-item { border-top: 1px solid #f0ede6; padding: 10px 2px; }
+.req-item:first-child { border-top: 0; }
+.req-item.done { opacity: .6; }
+.req-content { white-space: pre-wrap; margin: 6px 0; }
+.req-reply { gap: 6px; flex-wrap: nowrap; }
+.req-reply select { width: auto; }
+.req-reply input { flex: 1; min-width: 0; }
+@media (max-width: 640px) { .req-reply { flex-wrap: wrap; } .req-reply input { flex-basis: 100%; order: 3; } }
