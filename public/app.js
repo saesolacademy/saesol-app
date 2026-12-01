@@ -536,7 +536,11 @@
         ${cc.table.map((r) => `<tr><td><b>${r.level}</b></td>${sj.map((x) => `<td>${r[x] || 0}</td>`).join('')}<td><b>${r.합계}</b></td><td>${r.students}명</td></tr>`).join('')}
         <tr style="background:#eef6e3"><td><b>합계</b></td>${sj.map((x) => `<td><b>${cc.col[x] || 0}</b></td>`).join('')}<td><b>${cc.total}</b></td><td><b>${cc.students}명</b></td></tr>
       </tbody></table></div>
-      <div class="small muted mt">재원생이 듣는 반을 한 명·한 반씩 셌어요 (예: 한 학생이 영어·수학을 들으면 2강좌). 초·중·고는 학생 학년으로 나눠요.
+      <h3 style="margin:16px 0 0">👩‍🏫 선생님별 강좌 수</h3>
+      <div class="table-wrap mt"><table class="list cc-table" id="${id}T"><thead><tr><th>선생님</th>${cc.levels.map((x) => `<th>${x}</th>`).join('')}${sj.map((x) => `<th>${x}</th>`).join('')}<th>합계</th><th>반</th><th>학생 수</th></tr></thead><tbody>
+        ${cc.by_teacher.map((t) => `<tr><td style="white-space:nowrap">${t.teacher_id ? withAvatar(t.teacher_id, t.photo_v, t.name, 22) : h(t.name)}</td>${cc.levels.map((x) => `<td>${t.levels[x] || 0}</td>`).join('')}${sj.map((x) => `<td>${t.subjects[x] || 0}</td>`).join('')}<td><b>${t.total}</b></td><td>${t.courses}</td><td>${t.students}명</td></tr>`).join('') || `<tr><td colspan="${cc.levels.length + sj.length + 4}" class="empty">아직 반에 학생이 없어요</td></tr>`}
+      </tbody></table></div>
+      <div class="small muted mt">재원생이 듣는 반을 한 명·한 반씩 셌어요 (예: 한 학생이 영어·수학을 들으면 2강좌). 유치·초·중·고는 학생 학년으로 나눠요 (유치부는 학년에 '유치' 또는 '7세'처럼 적어 주세요).
         ${cc.excluded.length ? `<br>🚫 세지 않는 반: <b>${cc.excluded.map((c) => `${h(c.name)} (${c.n}명)`).join(', ')}</b>` : ''}</div>
     </div>`;
   }
@@ -2254,6 +2258,7 @@
       { name: '비용', rows: [['항목', '선생님', '금액', '메모'], ...d.expenses.map((x) => [x.category, x.teacher_name || '공통', x.amount, x.memo || ''])] },
       { name: '6개월', rows: [['달', '매출', '비용', '순이익'], ...d.trend.map((t) => [t.month, t.revenue, t.cost, t.profit])] },
       { name: '강좌 수', rows: [['구분', ...d.course_count.subjects, '합계', '학생 수'], ...d.course_count.table.map((r) => [r.level, ...d.course_count.subjects.map((x) => r[x] || 0), r.합계, r.students]), ['합계', ...d.course_count.subjects.map((x) => d.course_count.col[x] || 0), d.course_count.total, d.course_count.students], [], ['세지 않는 반', d.course_count.excluded.map((c) => c.name).join(', ')]] },
+      { name: '선생님별 강좌 수', rows: [['선생님', ...d.course_count.levels, ...d.course_count.subjects, '합계', '반 수', '학생 수'], ...d.course_count.by_teacher.map((t) => [t.name, ...d.course_count.levels.map((x) => t.levels[x] || 0), ...d.course_count.subjects.map((x) => t.subjects[x] || 0), t.total, t.courses, t.students])] },
     ]);
     $('#expAdd').onclick = () => modal({
       title: `${mLabel} 비용 넣기`,
@@ -3368,13 +3373,14 @@
       </div>
       <div class="grid g2 mt">
         <div class="card"><h2>입고 내역</h2>${d.stock.length ? `<table class="list"><thead><tr><th>입고일</th><th>수량</th><th>거래처</th><th>메모</th><th></th></tr></thead><tbody>${d.stock.map((x) => `<tr><td>${h(x.date)}</td><td><b>${x.qty > 0 ? '+' : ''}${x.qty}</b></td><td>${h(x.supplier || '')}</td><td class="small">${h(x.memo || '')} <span class="muted">${h(x.created_by_name || '')}</span></td><td>${manage ? `<button class="btn sm danger" data-delst="${x.id}">삭제</button>` : ''}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">입고 기록이 없어요</div>'}</div>
-        <div class="card"><h2>배부 내역 <span class="small muted">${d.deliveries.length}건</span></h2>${d.deliveries.length ? `<div style="max-height:420px;overflow-y:auto"><table class="list"><tbody>${d.deliveries.map((x) => `<tr><td>${h(x.date)}</td><td><a href="#/students/${x.student_id}"><b>${h(x.student_name)}</b></a> <span class="small muted">${h(x.school || '')} ${h(x.grade || '')}</span></td><td>${x.qty}권</td><td>${won(x.price)}</td><td class="small muted">${h(x.given_by_name || '')}</td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">아직 배부하지 않았어요</div>'}</div>
+        <div class="card"><h2>배부 내역 <span class="small muted">${d.deliveries.length}건</span></h2>${d.deliveries.length ? `<div style="max-height:420px;overflow-y:auto"><table class="list"><tbody>${d.deliveries.map((x) => `<tr><td>${h(x.date)}</td><td><a href="#/students/${x.student_id}"><b>${h(x.student_name)}</b></a> <span class="small muted">${h(x.school || '')} ${h(x.grade || '')}</span></td><td>${x.qty}권</td><td>${won(x.price)}</td><td class="small muted">${h(x.given_by_name || '')}</td><td style="text-align:right">${isOwner() || x.given_by === state.me.id ? `<button class="btn sm danger" data-cdeliv="${x.id}">삭제</button>` : ''}</td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">아직 배부하지 않았어요</div>'}</div>
       </div>`;
     if ($('#bkPhoto')) $('#bkPhoto').onclick = () => pickImage(`/api/catalog/${b.id}/image`, reload, 1.3);
     if ($('#bkIn')) $('#bkIn').onclick = () => stockModal(b, meta.suppliers);
     if ($('#bkEdit')) $('#bkEdit').onclick = () => bookModal(meta, b);
     $('#bkGive').onclick = () => deliverModal(b);
     $$('[data-delst]', el).forEach((x) => (x.onclick = async () => { if (!confirm('이 입고 기록을 지울까요?')) return; await api('DELETE', `/api/book-stock/${x.dataset.delst}`); reload(); }));
+    $$('[data-cdeliv]', el).forEach((x) => (x.onclick = async () => { if (!confirm('이 배부 기록을 지울까요?\n학생 명부·청구서의 교재비에서도 빠지고, 재고가 다시 늘어나요.')) return; try { await api('DELETE', `/api/deliveries/${x.dataset.cdeliv}`); toast('지웠어요'); reload(); } catch (e) { toast(e.message); } }));
   }
 
   // ───────── 청구서 보내기 (원장) ─────────
@@ -3392,7 +3398,7 @@
     const state = (r) => r.total === 0 ? (r.last_bill ? '<span class="chip green">청구 후 완납</span>' : '<span class="chip green">완납</span>')
       : r.last_bill ? `<span class="chip orange">청구함 · 미수납</span>` : '<span class="chip">청구 전</span>';
     el.innerHTML = `
-      <div class="page-head"><div><h1>청구서 보내기</h1><p>교육비 청구서와 교재비 청구서를 따로 보낼 수 있어요. 보낸 기록과 상태도 종류별로 따로 남아요.</p></div>
+      <div class="page-head"><div><h1>청구서 보내기</h1><p>교육비 청구서와 교재비 청구서를 따로 보낼 수 있어요. 교재비는 <b>지금까지 배부한 교재 중 아직 수납 안 된 것만</b> 들어가요. 잘못 넣은 배부는 ✕로 지우세요.</p></div>
         <div class="row"><input type="month" id="mon" value="${h(month)}" style="width:auto"></div></div>
       ${d.bank_account || d.bank_account_book ? '' : '<div class="banner info">🏦 입금 계좌가 아직 없어요. <a href="#/settings">설정</a>에서 교육비·교재비 입금 계좌를 넣어 주세요.</div>'}
       <div class="tabs" style="margin-bottom:12px">${['tuition', 'book', 'all'].map((k) => `<a class="btn ${kind === k ? 'primary' : ''}" href="${link({ kind: k })}">${k === 'tuition' ? '💳 교육비 청구' : k === 'book' ? '📚 교재비 청구' : '🧾 함께 청구'}</a>`).join('')}</div>
@@ -3406,13 +3412,19 @@
             <td><a href="#/students/${r.id}"><b>${h(r.name)}</b></a> <span class="small muted">${h(r.school || '')} ${h(r.grade || '')}</span>${r.has_phone ? '' : ' <span class="chip red">번호 없음</span>'}</td>
             ${showT ? `<td style="text-align:right">${won(r.fee)}${r.discount ? `<div class="small muted">할인 -${won(r.discount)}</div>` : ''}${r.extra ? `<div class="small muted">추가 +${won(r.extra)}</div>` : ''}</td>
             <td style="text-align:right">${r.tuition_due ? `<b>${won(r.tuition_due)}</b>` : '-'}${r.paid ? `<div class="small muted">낸 금액 ${won(r.paid)}</div>` : ''}</td>` : ''}
-            ${showB ? `<td style="text-align:right">${r.book_due ? `<b>${won(r.book_due)}</b>` : '-'}${!showT && r.recent_books ? `<div class="small muted">${h(r.recent_books)}</div>` : ''}</td>` : ''}
+            ${showB ? `<td style="text-align:right">${r.book_due ? `<b>${won(r.book_due)}</b>` : '-'}${(r.book_items || []).map((x) => `<div class="small bitem"><span class="muted">${h(x.date.slice(5).replace('-', '/'))}</span> ${h(x.title)}${x.qty > 1 ? ` x${x.qty}` : ''} <b>${won(x.unpaid)}</b>${x.unpaid < x.amount ? '<span class="muted"> (일부 냄)</span>' : ''}<button class="btn sm danger-ghost" data-bdel="${x.id}" title="배부 기록 삭제">✕</button></div>`).join('')}</td>` : ''}
             <td style="text-align:right"><b style="font-size:15px">${won(r.total)}</b></td>
             <td class="small">${r.last_bill ? `${prettyTime(r.last_bill.sent_at)}<div class="muted">${won(r.last_bill.total)}${r.bill_count > 1 ? ` · ${r.bill_count}번째` : ''} ${r.last_bill.status === '미리보기' ? '(미리보기)' : ''}</div>` : '<span class="muted">-</span>'}</td>
             <td>${state(r)}</td></tr>`).join('') || `<tr><td colspan="8" class="empty">보낼 ${KL[kind]} 청구서가 없어요</td></tr>`}</tbody></table></div>
         <div class="sticky-bar row"><span id="pc">0명 선택</span><span class="space"></span><button class="btn" id="prev">문자 미리 보기</button><button class="btn primary" id="send" disabled>${KL[kind]} 청구서 보내기</button></div>
       </div>
       <div class="small muted mt">상태는 수납이 기록되는 대로 바뀌어요. 결제·입금 대조로 기록하면 "청구 후 완납"으로 바뀌어요.</div>`;
+    $$('[data-bdel]', el).forEach((b) => (b.onclick = async () => {
+      const r = rows.find((x) => (x.book_items || []).some((i) => i.id === Number(b.dataset.bdel)));
+      const it = r && r.book_items.find((i) => i.id === Number(b.dataset.bdel));
+      if (!it || !confirm(`${r.name} 학생의 "${it.title}" 배부 기록을 지울까요?\n지우면 청구서와 학생 명부에서도 빠지고, 재고도 다시 늘어나요.`)) return;
+      try { await api('DELETE', `/api/deliveries/${it.id}`); toast('지웠어요'); reload(); } catch (e) { toast(e.message); }
+    }));
     const picked = () => $$('[data-pick]:checked', el).map((x) => Number(x.dataset.pick));
     const upd = () => { const n = picked().length; $('#pc').textContent = `${n}명 선택 · ${won(rows.filter((r) => picked().includes(r.id)).reduce((a, r) => a + r.total, 0))}`; $('#send').disabled = !n; };
     $$('[data-pick]', el).forEach((x) => (x.onchange = upd));

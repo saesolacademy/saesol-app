@@ -486,3 +486,5 @@ table.match select, table.match input[type=month], table.match input[type=text] 
 .sug:last-child { border-bottom: 0; }
 .sug:hover { background: #f4f9ec; }
 .riskboard { border: 2px solid #f3b0aa; }
+.bitem { display: flex; justify-content: flex-end; align-items: center; gap: 4px; margin-top: 3px; white-space: nowrap; }
+.bitem .btn.sm { padding: 0 6px; min-height: 22px; font-size: 11px; }

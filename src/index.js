@@ -1251,7 +1251,7 @@ route('GET', '/api/finance/summary', async (ctx) => {
 
 // ───────── 수강 강좌 수 (초·중·고 × 국·영·수) ─────────
 // 재원생이 듣는 (학생 × 반) 개수예요. LEEDI(레디)반·몬스터매스(월수)반처럼 원장님이 뺀 반은 세지 않아요.
-const COUNT_LEVELS = ['초등', '중등', '고등'];
+const COUNT_LEVELS = ['유치', '초등', '중등', '고등'];
 const COUNT_SUBJ = ['국어', '영어', '수학'];
 function autoExcluded(c) {
   const n = String(c.name || '');
@@ -1259,14 +1259,16 @@ function autoExcluded(c) {
 }
 function countLevel(st, c) {
   const g = String(st.grade || '').trim(), sc = String(st.school || '').trim();
+  if (/유치|^\d\s*세|어린이집|킨더|kinder/i.test(g) || /유치원|어린이집|킨더|kinder/i.test(sc)) return '유치';
   if (/^초|초\s?\d/.test(g) || /초(등학교)?$/.test(sc)) return '초등';
   if (/^중|중\s?\d/.test(g) || /중(학교)?$/.test(sc)) return '중등';
   if (/^고|고\s?\d/.test(g) || /고(등학교)?$/.test(sc)) return '고등';
   const n = String(c.name || '');
+  if (/유치|키즈|kids|^K\d?/i.test(n)) return '유치';
   if (/초등|^E/i.test(n)) return '초등';
   if (/중등|^M/i.test(n)) return '중등';
   if (/고등|^H/i.test(n)) return '고등';
-  return '기타';
+  return '미분류';
 }
 function countExcludeIds(settings, courses) {
   try {
@@ -1278,8 +1280,9 @@ function countExcludeIds(settings, courses) {
 async function courseCounts(db, settings) {
   const courses = await q.all(db, `SELECT c.id, c.name, c.subject, (SELECT COUNT(*) FROM enrollments e JOIN students s ON s.id = e.student_id WHERE e.course_id = c.id AND s.status = '재원') AS n FROM courses c WHERE c.active = 1 ORDER BY c.name`);
   const ex = countExcludeIds(settings, courses);
-  const rows = await q.all(db, `SELECT e.student_id, s.grade, s.school, c.id, c.name, c.subject FROM enrollments e JOIN courses c ON c.id = e.course_id JOIN students s ON s.id = e.student_id WHERE c.active = 1 AND s.status = '재원'`);
-  const levels = [...COUNT_LEVELS, '기타'], subjs = [...COUNT_SUBJ, '기타'];
+  const rows = await q.all(db, `SELECT e.student_id, s.grade, s.school, c.id, c.name, c.subject, c.teacher_id, u.name AS teacher_name, u.role AS teacher_role, u.photo_v AS teacher_photo_v FROM enrollments e JOIN courses c ON c.id = e.course_id JOIN students s ON s.id = e.student_id LEFT JOIN users u ON u.id = c.teacher_id WHERE c.active = 1 AND s.status = '재원'`);
+  const levels = [...COUNT_LEVELS, '미분류'], subjs = [...COUNT_SUBJ, '기타'];
+  const T = new Map();
   const m = {}; const stu = {};
   for (const l of levels) { m[l] = Object.fromEntries(subjs.map((x) => [x, 0])); m[l].합계 = 0; stu[l] = new Set(); }
   const col = Object.fromEntries(subjs.map((x) => [x, 0]));
@@ -1289,10 +1292,15 @@ async function courseCounts(db, settings) {
     if (ex.has(r.id)) continue;
     const l = countLevel(r, r), sj = COUNT_SUBJ.includes(r.subject) ? r.subject : '기타';
     m[l][sj]++; m[l].합계++; col[sj]++; total++; stu[l].add(r.student_id); allStu.add(r.student_id);
+    const tk = r.teacher_id || 0;
+    if (!T.has(tk)) T.set(tk, { teacher_id: r.teacher_id || null, name: r.teacher_id ? (r.teacher_role === 'owner' ? `${r.teacher_name} (원장)` : r.teacher_name || '(지운 선생님)') : '담당 없음', photo_v: r.teacher_photo_v || null, total: 0, levels: Object.fromEntries(levels.map((x) => [x, 0])), subjects: Object.fromEntries(subjs.map((x) => [x, 0])), courses: new Set(), stu: new Set() });
+    const t = T.get(tk);
+    t.total++; t.levels[l]++; t.subjects[sj]++; t.courses.add(r.id); t.stu.add(r.student_id);
   }
-  const table = levels.filter((l) => l !== '기타' || m[l].합계).map((l) => ({ level: l, ...m[l], students: stu[l].size }));
+  const by_teacher = [...T.values()].map((t) => ({ teacher_id: t.teacher_id, name: t.name, photo_v: t.photo_v, total: t.total, levels: t.levels, subjects: t.subjects, courses: t.courses.size, students: t.stu.size })).sort((a, b) => b.total - a.total);
+  const table = levels.filter((l) => l !== '미분류' || m[l].합계).map((l) => ({ level: l, ...m[l], students: stu[l].size }));
   return {
-    subjects: subjs.filter((x) => x !== '기타' || col[x]), table, col, total, students: allStu.size,
+    subjects: subjs.filter((x) => x !== '기타' || col[x]), levels: table.map((x) => x.level), table, col, total, students: allStu.size, by_teacher,
     excluded: courses.filter((c) => ex.has(c.id)).map((c) => ({ id: c.id, name: c.name, n: c.n })),
     courses: courses.map((c) => ({ id: c.id, name: c.name, subject: c.subject, n: c.n, off: ex.has(c.id) })),
   };
@@ -1988,7 +1996,7 @@ route('GET', '/api/catalog/:id', async ({ db, user, params }) => {
   const sc = studentScope(user);
   const deliveries = await q.all(
     db,
-    `SELECT d.id, d.date, d.qty, d.price, d.memo, s.id AS student_id, s.name AS student_name, s.school, s.grade, u.name AS given_by_name
+    `SELECT d.id, d.date, d.qty, d.price, d.memo, d.given_by, s.id AS student_id, s.name AS student_name, s.school, s.grade, u.name AS given_by_name
      FROM book_deliveries d JOIN students s ON s.id = d.student_id LEFT JOIN users u ON u.id = d.given_by
      WHERE d.book_id = ? AND ${sc.sql} ORDER BY d.date DESC, d.id DESC`,
     book.id, ...sc.params
@@ -2088,12 +2096,15 @@ async function billRows(db, month, kind = 'all') {
     `SELECT s.id, s.name, s.school, s.grade, s.photo_v, s.father_phone, s.mother_phone, s.sms_target,
       (SELECT IFNULL(SUM(IFNULL(e.fee, c.fee)), 0) FROM enrollments e JOIN courses c ON c.id = e.course_id WHERE e.student_id = s.id AND c.active = 1) AS gross,
       (SELECT IFNULL(SUM(p.amount), 0) FROM payments p WHERE p.student_id = s.id AND p.kind = '교육비' AND p.month = ?) AS paid,
-      (SELECT IFNULL(SUM(IFNULL(b.price, 0) * b.qty), 0) FROM book_deliveries b WHERE b.student_id = s.id) AS book_total,
-      (SELECT IFNULL(SUM(p.amount), 0) FROM payments p WHERE p.student_id = s.id AND p.kind = '교재비') AS book_paid,
-      (SELECT group_concat(b.title || CASE WHEN b.qty > 1 THEN ' x' || b.qty ELSE '' END, ', ') FROM book_deliveries b WHERE b.student_id = s.id AND b.price > 0 AND b.date >= ?) AS recent_books
+      (SELECT IFNULL(SUM(p.amount), 0) FROM payments p WHERE p.student_id = s.id AND p.kind = '교재비') AS book_paid
      FROM students s WHERE s.status = '재원' ORDER BY s.name`,
-    month, `${month}-01`
+    month
   );
+  // 교재비: 청구서를 만드는 지금까지 배부된 모든 교재 중, 아직 수납 안 된 것만 (낸 돈은 오래된 배부부터 채워요)
+  const dels = await q.all(db, `SELECT b.id, b.student_id, b.date, b.title, b.qty, IFNULL(b.price, 0) * b.qty AS amount FROM book_deliveries b JOIN students s ON s.id = b.student_id
+    WHERE s.status = '재원' AND IFNULL(b.price, 0) > 0 AND b.date <= ? ORDER BY b.student_id, b.date, b.id`, today());
+  const delOf = new Map();
+  for (const d of dels) { if (!delOf.has(d.student_id)) delOf.set(d.student_id, []); delOf.get(d.student_id).push(d); }
   const { disc: discOnly, extra: extraOnly } = await adjTotals(db);
   const last = new Map((await q.all(db, `SELECT student_id, MAX(id) AS id FROM bills WHERE month = ? AND IFNULL(kind, 'all') = ? GROUP BY student_id`, month, kind)).map((r) => [r.student_id, r.id]));
   const lastBills = last.size ? new Map((await q.all(db, `SELECT * FROM bills WHERE id IN (${[...last.values()].join(',')})`)).map((b) => [b.student_id, b])) : new Map();
@@ -2102,11 +2113,18 @@ async function billRows(db, month, kind = 'all') {
     const discount = discOnly.get(r.id) || 0, extra = extraOnly.get(r.id) || 0;
     const fee = Math.max(0, r.gross + extra - discount);
     const tuition_due = Math.max(0, fee - r.paid);
-    const book_due = Math.max(0, r.book_total - r.book_paid);
+    let left = r.book_paid;
+    const book_items = [];
+    for (const d of delOf.get(r.id) || []) {
+      const use = Math.min(left, d.amount); left -= use;
+      if (d.amount - use > 0) book_items.push({ id: d.id, date: d.date, title: d.title, qty: d.qty, amount: d.amount, unpaid: d.amount - use });
+    }
+    const book_due = book_items.reduce((a, x) => a + x.unpaid, 0);
+    r.recent_books = book_items.map((x) => `${x.title}${x.qty > 1 ? ` x${x.qty}` : ''}${x.unpaid < x.amount ? ` 남은 ${x.unpaid.toLocaleString('ko-KR')}원` : ''}`).join(', ');
     const b = lastBills.get(r.id);
     return {
       id: r.id, name: r.name, school: r.school, grade: r.grade, photo_v: r.photo_v, has_phone: recipients(r).length > 0,
-      gross: r.gross, discount, extra, fee, paid: r.paid, tuition_due, book_due, recent_books: r.recent_books,
+      gross: r.gross, discount, extra, fee, paid: r.paid, tuition_due, book_due, book_items, recent_books: r.recent_books,
       total: kind === 'tuition' ? tuition_due : kind === 'book' ? book_due : tuition_due + book_due,
       last_bill: b ? { sent_at: b.sent_at, total: b.total, status: b.status } : null,
       bill_count: counts.get(r.id) || 0,
