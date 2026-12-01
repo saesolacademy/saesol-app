@@ -408,3 +408,11 @@ table.match select, table.match input[type=month], table.match input[type=text] 
 .unit-chips .pick.unit { min-width: 40px; justify-content: center; }
 .lesson-chip { background: #e6f4d6; color: #2f5d0c; }
 .mt-s { margin-top: 6px; }
+.hw-stu { border-top: 1px solid #f0ede6; padding: 10px 2px; }
+.hw-stu:first-of-type { border-top: 0; }
+.hw-item { gap: 8px; padding: 5px 0 0 36px; }
+.hwc { white-space: nowrap; }
+.hwcheck th .btn { font-weight: 500; }
+.seg button.on[data-hv='○'] { background: var(--lime); color: var(--ink); font-weight: 700; }
+.seg button.on[data-hv='△'] { background: var(--orange); color: #fff; font-weight: 700; }
+.seg button.on[data-hv='×'] { background: var(--red); color: #fff; font-weight: 700; }

@@ -149,6 +149,7 @@ export const SCHEMA = [
     books TEXT,
     extras TEXT,
     lessons TEXT,
+    homework_items TEXT,
     class_mood TEXT,
     class_achieve TEXT,
     class_note TEXT,
@@ -354,6 +355,24 @@ export const SCHEMA = [
     seen INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
   )`,
+  // 숙제 건별 검사: 숙제를 낸 일지(src_log_id)의 몇 번째 숙제(item_idx)를 학생별로 ○△×
+  // △·×이고 done_at 이 비어 있으면 "미이행" → 대시보드에 떠요. 나중에 해 오면 done_at 을 채워요.
+  `CREATE TABLE IF NOT EXISTS hw_checks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    src_log_id INTEGER NOT NULL,
+    item_idx INTEGER NOT NULL,
+    item_text TEXT,
+    course_id INTEGER NOT NULL,
+    student_id INTEGER NOT NULL,
+    check_date TEXT NOT NULL,
+    status TEXT NOT NULL,
+    checked_by INTEGER,
+    checked_at TEXT NOT NULL DEFAULT (datetime('now')),
+    done_at TEXT,
+    done_by INTEGER,
+    done_memo TEXT,
+    UNIQUE (src_log_id, item_idx, student_id)
+  )`,
   `CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY,
     value TEXT
@@ -374,6 +393,9 @@ export const SCHEMA = [
   `CREATE INDEX IF NOT EXISTS idx_pay_student ON payments (student_id, kind)`,
   `CREATE INDEX IF NOT EXISTS idx_students_family ON students (family_id)`,
   `CREATE INDEX IF NOT EXISTS idx_task_done ON task_done (user_id, date)`,
+  `CREATE INDEX IF NOT EXISTS idx_hwc_open ON hw_checks (done_at, status)`,
+  `CREATE INDEX IF NOT EXISTS idx_hwc_student ON hw_checks (student_id, check_date)`,
+  `CREATE INDEX IF NOT EXISTS idx_hwc_course ON hw_checks (course_id, check_date)`,
   `CREATE INDEX IF NOT EXISTS idx_expenses_month ON expenses (month)`,
   `CREATE INDEX IF NOT EXISTS idx_sec_events ON security_events (seen, created_at)`,
   `CREATE INDEX IF NOT EXISTS idx_task_report ON task_done (report_status)`,
@@ -449,6 +471,7 @@ export const TEACHER_VIEW_LABELS = {
 const MIGRATIONS = [
   'ALTER TABLE courses ADD COLUMN log_tracks TEXT',
   'ALTER TABLE class_logs ADD COLUMN lessons TEXT',
+  'ALTER TABLE class_logs ADD COLUMN homework_items TEXT',
   'ALTER TABLE class_logs ADD COLUMN class_mood TEXT',
   'ALTER TABLE class_logs ADD COLUMN class_achieve TEXT',
   'ALTER TABLE class_logs ADD COLUMN class_note TEXT',

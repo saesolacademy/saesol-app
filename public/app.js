@@ -316,6 +316,34 @@
 
 
   // ───────── 대시보드 ─────────
+  // ───────── 미이행 숙제 (대시보드) ─────────
+  function hwBoard(d) {
+    const byStu = new Map();
+    for (const x of d.open) { if (!byStu.has(x.student_id)) byStu.set(x.student_id, []); byStu.get(x.student_id).push(x); }
+    const groups = [...byStu.values()].sort((a, b) => b.length - a.length || b[0].days - a[0].days);
+    return `<div class="card hwboard" style="margin-bottom:14px">
+      <div class="row"><h2 style="margin:0">📋 미이행 숙제 <span class="${d.open.length ? 'red-t' : ''}">${d.open.length}건</span></h2><span class="small muted">${byStu.size}명 · 해 왔으면 ✓를 누르세요 → 수업 일지에 자동 반영돼요</span><span class="space"></span>
+        ${d.open.length ? `<button class="btn sm" id="hwXls">⬇ 엑셀</button>` : ''}</div>
+      ${d.unchecked.length ? `<div class="banner warn mt-s">🔎 <b>아직 검사 안 한 숙제 ${d.unchecked.length}건</b> — ${d.unchecked.map((u) => `<a href="#/attendance?date=${u.next_date}&course=${u.course_id}">${h(u.course_name)} ${prettyDate(u.src_date)} 숙제${isOwner() || isManager() ? ` (${h(u.teacher_name || '-')})` : ''}</a>`).join(' · ')}</div>` : ''}
+      ${groups.map((list) => { const f = list[0]; return `<div class="hw-stu">
+        <div class="row" style="gap:8px">${sAvatar({ id: f.student_id, name: f.student_name, photo_v: f.student_photo_v }, 28)}<b><a href="#/students/${f.student_id}">${h(f.student_name)}</a></b>
+          <span class="small muted">${h(f.course_name)}${isOwner() || isManager() ? ` · ${h(f.teacher_name || '')}` : ''}</span>${f.miss30 >= 3 ? `<span class="chip red">최근 30일 ${f.miss30}번 안 해 옴</span>` : ''}<span class="space"></span>
+          ${list.length > 1 ? `<button class="btn sm primary" data-hwdoneall="${list.map((x) => x.id).join(',')}">✓ 모두 해 옴</button>` : ''}</div>
+        ${list.map((x) => `<div class="row hw-item"><span class="chip ${x.status === '×' ? 'red' : 'orange'}">${x.status === '×' ? '안 함' : '덜 함'}</span>
+          <span style="flex:1">${h(x.item_text || '숙제')} <span class="small muted">· ${prettyDate(x.src_date)} 숙제 · ${prettyDate(x.check_date)} 검사</span>${x.days >= 3 ? ` <span class="small red-t">${x.days}일째</span>` : ''}</span>
+          <button class="btn sm" data-hwdone="${x.id}">✓ 해 옴</button></div>`).join('')}
+      </div>`; }).join('') || '<div class="small muted mt-s">미이행 숙제가 없어요 👏</div>'}
+    </div>`;
+  }
+  function wireHwBoard(box, redraw) {
+    $$('[data-hwdone]', box).forEach((b) => (b.onclick = async () => { try { await api('POST', `/api/hwchecks/${b.dataset.hwdone}/done`, {}); toast('해 온 것으로 바꿨어요 · 수업 일지에도 반영됐어요'); redraw(); } catch (e) { toast(e.message); } }));
+    $$('[data-hwdoneall]', box).forEach((b) => (b.onclick = async () => { try { const r = await api('POST', '/api/hwchecks/done-many', { ids: b.dataset.hwdoneall.split(',').map(Number) }); toast(`${r.count}건 해 온 것으로 바꿨어요`); redraw(); } catch (e) { toast(e.message); } }));
+    if ($('#hwXls', box)) $('#hwXls', box).onclick = async () => {
+      const d = await api('GET', '/api/hwchecks/pending');
+      downloadXlsx(`미이행숙제_${todayStr()}.xlsx`, [{ name: '미이행 숙제', rows: [['학생', '반', '선생님', '숙제', '숙제 낸 날', '검사한 날', '결과', '밀린 날 수', '최근 30일 미이행'], ...d.open.map((x) => [x.student_name, x.course_name, x.teacher_name || '', x.item_text || '', x.src_date, x.check_date, x.status === '×' ? '안 함' : '덜 함', x.days, x.miss30])] }]);
+    };
+  }
+
   // ───────── 오늘 할 일 (대시보드) ─────────
   const REPEAT_TXT = (t) => t.repeat === 'daily' ? '매일' : t.repeat === 'weekly' ? `매주 ${t.days}` : prettyDate(t.date);
   function taskModal(t, scope, staff, done) {
@@ -384,10 +412,12 @@
     const reports = d.reports || [];
     const checkedNew = d.mine.filter((t) => t.done && t.done.report_status === 'checked' && t.done.checked_at && t.done_date === d.date);
     const sec = owner ? await api('GET', '/api/security/alerts').catch(() => ({ count: 0, events: [] })) : { count: 0, events: [] };
+    const hwp = await api('GET', '/api/hwchecks/pending').catch(() => ({ open: [], unchecked: [] }));
     const rts = await api('GET', '/api/word/retests').then((r) => r.retests.filter((t) => t.retest_at && t.retest_at.slice(0, 10) <= d.date)).catch(() => []);
     box.innerHTML = `
       ${sec.count ? `<div class="banner" style="background:#fde3e1;border-color:#f3b0aa;color:#7a1a12;margin-bottom:14px">🚨 <b>보안 알림 ${sec.count}건</b> — ${sec.events.slice(0, 3).map((e) => `${prettyTime(e.created_at)} ${h(e.kind)} (${h(e.device)})`).join(' · ')}
         <div class="small" style="margin-top:4px">원장님이 아니라면 <b>내 정보에서 로그인 비밀번호</b>와 <b>매출 비밀번호</b>를 바로 바꿔 주세요. <button class="btn sm" id="secSeen" style="margin-left:6px">확인했어요</button></div></div>` : ''}
+      ${hwp.open.length || hwp.unchecked.length ? hwBoard(hwp) : ''}
       ${rts.length ? `<div class="card" style="margin-bottom:14px"><div class="row"><h2 style="margin:0">🔤 오늘 영어 재시험 ${rts.length}명</h2><span class="space"></span><a class="btn sm" href="#/word">재시험 일정 전체 보기</a></div>${retestBoard(rts, true)}</div>` : ''}
       ${reports.length ? `<div class="banner warn">📨 <b>보고 도착 ${reports.length}건</b> — 아래 "보고 도착"에서 확인해 주세요</div>` : ''}
       <div class="grid ${owner ? 'g2' : ''}">
@@ -408,6 +438,7 @@
         </div>` : ''}
       </div>`;
     $$('[data-rgo]', box).forEach((b) => (b.onclick = () => (location.hash = `#/word?date=${todayStr()}&course=${b.dataset.course}&re=${b.dataset.rgo}`)));
+    wireHwBoard(box, draw);
     if ($('#secSeen', box)) $('#secSeen', box).onclick = async () => { await api('POST', '/api/security/alerts/seen'); draw(); };
     $('#tdMine', box).onclick = () => taskModal(null, 'personal', [], draw);
     $('#tdMineMng', box).onclick = () => taskManageModal('personal', draw);
@@ -529,7 +560,7 @@
     return a.map((x) => `<span class="chip lesson-chip">${h(x.area)}${x.book ? ` · ${h(x.book)}` : ''}${x.unit ? ` · UNIT ${x.unit}` : ''}</span>${withMemo && x.memo ? ` <span class="small">${h(x.memo)}</span>` : ''} `).join(withMemo ? '<br>' : '');
   }
   async function renderLog(box, courseId, date) {
-    const [{ log, notes, recent, units, hw_miss, fields, words, tracks = [], moods = [] }, att] = await Promise.all([api('GET', `/api/classlog?course_id=${courseId}&date=${date}`), api('GET', `/api/attendance?course_id=${courseId}&date=${date}`)]);
+    const [{ log, notes, recent, units, hw_miss, fields, words, tracks = [], moods = [], hw_src: hwSrc = null, hw_checks: hwChecks = [], hw_open: hwOpen = [] }, att] = await Promise.all([api('GET', `/api/classlog?course_id=${courseId}&date=${date}`), api('GET', `/api/attendance?course_id=${courseId}&date=${date}`)]);
     const noteOf = new Map(notes.map((n) => [n.student_id, n]));
     const wordOf = new Map();
     for (const w of words || []) { if (!wordOf.has(w.student_id)) wordOf.set(w.student_id, []); wordOf.get(w.student_id).push(w); }
@@ -577,6 +608,17 @@
               </div>
             </div>
           </div>`;
+    // ── 지난 숙제 건별 검사
+    const chkOf = new Map(hwChecks.map((c) => [`${c.item_idx}|${c.student_id}`, c]));
+    const openOf = new Map(hwOpen.map((x) => [x.student_id, x.n]));
+    const HWC = (sid, i) => {
+      const c = chkOf.get(`${i}|${sid}`);
+      return `<div class="seg sm hwc" data-hsid="${sid}" data-hidx="${i}">${['○', '△', '×'].map((v) => `<button type="button" data-hv="${v}" class="${c && c.status === v ? 'on' : ''}">${v}</button>`).join('')}</div>${c && c.done_at ? `<div class="small green-t">✓ 늦게 해 옴 ${prettyDate(c.done_at.slice(0, 10))}</div>` : ''}`;
+    };
+    const hwCheckHtml = !hwSrc || !hwSrc.items.length || !att.rows.length ? '' : `
+          <div class="field hwcheck"><div class="row"><span class="small muted">📋 <b>지난 숙제 검사</b> — ${prettyDate(hwSrc.date)}에 낸 숙제 ${hwSrc.items.length}건 · 누르면 바로 저장돼요 · △·×는 대시보드 "미이행 숙제"에 올라가요</span></div>
+            <div class="table-wrap"><table class="list"><thead><tr><th>학생</th>${hwSrc.items.map((t, i) => `<th style="min-width:150px"><div class="small">${i + 1}. ${h(t)}</div><button type="button" class="btn sm mt-s" data-hwall="${i}">모두 ○</button></th>`).join('')}</tr></thead>
+              <tbody>${att.rows.map((r) => `<tr><td style="white-space:nowrap"><b>${h(r.name)}</b>${openOf.get(r.student_id) ? `<div class="small red-t">밀린 숙제 ${openOf.get(r.student_id)}건</div>` : ''}</td>${hwSrc.items.map((_, i) => `<td>${HWC(r.student_id, i)}</td>`).join('')}</tr>`).join('')}</tbody></table></div></div>`;
     const seg = (name, opts, val) => `<div class="seg sm">${opts.map(([v, l]) => `<button type="button" data-seg="${name}" data-v="${v}" class="${val === v ? 'on' : ''}">${l}</button>`).join('')}<input type="hidden" name="${name}" value="${h(val || '')}"></div>`;
     box.innerHTML = `
       <div class="card mt">
@@ -598,16 +640,22 @@
             <div class="row" style="margin-top:6px"><b class="small" style="min-width:90px">${h(fd.name)}</b>
               ${fd.options && fd.options.length ? `<div class="chips">${fd.options.map((o) => `<button type="button" class="pick ${extras[fd.name] === o ? 'on' : ''}" data-ex="${i}" data-v="${h(o)}">${h(o)}</button>`).join('')}</div>` : `<input type="text" data-ext="${i}" value="${h(extras[fd.name] || '')}" style="flex:1">`}
             </div>`).join('')}</div>` : ''}
-          <label class="field"><span>숙제</span><input type="text" name="homework" value="${h(log ? log.homework || '' : '')}" placeholder="예: 쎈 p.45~50"></label>
+          ${T ? `<div class="field"><span class="small muted">✏️ 숙제 — 오늘 수업한 교재가 자동으로 들어가요 · UNIT이나 메모를 넣은 것만 숙제로 저장돼요</span>
+            <div id="hwRows"></div>
+            <div id="hwLines"></div>
+            <button type="button" class="btn sm mt-s" id="hwLineAdd">＋ 메모 줄 추가 (교재 말고 다른 과제)</button>
+          </div>`
+            : `<label class="field"><span>숙제</span><input type="text" name="homework" value="${h(log ? log.homework || '' : '')}" placeholder="예: 쎈 p.45~50"></label>`}
           ${classHtml.replace("${'__CLASSACH__'}", '').replace('__CLASSACH__', seg('class_achieve', [['상', '상'], ['중', '중'], ['하', '하']], log ? log.class_achieve : ''))}
-          ${att.rows.length ? `<div class="field"><div class="row"><span class="small muted">학생별 숙제 검사 · 성취도 · 메모 (선생님들끼리만 봐요 · 학부모 문자로 나가지 않아요)</span><span class="space"></span><button type="button" class="btn sm" id="hwAll">숙제 모두 ○</button></div>
-            <div class="table-wrap"><table class="list logtable"><thead><tr><th>학생</th><th>출결</th>${hasWords ? '<th>단어시험</th>' : ''}<th>숙제 검사</th><th>성취도</th><th>메모</th></tr></thead><tbody>${att.rows.map((r) => {
+          ${hwCheckHtml}
+          ${att.rows.length ? `<div class="field"><div class="row"><span class="small muted">학생별 ${hwCheckHtml ? '' : '숙제 검사 · '}성취도 · 메모 (선생님들끼리만 봐요 · 학부모 문자로 나가지 않아요)</span><span class="space"></span>${hwCheckHtml ? '' : '<button type="button" class="btn sm" id="hwAll">숙제 모두 ○</button>'}</div>
+            <div class="table-wrap"><table class="list logtable"><thead><tr><th>학생</th><th>출결</th>${hasWords ? '<th>단어시험</th>' : ''}${hwCheckHtml ? '' : '<th>숙제 검사</th>'}<th>성취도</th><th>메모</th></tr></thead><tbody>${att.rows.map((r) => {
               const n = noteOf.get(r.student_id) || {};
               const m = missOf.get(r.student_id);
-              return `<tr data-sid="${r.student_id}" ${T && !(n.note || n.achieve || n.hw) ? 'hidden' : ''}><td style="min-width:130px"><div class="row" style="flex-wrap:nowrap">${sAvatar({ id: r.student_id, name: r.name, photo_v: r.photo_v }, 26)}<div><b>${h(r.name)}</b>${m && m.miss ? `<div class="small red-t">최근 숙제 × ${m.miss}번</div>` : ''}</div></div></td>
+              return `<tr data-sid="${r.student_id}" ${T && !(n.note || n.achieve || (!hwCheckHtml && n.hw)) ? 'hidden' : ''}><td style="min-width:130px"><div class="row" style="flex-wrap:nowrap">${sAvatar({ id: r.student_id, name: r.name, photo_v: r.photo_v }, 26)}<div><b>${h(r.name)}</b>${m && m.miss ? `<div class="small red-t">최근 숙제 × ${m.miss}번</div>` : ''}</div></div></td>
                 <td>${r.status ? statusChip(r.status) : '<span class="muted small">-</span>'}</td>
                 ${hasWords ? `<td>${(wordOf.get(r.student_id) || []).map((w) => `<span class="wchip ${w.passed ? 'ok' : 'no'}">${w.attempt > 1 ? '재 ' : ''}${w.score}/${w.total} ${w.passed ? '✓' : '✗'}</span>`).join(' ') || '<span class="muted small">-</span>'}</td>` : ''}
-                <td>${seg('hw_' + r.student_id, [['○', '○'], ['△', '△'], ['×', '×']], n.hw)}</td>
+                ${hwCheckHtml ? `<td hidden><input type="hidden" name="hw_${r.student_id}" value="${h(n.hw || '')}"></td>` : `<td>${seg('hw_' + r.student_id, [['○', '○'], ['△', '△'], ['×', '×']], n.hw)}</td>`}
                 <td>${seg('ach_' + r.student_id, [['상', '상'], ['중', '중'], ['하', '하']], n.achieve)}</td>
                 <td style="min-width:200px"><input type="text" name="note_${r.student_id}" value="${h(n.note || '')}" placeholder="예: 질문 많이 함, 계산 실수"></td></tr>`;
             }).join('')}</tbody></table></div></div>` : ''}
@@ -640,6 +688,22 @@
       if (on) b.classList.add('on');
     }));
     if ($('#hwAll', box)) $('#hwAll', box).onclick = () => { $$('tr[data-sid]', box).forEach((tr) => (tr.hidden = false)); $$('[data-seg^="hw_"][data-v="○"]', box).forEach((b) => { if (!b.classList.contains('on')) b.click(); }); };
+    // 숙제 건별 검사: 누르면 바로 저장
+    const saveHwc = async (idx, ids, status) => api('POST', '/api/hwchecks', { src_log_id: hwSrc.log_id, item_idx: idx, student_ids: ids, status, check_date: date });
+    $$('.hwc button', box).forEach((b) => (b.onclick = async () => {
+      const wrap = b.parentElement, on = !b.classList.contains('on');
+      try {
+        await saveHwc(Number(wrap.dataset.hidx), [Number(wrap.dataset.hsid)], on ? b.dataset.hv : '');
+        $$('button', wrap).forEach((x) => x.classList.remove('on'));
+        if (on) b.classList.add('on');
+      } catch (e) { toast(e.message); }
+    }));
+    $$('[data-hwall]', box).forEach((b) => (b.onclick = async () => {
+      const i = Number(b.dataset.hwall);
+      const ids = att.rows.map((r) => r.student_id).filter((sid) => !$(`.hwc[data-hsid="${sid}"][data-hidx="${i}"] button.on`, box));
+      if (!ids.length) return toast('이미 모두 검사했어요');
+      try { await saveHwc(i, ids, '○'); ids.forEach((sid) => { const btn = $(`.hwc[data-hsid="${sid}"][data-hidx="${i}"] [data-hv="○"]`, box); btn && btn.classList.add('on'); }); toast(`${ids.length}명 ○`); } catch (e) { toast(e.message); }
+    }));
     // 영역(Speaking…)·교재·UNIT·분위기: 하나만 고르는 칩
     const single = (sel) => $$(sel, box).forEach((b) => {
       if (b.dataset.on) b.classList.add('on');
@@ -653,6 +717,50 @@
       if (on) { const first = $('[data-lbook], [data-lbooktxt]', card); if (first) first.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }
     }));
     $$('[data-lclose]', box).forEach((b) => (b.onclick = () => { const a = $(`[data-area="${CSS.escape(b.dataset.lclose)}"]`, box); if (a && a.classList.contains('on')) a.click(); }));
+    // ── 숙제 (영역 반): 수업한 교재를 그대로 가져와요
+    let hwSaved = [];
+    try { hwSaved = log && log.homework_items ? JSON.parse(log.homework_items) : []; } catch {}
+    const trackOf = new Map(tracks.map((t) => [t.name, t]));
+    const hwRowHtml = (area, it = {}) => {
+      const t = trackOf.get(area) || { books: [], units: 16 };
+      return `<div class="lesson-card hw-row" data-hwarea="${h(area)}">
+        <div class="row"><b>${h(area)}</b>${t.books.length ? `<select data-hwbook style="width:auto;flex:1;max-width:320px"><option value="">교재 고르기</option>${t.books.map((bk) => `<option ${it.book === bk ? 'selected' : ''}>${h(bk)}</option>`).join('')}</select>` : `<input type="text" data-hwbooktxt value="${h(it.book || '')}" placeholder="교재 이름" style="flex:1;max-width:320px">`}</div>
+        ${t.units ? `<div class="small muted mt-s">UNIT</div><div class="chips unit-chips">${Array.from({ length: t.units }, (_, i) => i + 1).map((n) => `<button type="button" class="pick unit ${it.unit === n ? 'on' : ''}" data-hwunit="${n}">${n}</button>`).join('')}</div>` : ''}
+        <input type="text" data-hwmemo class="mt-s" value="${h(it.memo || '')}" placeholder="예: 워크북 p.20~21, 본문 3번 읽기"></div>`;
+    };
+    const hwLineHtml = (memo = '') => `<div class="row hw-line mt-s"><span class="small muted">📝</span><input type="text" data-hwline value="${h(memo)}" placeholder="예: 단어 시험 준비, 일기 쓰기" style="flex:1"><button type="button" class="btn sm danger" data-hwdel>✕</button></div>`;
+    const wireHwRow = (row) => {
+      $$('[data-hwunit]', row).forEach((u) => (u.onclick = () => { const on = !u.classList.contains('on'); $$('[data-hwunit]', row).forEach((x) => x.classList.remove('on')); if (on) u.classList.add('on'); }));
+      const sel = $('[data-hwbook], [data-hwbooktxt]', row);
+      if (sel) sel.addEventListener('input', () => (row.dataset.touched = '1'));
+    };
+    const wireHwLine = (ln) => ($('[data-hwdel]', ln).onclick = () => ln.remove());
+    const lessonBook = (area) => { const c = $(`.lesson-card[data-larea="${CSS.escape(area)}"]`, box); if (!c) return ''; const b2 = $('[data-lbook].on', c); const t2 = $('[data-lbooktxt]', c); return b2 ? b2.dataset.lbook : t2 ? t2.value.trim() : ''; };
+    const syncHw = () => {
+      const wrap = $('#hwRows', box);
+      if (!wrap) return;
+      const areas = $$('.lesson-card[data-larea]', box).filter((c) => !c.hidden).map((c) => c.dataset.larea);
+      for (const row of $$('.hw-row', wrap)) {
+        const filled = $('[data-hwunit].on', row) || $('[data-hwmemo]', row).value.trim();
+        if (!areas.includes(row.dataset.hwarea) && !filled) row.remove();
+      }
+      for (const a of areas) {
+        let row = $(`.hw-row[data-hwarea="${CSS.escape(a)}"]`, wrap);
+        if (!row) { const d = document.createElement('div'); d.innerHTML = hwRowHtml(a, { book: lessonBook(a) }); row = d.firstElementChild; wrap.appendChild(row); wireHwRow(row); }
+        else if (!row.dataset.touched) { const sel = $('[data-hwbook], [data-hwbooktxt]', row); const lb = lessonBook(a); if (sel && lb) sel.value = lb; }
+      }
+    };
+    if (T) {
+      const saved = hwSaved.filter((x) => x.area);
+      $('#hwRows', box).innerHTML = saved.map((x) => hwRowHtml(x.area, x)).join('');
+      $$('.hw-row', box).forEach((r) => { r.dataset.touched = '1'; wireHwRow(r); });
+      $('#hwLines', box).innerHTML = hwSaved.filter((x) => !x.area).map((x) => hwLineHtml(x.memo)).join('') || (log && log.homework && !hwSaved.length ? hwLineHtml(log.homework) : '');
+      $$('.hw-line', box).forEach(wireHwLine);
+      $('#hwLineAdd', box).onclick = () => { const d = document.createElement('div'); d.innerHTML = hwLineHtml(); const ln = d.firstElementChild; $('#hwLines', box).appendChild(ln); wireHwLine(ln); $('input', ln).focus(); };
+      syncHw();
+      $$('[data-area], [data-lclose], [data-lbook]', box).forEach((x) => x.addEventListener('click', () => setTimeout(syncHw)));
+      $$('[data-lbooktxt]', box).forEach((x) => x.addEventListener('input', syncHw));
+    }
     $$('[data-pickstu]', box).forEach((b) => (b.onclick = () => {
       const on = b.classList.toggle('on');
       const tr = $(`tr[data-sid="${b.dataset.pickstu}"]`, box);
@@ -681,7 +789,11 @@
         });
         if (T) for (const L of lessonsBody) if (!L.book && !L.unit && !L.memo) throw new Error(`${L.area}: 교재나 UNIT을 고르거나 수업 내용을 적어 주세요`);
         const md = $('[data-mood].on', box);
-        await api('PUT', '/api/classlog', { course_id: courseId, date, content: f.content, homework: f.homework, notes: notesBody, unit_ids, books, extras: ex, lessons: lessonsBody, class_mood: md ? md.dataset.mood : '', class_achieve: f.class_achieve || '', class_note: f.class_note || '' });
+        const hwItems = !T ? [] : [
+          ...$$('.hw-row', box).map((r) => { const sel = $('[data-hwbook], [data-hwbooktxt]', r), un = $('[data-hwunit].on', r); return { area: r.dataset.hwarea, book: sel ? sel.value.trim() : '', unit: un ? Number(un.dataset.hwunit) : null, memo: $('[data-hwmemo]', r).value.trim() }; }).filter((x) => x.unit || x.memo),
+          ...$$('[data-hwline]', box).map((i) => ({ area: '', book: '', unit: null, memo: i.value.trim() })).filter((x) => x.memo),
+        ];
+        await api('PUT', '/api/classlog', { course_id: courseId, date, content: f.content, homework: T ? '' : f.homework, homework_items: hwItems, notes: notesBody, unit_ids, books, extras: ex, lessons: lessonsBody, class_mood: md ? md.dataset.mood : '', class_achieve: f.class_achieve || '', class_note: f.class_note || '' });
         toast('수업 일지를 저장했어요');
         renderLog(box, courseId, date);
       } catch (err) { toast(err.message); }
@@ -2179,6 +2291,8 @@
     // ── 학습 기록: 성취도 누적(강사·날짜) / 숙제 30일 / 상담 누적
     const achList = (d.achieves || []).filter((x) => x.achieve || x.note);
     const hw30 = (d.achieves || []).filter((x) => x.hw && x.date >= since30);
+    const hwc = d.hw_checks || [];
+    const hwcOpen = hwc.filter((x) => x.status !== '○' && !x.done_at);
     const achTeachers = [...new Map(achList.map((x) => [x.teacher_id, x.teacher_name])).entries()];
     const achCount = (list) => ['상', '중', '하'].map((k) => `<span class="ach-dot ach-${k}">${k}</span>${list.filter((x) => x.achieve === k).length}번`).join(' &nbsp; ');
     const achRows = (list) => list.map((x) => `<tr data-ateacher="${x.teacher_id || ''}"><td style="white-space:nowrap">${prettyDate(x.date)}</td><td>${x.achieve ? `<span class="ach-dot ach-${h(x.achieve)}">${h(x.achieve)}</span>` : '<span class="muted small">-</span>'}</td>
@@ -2189,12 +2303,19 @@
         ${achTeachers.length > 1 ? `<div class="rtabs no-print mt"><button class="btn sm primary" data-ateach="">모든 선생님</button>${achTeachers.map(([tid, tn]) => `<button class="btn sm" data-ateach="${tid || ''}">${h(tn || '-')} ${achList.filter((x) => x.teacher_id === tid).length}</button>`).join('')}</div>` : ''}
         <div class="table-wrap mt"><table class="list"><thead><tr><th>날짜</th><th>성취도</th><th>반 · 수업</th><th>선생님</th><th>선생님 메모</th></tr></thead><tbody id="achBody">${achRows(achList)}</tbody></table></div>`
       : '<div class="empty">아직 성취도 기록이 없어요. 선생님이 수업 일지에서 상·중·하를 누르면 여기에 쌓여요.</div>';
-    const hwHtml = hw30.length ? `
-        <div class="small">최근 30일 숙제 검사 ${hw30.length}번 · ${['○', '△', '×'].map((k) => `${k} ${hw30.filter((x) => x.hw === k).length}번`).join(' · ')}</div>
+    const hwcHtml = hwc.length ? `
+        <div class="row small"><b>숙제 건별 기록 (최근 60일)</b><span class="space"></span>${hwcOpen.length ? `<span class="chip red">지금 밀린 숙제 ${hwcOpen.length}건</span>` : '<span class="chip green">밀린 숙제 없음</span>'}
+          <span class="muted">○ ${hwc.filter((x) => x.status === '○').length} · 늦게 해 옴 ${hwc.filter((x) => x.done_at).length} · △× ${hwc.filter((x) => x.status !== '○').length}</span></div>
+        <div class="table-wrap mt-s"><table class="list"><thead><tr><th>검사한 날</th><th>숙제</th><th>결과</th><th>반</th><th>검사한 선생님</th></tr></thead><tbody>${hwc.map((x) => `<tr>
+          <td style="white-space:nowrap">${prettyDate(x.check_date)}</td><td>${h(x.item_text || '')}<div class="small muted">${prettyDate(x.src_date)} 숙제</div></td>
+          <td style="white-space:nowrap"><span class="chip ${x.status === '○' ? 'green' : x.status === '△' ? 'orange' : 'red'}">${x.status}</span>${x.done_at ? ` <span class="small green-t">✓ ${prettyDate(x.done_at.slice(0, 10))} 해 옴</span>` : x.status !== '○' ? ' <span class="small red-t">밀림</span>' : ''}</td>
+          <td style="white-space:nowrap">${h(x.course_name)}</td><td style="white-space:nowrap">${h(x.teacher_name || '')}</td></tr>`).join('')}</tbody></table></div>` : '';
+    const hwHtml = hwcHtml + (hw30.length ? `
+        <div class="small mt">${hwcHtml ? "<b>수업별 요약</b> · " : ""}최근 30일 숙제 검사 ${hw30.length}번 · ${['○', '△', '×'].map((k) => `${k} ${hw30.filter((x) => x.hw === k).length}번`).join(' · ')}</div>
         <div class="table-wrap mt"><table class="list"><thead><tr><th>날짜</th><th>숙제</th><th>반</th><th>선생님</th><th>메모</th></tr></thead><tbody>${hw30.map((x) => `<tr><td style="white-space:nowrap">${prettyDate(x.date)}</td>
           <td><span class="chip ${x.hw === '×' ? 'red' : x.hw === '△' ? 'orange' : 'green'}">${h(x.hw)}</span></td><td style="white-space:nowrap"><span class="chip">${h(x.subject)}</span> ${h(x.course_name)}</td>
           <td style="white-space:nowrap">${withAvatar(x.teacher_id, x.teacher_photo_v, x.teacher_name || '-', 20)}</td><td class="small">${h(x.note || '')}</td></tr>`).join('')}</tbody></table></div>`
-      : '<div class="empty">최근 30일 동안 숙제 검사 기록이 없어요</div>';
+      : hwcHtml ? '' : '<div class="empty">최근 30일 동안 숙제 검사 기록이 없어요</div>');
     const conHtml = d.consultations.length ? d.consultations.map((k) => `
         <div class="todo-item"><div style="min-width:96px" class="small"><b>${prettyDate(k.date)}</b></div><div style="flex:1">
           <div class="row" style="gap:6px"><span class="chip">${h(k.kind)}</span>${k.subject ? `<span class="chip">${h(k.subject)}</span>` : ''}${withAvatar(k.teacher_id, k.teacher_photo_v, k.teacher_name, 20)}</div>
@@ -2232,7 +2353,7 @@
         <div class="row"><h2 style="margin:0">학습 기록</h2><span class="space"></span>
           <div class="rtabs no-print">
             <button class="btn sm primary" data-rtab="ach">📈 성취도·메모 누적 ${achList.length}</button>
-            <button class="btn sm" data-rtab="hw">✏️ 숙제 (최근 30일) ${hw30.length}</button>
+            <button class="btn sm" data-rtab="hw">✏️ 숙제${hwcOpen.length ? ` <span class="chip red" style="padding:0 6px">밀림 ${hwcOpen.length}</span>` : ''}</button>
             <button class="btn sm" data-rtab="con">💬 상담 누적 ${d.consultations.length}</button>
           </div></div>
         <div class="mt" data-rpane="ach">${achHtml}</div>

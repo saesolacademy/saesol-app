@@ -481,6 +481,9 @@ route('GET', '/api/students/:id', async ({ db, user, params }) => {
   if (view.siblings && raw.family_id) jobs.siblings = q.all(db, `SELECT id, name, school, grade, status, photo_v FROM students WHERE family_id = ? AND id != ? ORDER BY birth_date, name`, raw.family_id, id);
   if (view.books || view.bookpay) jobs.books = q.all(db, `SELECT b.*, u.name AS given_by_name, bk.image_v AS book_image_v FROM book_deliveries b LEFT JOIN users u ON u.id = b.given_by LEFT JOIN books bk ON bk.id = b.book_id WHERE b.student_id = ? ORDER BY b.date DESC, b.id DESC`, id);
   jobs.subjects = q.all(db, 'SELECT subject, start_date, end_date FROM student_subjects WHERE student_id = ?', id);
+  jobs.hw_checks = q.all(db, `SELECT h.id, h.item_text, h.status, h.check_date, h.done_at, l.date AS src_date, c.name AS course_name, c.subject, u.name AS teacher_name
+    FROM hw_checks h JOIN class_logs l ON l.id = h.src_log_id JOIN courses c ON c.id = h.course_id LEFT JOIN users u ON u.id = h.checked_by
+    WHERE h.student_id = ? AND h.check_date >= ? ORDER BY h.check_date DESC, h.id DESC`, id, addDays(today(), -60));
   // 성취도 누적: 지금 반에서 빠졌어도 그동안 쓴 기록은 모두 보여요
   jobs.achieves = q.all(db, `SELECT l.date, l.course_id, c.name AS course_name, c.subject, l.teacher_id, u.name AS teacher_name, u.photo_v AS teacher_photo_v, n.achieve, n.hw, n.note, l.lessons
     FROM class_log_notes n JOIN class_logs l ON l.id = n.log_id JOIN courses c ON c.id = l.course_id LEFT JOIN users u ON u.id = l.teacher_id
@@ -732,7 +735,7 @@ route('DELETE', '/api/students/:id', async ({ db, params, body }) => {
   const del = (table) => db.prepare(`DELETE FROM ${table} WHERE student_id = ?`).bind(id);
   const stmts = [
     db.prepare('DELETE FROM class_log_notes WHERE student_id = ?').bind(id),
-    ...['enrollments', 'attendance', 'feedbacks', 'messages', 'consultations', 'risk_flags', 'student_discounts', 'student_subjects', 'bills', 'word_tests', 'payments'].map(del),
+    ...['enrollments', 'attendance', 'feedbacks', 'messages', 'consultations', 'risk_flags', 'student_discounts', 'student_subjects', 'bills', 'word_tests', 'payments', 'hw_checks'].map(del),
     db.prepare('UPDATE book_deliveries SET student_id = 0, memo = NULL WHERE student_id = ?').bind(id),
     db.prepare('DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE student_id = ?)').bind(id),
     db.prepare('DELETE FROM users WHERE student_id = ? AND role = ?').bind(id, 'student'),
@@ -1956,14 +1959,17 @@ route('GET', '/api/classlog', async ({ db, user, query }) => {
   const hwMiss = await q.all(db, `SELECT n.student_id, SUM(CASE WHEN n.hw = '×' THEN 1 ELSE 0 END) AS miss, SUM(CASE WHEN n.hw = '△' THEN 1 ELSE 0 END) AS part
     FROM class_log_notes n JOIN class_logs l ON l.id = n.log_id WHERE l.course_id = ? AND l.date >= ? AND l.date < ? GROUP BY n.student_id`, course.id, addDays(date, -30), date);
   const words = await q.all(db, 'SELECT id, student_id, score, total, passed, attempt, range, photo_v FROM word_tests WHERE course_id = ? AND date = ? ORDER BY attempt, id', course.id, date);
-  return { log, notes, recent, units, hw_miss: hwMiss, fields: parseFields(course.log_fields), words, tracks: courseTracks(course), moods: MOODS };
+  const hwSrc = await hwSource(db, course.id, date);
+  const hwChecks = hwSrc ? await q.all(db, 'SELECT id, item_idx, student_id, status, check_date, done_at FROM hw_checks WHERE src_log_id = ?', hwSrc.log_id) : [];
+  const hwOpen = await q.all(db, `SELECT h.student_id, COUNT(*) AS n FROM hw_checks h JOIN enrollments e ON e.student_id = h.student_id AND e.course_id = ? WHERE h.done_at IS NULL AND h.status IN ('△', '×') AND h.check_date < ? GROUP BY h.student_id`, course.id, date);
+  return { log, notes, recent, units, hw_miss: hwMiss, fields: parseFields(course.log_fields), words, tracks: courseTracks(course), moods: MOODS, hw_src: hwSrc, hw_checks: hwChecks, hw_open: hwOpen };
 });
 
 route('PUT', '/api/classlog', async ({ db, user, body }) => {
   const course = await mustSeeCourse(db, user, Number(body.course_id));
   const date = isDate(body.date) ? body.date : today();
   const content = clean(body.content);
-  const homework = clean(body.homework);
+  let homework = clean(body.homework);
   const HW = ['○', '△', '×'], ACH = ['상', '중', '하'];
   const notes = (body.notes || []).map((n) => ({ sid: Number(n.student_id), note: clean(n.note), hw: HW.includes(n.hw) ? n.hw : null, achieve: ACH.includes(n.achieve) ? n.achieve : null }));
   const unitIds = [...new Set((body.unit_ids || []).map(Number).filter(Boolean))];
@@ -1976,16 +1982,23 @@ route('PUT', '/api/classlog', async ({ db, user, body }) => {
     area: clean(x.area), book: clean(x.book), unit: Math.trunc(Number(x.unit)) || null, memo: clean(x.memo),
   })).filter((x) => x.area && (x.book || x.unit || x.memo));
   const lessons = lessonsArr.length ? JSON.stringify(lessonsArr) : null;
+  // 숙제(영역 반): 교재·UNIT·메모 줄 + 교재 없는 메모 줄
+  const hwArr = (Array.isArray(body.homework_items) ? body.homework_items : []).slice(0, 15).map((x) => ({
+    area: clean(x.area), book: clean(x.book), unit: Math.trunc(Number(x.unit)) || null, memo: clean(x.memo),
+  })).filter((x) => x.book || x.unit || x.memo);
+  const homeworkItems = hwArr.length ? JSON.stringify(hwArr) : null;
+  const hwText = hwArr.map((x) => [x.area && x.book ? x.book : x.area, x.unit ? `UNIT ${x.unit}` : '', x.memo].filter(Boolean).join(' ')).join(' / ');
   const classMood = MOODS.includes(body.class_mood) ? body.class_mood : null;
   const classAch = ACH.includes(body.class_achieve) ? body.class_achieve : null;
   const classNote = clean(body.class_note);
+  if (homeworkItems && !homework) homework = hwText.slice(0, 500);
   if (!content && !homework && !books && !extras && !lessons && !classMood && !classAch && !classNote && !notes.some((n) => n.note || n.hw || n.achieve) && !unitIds.length) fail(400, '수업 내용이나 숙제를 적거나, 교재·단원을 골라 주세요');
   await q.run(
     db,
-    `INSERT INTO class_logs (course_id, date, teacher_id, content, homework, books, extras, lessons, class_mood, class_achieve, class_note, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+    `INSERT INTO class_logs (course_id, date, teacher_id, content, homework, books, extras, lessons, homework_items, class_mood, class_achieve, class_note, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
      ON CONFLICT (course_id, date) DO UPDATE SET teacher_id = excluded.teacher_id, content = excluded.content, homework = excluded.homework, books = excluded.books, extras = excluded.extras,
-       lessons = excluded.lessons, class_mood = excluded.class_mood, class_achieve = excluded.class_achieve, class_note = excluded.class_note, updated_at = excluded.updated_at`,
-    course.id, date, user.id, content, homework, books, extras, lessons, classMood, classAch, classNote
+       lessons = excluded.lessons, homework_items = excluded.homework_items, class_mood = excluded.class_mood, class_achieve = excluded.class_achieve, class_note = excluded.class_note, updated_at = excluded.updated_at`,
+    course.id, date, user.id, content, homework, books, extras, lessons, homeworkItems, classMood, classAch, classNote
   );
   const log = await q.first(db, 'SELECT id FROM class_logs WHERE course_id = ? AND date = ?', course.id, date);
   const enrolled = new Set((await q.all(db, 'SELECT student_id FROM enrollments WHERE course_id = ?', course.id)).map((r) => r.student_id));
@@ -2002,7 +2015,103 @@ route('PUT', '/api/classlog', async ({ db, user, body }) => {
     for (const uid of unitIds) stmts.push(db.prepare('UPDATE course_units SET done_date = ?, done_log_id = ? WHERE id = ? AND course_id = ? AND (done_log_id IS NULL OR done_log_id = ?)').bind(date, log.id, uid, course.id, log.id));
   }
   if (stmts.length) await db.batch(stmts);
+  await deriveHw(db, course.id, date);
   return { ok: true, id: log.id };
+});
+
+
+// ───────── 숙제 건별 검사 ─────────
+// 숙제 목록: 영역 반은 homework_items, 다른 반은 숙제 한 줄을 한 건으로 봐요
+function hwItemsOf(log) {
+  if (!log) return [];
+  let a = [];
+  try { a = log.homework_items ? JSON.parse(log.homework_items) : []; } catch {}
+  if (a.length) return a.map((x) => [x.area && x.book ? x.book : x.area || '', x.unit ? `UNIT ${x.unit}` : '', x.memo || ''].filter(Boolean).join(' ') || '숙제');
+  return log.homework ? [log.homework] : [];
+}
+const HWS = ['○', '△', '×'];
+// 검사한 날 일지의 학생별 숙제 칸(○△×)을 건별 검사로 자동 계산해요 (나중에 해 오면 ○로 바뀌어요)
+async function deriveHw(db, courseId, date) {
+  const log = await q.first(db, 'SELECT id FROM class_logs WHERE course_id = ? AND date = ?', courseId, date);
+  if (!log) return;
+  const rows = await q.all(db, 'SELECT student_id, status, done_at FROM hw_checks WHERE course_id = ? AND check_date = ?', courseId, date);
+  const by = new Map();
+  for (const r of rows) { if (!by.has(r.student_id)) by.set(r.student_id, []); by.get(r.student_id).push(r.done_at ? '○' : r.status); }
+  const stmts = [];
+  for (const [sid, list] of by) {
+    const hw = list.every((x) => x === '○') ? '○' : list.every((x) => x === '×') ? '×' : '△';
+    stmts.push(db.prepare(`INSERT INTO class_log_notes (log_id, student_id, hw) VALUES (?, ?, ?) ON CONFLICT (log_id, student_id) DO UPDATE SET hw = excluded.hw`).bind(log.id, sid, hw));
+  }
+  if (stmts.length) await db.batch(stmts);
+}
+async function hwSource(db, courseId, date) {
+  const src = await q.first(db, `SELECT id, date, homework, homework_items FROM class_logs WHERE course_id = ? AND date < ? AND (IFNULL(homework, '') != '' OR IFNULL(homework_items, '') != '') ORDER BY date DESC LIMIT 1`, courseId, date);
+  return src ? { log_id: src.id, date: src.date, items: hwItemsOf(src) } : null;
+}
+async function mustHwLog(db, user, srcLogId) {
+  const src = await q.first(db, 'SELECT * FROM class_logs WHERE id = ?', Number(srcLogId));
+  if (!src) fail(404, '숙제를 낸 일지를 찾을 수 없어요');
+  const course = await mustSeeCourse(db, user, src.course_id);
+  return { src, course, items: hwItemsOf(src) };
+}
+// 한 칸 체크 (status 가 비면 지워요). student_ids 를 주면 여러 명 한꺼번에.
+route('POST', '/api/hwchecks', async ({ db, user, body }) => {
+  const { src, course, items } = await mustHwLog(db, user, body.src_log_id);
+  const idx = Math.trunc(Number(body.item_idx));
+  if (!(idx >= 0 && idx < items.length)) fail(400, '숙제를 골라 주세요');
+  const date = isDate(body.check_date) ? body.check_date : today();
+  if (date <= src.date) fail(400, '숙제를 낸 날 다음 수업에서 검사해 주세요');
+  const status = HWS.includes(body.status) ? body.status : '';
+  const enrolled = new Set((await q.all(db, 'SELECT student_id FROM enrollments WHERE course_id = ?', course.id)).map((r) => r.student_id));
+  const ids = (Array.isArray(body.student_ids) ? body.student_ids : [body.student_id]).map(Number).filter((x) => enrolled.has(x));
+  if (!ids.length) fail(400, '이 반 학생이 아니에요');
+  await db.batch(ids.map((sid) => status
+    ? db.prepare(`INSERT INTO hw_checks (src_log_id, item_idx, item_text, course_id, student_id, check_date, status, checked_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT (src_log_id, item_idx, student_id) DO UPDATE SET status = excluded.status, check_date = excluded.check_date, checked_by = excluded.checked_by, checked_at = datetime('now'),
+          done_at = CASE WHEN excluded.status = '○' THEN NULL ELSE hw_checks.done_at END, done_by = CASE WHEN excluded.status = '○' THEN NULL ELSE hw_checks.done_by END`)
+      .bind(src.id, idx, items[idx], course.id, sid, date, status, user.id)
+    : db.prepare('DELETE FROM hw_checks WHERE src_log_id = ? AND item_idx = ? AND student_id = ?').bind(src.id, idx, sid)));
+  await deriveHw(db, course.id, date);
+  return { ok: true, count: ids.length };
+});
+// 나중에 해 왔어요 → 미이행에서 빠지고, 검사한 날 일지의 숙제 칸도 다시 계산돼요
+route('POST', '/api/hwchecks/:id/done', async ({ db, user, body, params }) => {
+  const c = await q.first(db, 'SELECT * FROM hw_checks WHERE id = ?', Number(params.id));
+  if (!c) fail(404, '숙제 기록을 찾을 수 없어요');
+  await mustSeeCourse(db, user, c.course_id);
+  const undo = !!body.undo;
+  await q.run(db, `UPDATE hw_checks SET done_at = ${undo ? 'NULL' : "datetime('now')"}, done_by = ?, done_memo = ? WHERE id = ?`, undo ? null : user.id, undo ? null : clean(body.memo), c.id);
+  await deriveHw(db, c.course_id, c.check_date);
+  return { ok: true };
+});
+// 여러 건 한꺼번에 "해 왔어요"
+route('POST', '/api/hwchecks/done-many', async ({ db, user, body }) => {
+  const ids = (Array.isArray(body.ids) ? body.ids : []).map(Number).filter(Boolean).slice(0, 200);
+  if (!ids.length) fail(400, '고른 숙제가 없어요');
+  const rows = await q.all(db, `SELECT * FROM hw_checks WHERE id IN (${ids.map(() => '?').join(',')})`, ...ids);
+  for (const c of rows) await mustSeeCourse(db, user, c.course_id);
+  await db.batch(rows.map((c) => db.prepare(`UPDATE hw_checks SET done_at = datetime('now'), done_by = ? WHERE id = ? AND done_at IS NULL`).bind(user.id, c.id)));
+  for (const k of new Set(rows.map((c) => `${c.course_id}|${c.check_date}`))) { const [cid, d] = k.split('|'); await deriveHw(db, Number(cid), d); }
+  return { ok: true, count: rows.length };
+});
+// 대시보드: 미이행 숙제 + 아직 검사 안 한 숙제 (선생님은 내 반, 원장·감독은 전체)
+route('GET', '/api/hwchecks/pending', async ({ db, user }) => {
+  const mine = !seesAll(user);
+  const open = await q.all(db, `SELECT h.*, s.name AS student_name, s.photo_v AS student_photo_v, c.name AS course_name, c.subject, c.teacher_id, u.name AS teacher_name, l.date AS src_date
+    FROM hw_checks h JOIN students s ON s.id = h.student_id JOIN courses c ON c.id = h.course_id JOIN class_logs l ON l.id = h.src_log_id LEFT JOIN users u ON u.id = c.teacher_id
+    WHERE h.done_at IS NULL AND h.status IN ('△', '×') AND s.status = '재원' ${mine ? 'AND c.teacher_id = ?' : ''}
+    ORDER BY h.check_date, s.name LIMIT 500`, ...(mine ? [user.id] : []));
+  // 숙제를 내고 다음 수업 일지까지 썼는데 검사를 한 건도 안 한 경우 (최근 14일)
+  const unchecked = await q.all(db, `SELECT l.id AS src_log_id, l.date AS src_date, l.course_id, c.name AS course_name, c.teacher_id, u.name AS teacher_name,
+      (SELECT MIN(n.date) FROM class_logs n WHERE n.course_id = l.course_id AND n.date > l.date) AS next_date
+    FROM class_logs l JOIN courses c ON c.id = l.course_id LEFT JOIN users u ON u.id = c.teacher_id
+    WHERE c.active = 1 AND l.date >= ? AND (IFNULL(l.homework, '') != '' OR IFNULL(l.homework_items, '') != '')
+      AND EXISTS (SELECT 1 FROM class_logs n WHERE n.course_id = l.course_id AND n.date > l.date)
+      AND NOT EXISTS (SELECT 1 FROM hw_checks h WHERE h.src_log_id = l.id) ${mine ? 'AND c.teacher_id = ?' : ''}
+    ORDER BY l.date`, addDays(today(), -14), ...(mine ? [user.id] : []));
+  // 같은 학생 최근 30일 미이행 횟수 (많을수록 위로)
+  const counts = new Map((await q.all(db, `SELECT student_id, COUNT(*) AS n FROM hw_checks WHERE status IN ('△', '×') AND check_date >= ? GROUP BY student_id`, addDays(today(), -30))).map((r) => [r.student_id, r.n]));
+  return { today: today(), open: open.map((x) => ({ ...x, miss30: counts.get(x.student_id) || 0, days: diffDays(today(), x.check_date) })), unchecked };
 });
 
 // ───────── 영단어 시험 채점 ─────────
