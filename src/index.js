@@ -1655,14 +1655,14 @@ route('GET', '/api/online', async ({ env, db, user, query }) => {
   const tasks = await q.all(db, `SELECT t.*, u.name AS created_by_name FROM online_tasks t LEFT JOIN users u ON u.id = t.created_by WHERE t.course_id = ? AND t.assigned_date BETWEEN ? AND ? ORDER BY t.assigned_date, t.id`, course.id, from, to);
   const checks = tasks.length ? await q.all(db, `SELECT * FROM online_checks WHERE task_id IN (${tasks.map(() => '?').join(',')})`, ...tasks.map((t) => t.id)) : [];
   const open = await onlineOpen(db, { courseIds: [course.id] });
-  const books = new Map((await q.all(db, 'SELECT * FROM riy_books')).map((b) => [b.id, b]));
+  const books = new Map((await q.all(db, `SELECT ${RIY_COLS} FROM riy_books`)).map((b) => [b.id, b]));
   const recs = (await recLatest(db, [...new Set([...tasks.map((t) => t.id), ...open.map((o) => o.task_id)])])).map(recPublic);
   return { today: today(), courses, course, month, students, tasks: tasks.map((t) => ({ ...t, student_ids: t.student_ids ? JSON.parse(t.student_ids) : null, riy: t.riy_book_id ? books.get(t.riy_book_id) || null : null })), checks, open, recordings: recs, rec_ready: !!env.REC };
 });
 route('POST', '/api/online/tasks', async ({ db, user, body }) => {
   const c = await mustSeeCourse(db, user, Number(body.course_id));
   let book = null;
-  if (Number(body.riy_book_id)) { book = await q.first(db, 'SELECT * FROM riy_books WHERE id = ?', Number(body.riy_book_id)); if (!book) fail(404, 'Read It Yourself 교재를 찾을 수 없어요'); }
+  if (Number(body.riy_book_id)) { book = await q.first(db, `SELECT ${RIY_COLS} FROM riy_books WHERE id = ?`, Number(body.riy_book_id)); if (!book) fail(404, 'Read It Yourself 교재를 찾을 수 없어요'); }
   const v = onlineFields({ assigned_date: today(), ...body, ...(book && !clean(body.title) ? { title: riyTitle(book) } : {}) });
   if (!v.title) fail(400, '과제 이름을 적어 주세요');
   const r = await q.run(db, 'INSERT INTO online_tasks (course_id, title, assigned_date, due_date, memo, student_ids, created_by, riy_book_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)', c.id, v.title, v.assigned_date, v.due_date || null, v.memo || null, v.student_ids || null, user.id, book ? book.id : null);
@@ -1717,16 +1717,17 @@ async function onlineOfStudent(db, sid, from = null, to = null) {
   const ck = new Map(checks.map((c) => [c.task_id, c]));
   const now = today();
   const bookIds = [...new Set(mine.map((t) => t.riy_book_id).filter(Boolean))];
-  const books = new Map(bookIds.length ? (await q.all(db, `SELECT * FROM riy_books WHERE id IN (${bookIds.map(() => '?').join(',')})`, ...bookIds)).map((b) => [b.id, b]) : []);
+  const books = new Map(bookIds.length ? (await q.all(db, `SELECT ${RIY_COLS} FROM riy_books WHERE id IN (${bookIds.map(() => '?').join(',')})`, ...bookIds)).map((b) => [b.id, b]) : []);
   const recs = new Map((await recLatest(db, mine.map((t) => t.id), sid)).map((r) => [r.task_id, recPublic(r)]));
   return mine.map((t) => { const c = ck.get(t.id); const b = t.riy_book_id ? books.get(t.riy_book_id) : null; return { id: t.id, title: t.title, course_name: t.course_name, assigned_date: t.assigned_date, due_date: t.due_date, memo: t.memo, status: c ? c.status : null, score: c ? c.score : null, check_memo: c ? c.memo : null, done_late_at: c ? c.done_late_at : null, overdue: (t.due_date || t.assigned_date) < now,
-    riy: b ? { level: b.level, title: b.title, anim_url: b.anim_url, audio_url: b.audio_url, vocab_url: b.vocab_url } : null, recording: recs.get(t.id) || null }; });
+    riy: b ? { id: b.id, level: b.level, title: b.title, anim_url: b.anim_url, audio_url: b.audio_url, vocab_url: b.vocab_url, cover_v: b.cover_v || null } : null, recording: recs.get(t.id) || null }; });
 }
 
 // ───────── Read It Yourself (원서 리딩 주간 숙제) ─────────
 // 교재마다 구글 드라이브 링크(애니메이션·음원·어휘)를 걸어 두면, 새솔 노트에 버튼으로 나와요.
 // 학생은 새솔 노트에서 바로 녹음해서 내요. 녹음 파일은 앱 데이터베이스가 아닌 R2 파일 창고(REC)에 두고 30일 뒤 자동으로 지워요.
 const RIY_SERIES = 'Read It Yourself';
+const RIY_COLS = 'id, series, level, title, anim_url, audio_url, vocab_url, seq, cover_v'; // 표지 그림(cover)은 무거워서 목록에는 안 담아요
 const REC_KEEP_DAYS = 30;
 const REC_MAX = 15 * 1024 * 1024;
 const okUrl = (u) => { const v = clean(u); if (!v) return null; if (!/^https:\/\/[^\s]+$/i.test(v)) fail(400, `링크는 https:// 로 시작하는 주소를 넣어 주세요 (${v.slice(0, 40)})`); return v.slice(0, 500); };
@@ -1739,7 +1740,7 @@ function riyFields(b) {
 }
 const riyTitle = (b) => `${RIY_SERIES} L${b.level} · ${b.title}`;
 route('GET', '/api/riy/books', async ({ db, env }) => {
-  const books = await q.all(db, 'SELECT * FROM riy_books ORDER BY level, seq, id');
+  const books = await q.all(db, `SELECT ${RIY_COLS} FROM riy_books ORDER BY level, seq, id`);
   return { series: RIY_SERIES, books, rec_ready: !!env.REC };
 });
 route('POST', '/api/riy/books', async ({ db, body }) => {
@@ -1749,7 +1750,7 @@ route('POST', '/api/riy/books', async ({ db, body }) => {
   return { ok: true, id: r.meta.last_row_id };
 }, OWNER);
 route('PUT', '/api/riy/books/:id', async ({ db, body, params }) => {
-  const b = await q.first(db, 'SELECT * FROM riy_books WHERE id = ?', Number(params.id));
+  const b = await q.first(db, `SELECT ${RIY_COLS} FROM riy_books WHERE id = ?`, Number(params.id));
   if (!b) fail(404, '교재를 찾을 수 없어요');
   const v = riyFields({ ...b, ...body });
   await q.run(db, 'UPDATE riy_books SET level = ?, title = ?, anim_url = ?, audio_url = ?, vocab_url = ? WHERE id = ?', v.level, v.title, v.anim_url, v.audio_url, v.vocab_url, b.id);
@@ -1761,6 +1762,25 @@ route('DELETE', '/api/riy/books/:id', async ({ db, params }) => {
   await q.run(db, 'DELETE FROM riy_books WHERE id = ?', id);
   return { ok: true, used: used.n };
 }, OWNER);
+// 책 표지 그림 (작게 줄인 jpg)
+route('PUT', '/api/riy/books/:id/cover', async ({ db, body, params }) => {
+  const data = String(body.data || '');
+  if (!/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(data)) fail(400, '그림 파일(jpg, png)만 올릴 수 있어요');
+  if (data.length > PHOTO_MAX) fail(400, '그림이 너무 커요');
+  const v = Date.now();
+  const r = await q.run(db, 'UPDATE riy_books SET cover = ?, cover_v = ? WHERE id = ?', data, v, Number(params.id));
+  if (!r.meta.changes) fail(404, '교재를 찾을 수 없어요');
+  return { ok: true, cover_v: v };
+}, OWNER);
+route('DELETE', '/api/riy/books/:id/cover', async ({ db, params }) => {
+  await q.run(db, 'UPDATE riy_books SET cover = NULL, cover_v = NULL WHERE id = ?', Number(params.id));
+  return { ok: true };
+}, OWNER);
+route('GET', '/api/riy-covers/:id', async ({ db, params }) => {
+  const r = await q.first(db, 'SELECT cover FROM riy_books WHERE id = ?', Number(params.id));
+  if (!r || !r.cover) fail(404, '표지가 없어요');
+  return photoResponse(r.cover);
+}, { roles: ['owner', 'teacher', 'student'] });
 // 엑셀로 한꺼번에: [{level, title, anim_url, audio_url, vocab_url}] — 같은 레벨·이름이 있으면 링크만 바꿔요
 route('POST', '/api/riy/books/import', async ({ db, body }) => {
   const rows = (Array.isArray(body.rows) ? body.rows : []).slice(0, 500);
@@ -1768,6 +1788,7 @@ route('POST', '/api/riy/books/import', async ({ db, body }) => {
   const have = new Map((await q.all(db, 'SELECT id, level, title FROM riy_books')).map((b) => [`${b.level}|${b.title}`, b.id]));
   let added = 0, updated = 0;
   const errors = [];
+  const keys = rows.map(() => null);
   const seqs = new Map((await q.all(db, 'SELECT level, IFNULL(MAX(seq), 0) AS n FROM riy_books GROUP BY level')).map((x) => [x.level, x.n]));
   const stmts = [];
   rows.forEach((r, i) => {
@@ -1776,10 +1797,12 @@ route('POST', '/api/riy/books/import', async ({ db, body }) => {
       const id = have.get(`${v.level}|${v.title}`);
       if (id) { stmts.push(db.prepare('UPDATE riy_books SET anim_url = COALESCE(?, anim_url), audio_url = COALESCE(?, audio_url), vocab_url = COALESCE(?, vocab_url) WHERE id = ?').bind(v.anim_url, v.audio_url, v.vocab_url, id)); updated++; }
       else { const n = (seqs.get(v.level) || 0) + 1; seqs.set(v.level, n); stmts.push(db.prepare('INSERT INTO riy_books (level, title, anim_url, audio_url, vocab_url, seq) VALUES (?, ?, ?, ?, ?, ?)').bind(v.level, v.title, v.anim_url, v.audio_url, v.vocab_url, n)); have.set(`${v.level}|${v.title}`, -1); added++; }
+      keys[i] = `${v.level}|${v.title}`;
     } catch (e) { errors.push(`${i + 2}번째 줄: ${e.message}`); }
   });
   for (let i = 0; i < stmts.length; i += 50) await db.batch(stmts.slice(i, i + 50));
-  return { ok: true, added, updated, errors: errors.slice(0, 20) };
+  const idOf = new Map((await q.all(db, 'SELECT id, level, title FROM riy_books')).map((b) => [`${b.level}|${b.title}`, b.id]));
+  return { ok: true, added, updated, errors: errors.slice(0, 20), ids: keys.map((k) => (k ? idOf.get(k) || null : null)) };
 }, OWNER);
 
 // 녹음

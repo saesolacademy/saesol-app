@@ -65,9 +65,12 @@
     const when = t.due_date ? `${t.overdue ? '마감 지남 ' : '마감 '}${pd(t.due_date)}` : '';
     if (!r) return `<div class="s-item ${t.overdue ? 'bad' : ''}"><div class="s-main"><b>${h(t.title)}</b><div class="small muted">${pd(t.assigned_date)} 과제${state}</div></div><div class="s-when">${when}</div></div>`;
     const btn = (u, label) => (u ? `<a class="riy-btn" href="${h(u)}" target="_blank" rel="noopener">${label}</a>` : '');
+    const cover = r.cover_v ? `<img class="riy-cover" src="/api/riy-covers/${r.id}?v=${r.cover_v}" alt="" style="width:76px">` : '';
     return `<div class="riy ${t.overdue && !t.recording ? 'bad' : ''}" data-task="${t.id}">
-      <div class="riy-top"><span class="riy-lv">Level ${r.level}</span><b>${h(r.title)}</b><span class="s-when">${when}</span></div>
-      <div class="small muted">Read It Yourself 주간 숙제${state}${t.memo ? ` · ${h(t.memo)}` : ''}</div>
+      <div class="riy-body">${cover}<div>
+      <div class="riy-top"><span class="riy-lv">Level ${r.level}</span><span class="s-when">${when}</span></div>
+      <b class="riy-title">${h(r.title)}</b>
+      <div class="small muted">Read It Yourself 주간 숙제${state}${t.memo ? ` · ${h(t.memo)}` : ''}</div></div></div>
       <div class="riy-btns">${btn(r.anim_url, '🎬 애니메이션 보기')}${btn(r.audio_url, '🎧 음원 듣기')}${btn(r.vocab_url, '📖 어휘 보기')}
         <button class="riy-btn rec" data-rec="${t.id}" ${d.rec_ready ? '' : 'disabled'}>🎙 ${t.recording ? '다시 녹음하기' : '녹음하기'}</button></div>
       ${t.recording ? `<div class="riy-done">✅ 제출했어요 · ${h(new Date(Date.parse(t.recording.created_at.replace(' ', 'T') + 'Z') + 9 * 3600e3).toISOString().slice(5, 16).replace('-', '/').replace('T', ' '))}${t.recording.seconds ? ` · ${mmss(t.recording.seconds)}` : ''} <audio controls preload="none" src="/api/student/recordings/${t.recording.id}/audio"></audio></div>` : d.rec_ready ? '' : '<div class="small muted">녹음은 곧 열려요</div>'}

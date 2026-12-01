@@ -2575,7 +2575,7 @@
             $('#rBook', form).innerHTML = list.length ? list.map((b) => `<option value="${b.id}" ${cur && cur.id === b.id ? 'selected' : ''}>${h(b.title)}</option>`).join('') : '<option value="">이 레벨에 교재가 없어요 — 교재 관리에서 넣어 주세요</option>';
             links();
           };
-          const links = () => { const b = books.find((x) => x.id === Number($('#rBook', form).value)); $('#rLinks', form).innerHTML = b ? `${linkBtn(b.anim_url, '🎬 애니메이션')} ${linkBtn(b.audio_url, '🎧 음원')} ${linkBtn(b.vocab_url, '📖 어휘')} <span class="muted">${!b.anim_url || !b.audio_url ? '링크가 비어 있는 버튼은 학생에게 안 보여요' : '학생 새솔 노트에 이 버튼과 🎙 녹음하기가 나와요'}</span>` : ''; if (b && !t) $('[name=title]', form).value = ''; };
+          const links = () => { const b = books.find((x) => x.id === Number($('#rBook', form).value)); $('#rLinks', form).innerHTML = b ? `${riyCover(b, 64, 'big')} ${linkBtn(b.anim_url, '🎬 애니메이션')} ${linkBtn(b.audio_url, '🎧 음원')} ${linkBtn(b.vocab_url, '📖 어휘')} <span class="muted">${!b.anim_url || !b.audio_url ? '링크가 비어 있는 버튼은 학생에게 안 보여요' : '학생 새솔 노트에 이 버튼과 🎙 녹음하기가 나와요'}</span>` : ''; if (b && !t) $('[name=title]', form).value = ''; };
           $$('#rLv button', form).forEach((bt) => (bt.onclick = () => { $$('#rLv button', form).forEach((x) => x.classList.toggle('on', x === bt)); lv = Number(bt.dataset.v); fill(); }));
           $('#rBook', form).onchange = links;
           fill();
@@ -2653,7 +2653,7 @@
         ${[...openBy.entries()].map(([sid, list]) => `<div class="oc-open"><b>${h(list[0].student_name)}</b><div>${list.map((o) => `<span class="oc-o">${o.status ? OMARK(o.status) : '<span class="om om-q">?</span>'} ${h(o.title)} <span class="small muted">마감 ${md(o.due_date || o.assigned_date)}</span>${o.status ? `<button class="btn sm" data-olate="${o.task_id}" data-os="${sid}">✓ 해 옴</button>` : `<button class="btn sm" data-ocheck="${o.task_id}" data-os="${sid}">체크하기</button>`}</span>`).join('')}</div></div>`).join('')}</div>` : ''}
       <div class="card mt">
         <div class="row"><h2 style="margin:0">${h(d.course.name)} · ${Number(d.month.slice(5))}월 과제 ${d.tasks.length}개</h2><span class="space"></span><span class="small muted">칸을 누르면 그 과제를 체크해요 · ? = 마감 지났는데 체크 안 함</span></div>
-        ${d.tasks.length ? `<div class="table-wrap mt"><table class="list oc-grid"><thead><tr><th>학생</th>${d.tasks.map((t) => `<th class="oc-th" data-oedit="${t.id}" title="${h(t.title)}"><div>${md(t.assigned_date)}${t.due_date ? `<span class="muted">→${md(t.due_date)}</span>` : ''}</div><div class="oc-title">${t.riy ? `📚 L${t.riy.level} ${h(t.riy.title)}` : h(t.title)}</div><button class="btn sm" data-ocheck="${t.id}">체크</button></th>`).join('')}<th>이행률</th></tr></thead>
+        ${d.tasks.length ? `<div class="table-wrap mt"><table class="list oc-grid"><thead><tr><th>학생</th>${d.tasks.map((t) => `<th class="oc-th" data-oedit="${t.id}" title="${h(t.title)}"><div>${md(t.assigned_date)}${t.due_date ? `<span class="muted">→${md(t.due_date)}</span>` : ''}</div>${t.riy && t.riy.cover_v ? `<div>${riyCover(t.riy, 34)}</div>` : ''}<div class="oc-title">${t.riy ? `📚 L${t.riy.level} ${h(t.riy.title)}` : h(t.title)}</div><button class="btn sm" data-ocheck="${t.id}">체크</button></th>`).join('')}<th>이행률</th></tr></thead>
           <tbody>${d.students.map((x) => { const r = rate(x.id); return `<tr><td style="white-space:nowrap"><a href="#/students/${x.id}"><b>${h(x.name)}</b></a></td>${d.tasks.map((t) => cell(t, x.id)).join('')}<td>${r == null ? '-' : `<b class="${r >= 80 ? 'green-t' : r < 50 ? 'red-t' : ''}">${r}%</b>`}</td></tr>`; }).join('')}</tbody></table></div>`
         : `<div class="empty">${Number(d.month.slice(5))}월에 낸 과제가 없어요. [＋ 과제 내기]로 시작하세요.</div>`}
       </div>`;
@@ -2679,14 +2679,14 @@
     el.innerHTML = `
       <div class="no-print"><a href="#/online" class="small muted">← LEDDI 과제</a></div>
       <div class="page-head"><div><h1>📚 ${h(d.series)} 교재</h1><p>교재마다 구글 드라이브 공유 링크를 넣으면, 학생 새솔 노트에 <b>🎬 애니메이션 보기 · 🎧 음원 듣기 · 📖 어휘 보기</b> 버튼으로 나와요. 녹음은 새솔 노트에서 바로 해요.</p></div>
-        <div class="row"><button class="btn" id="rbTpl">⬇ 엑셀 양식</button><label class="btn">⬆ 엑셀로 한꺼번에 올리기<input type="file" id="rbFile" accept=".xlsx,.csv" hidden></label></div></div>
+        <div class="row"><button class="btn" id="rbTpl">⬇ 엑셀 양식</button><label class="btn">⬆ 엑셀로 한꺼번에 올리기<input type="file" id="rbFile" accept=".xlsx,.csv" hidden></label><label class="btn">🖼 표지 그림 여러 장<input type="file" id="rbImgs" accept="image/*" multiple hidden></label></div></div>
       ${d.rec_ready ? '' : '<div class="banner warn">🎙 녹음 저장소(R2)가 아직 연결되지 않았어요. 교재·링크는 지금 넣어도 되고, 학생 녹음은 R2를 연결한 뒤부터 낼 수 있어요.</div>'}
       <div class="tabs" style="margin-bottom:12px">${[1, 2, 3, 4].map((n) => `<a class="btn ${n === lv ? 'primary' : ''}" href="#/riy?level=${n}">Level ${n} <span class="small">${d.books.filter((b) => b.level === n).length}</span></a>`).join('')}</div>
       <div class="card">
-        <div class="rb-head small muted"><span>교재 이름</span><span>🎬 애니메이션 링크</span><span>🎧 음원 링크</span><span>📖 어휘 링크 (선택)</span><span></span></div>
-        ${list.map((b) => `<div class="rb-row" data-rb="${b.id}"><input type="text" class="rb-title" value="${h(b.title)}">${linkIn('anim', b.anim_url, 'https://drive.google.com/…')}${linkIn('audio', b.audio_url, 'https://drive.google.com/…')}${linkIn('vocab', b.vocab_url, '(선택)')}
+        <div class="rb-head small muted"><span>표지</span><span>교재 이름</span><span>🎬 애니메이션 링크</span><span>🎧 음원 링크</span><span>📖 어휘 링크 (선택)</span><span></span></div>
+        ${list.map((b) => `<div class="rb-row" data-rb="${b.id}"><button type="button" class="rb-cov" data-rbcov title="표지 그림 넣기·바꾸기">${riyCover(b, 44)}</button><input type="text" class="rb-title" value="${h(b.title)}">${linkIn('anim', b.anim_url, 'https://drive.google.com/…')}${linkIn('audio', b.audio_url, 'https://drive.google.com/…')}${linkIn('vocab', b.vocab_url, '(선택)')}
           <div class="row" style="gap:4px;flex-wrap:nowrap"><button class="btn sm primary" data-rbsave>저장</button><button class="btn sm danger-ghost" data-rbdel>✕</button></div></div>`).join('') || '<div class="empty">아직 교재가 없어요. 아래에 넣거나 엑셀로 올려 주세요.</div>'}
-        <div class="rb-row rb-new"><input type="text" class="rb-title" placeholder="새 교재 이름 (예: The Gingerbread Man)">${linkIn('anim', '', '🎬 애니메이션 링크')}${linkIn('audio', '', '🎧 음원 링크')}${linkIn('vocab', '', '📖 어휘 링크')}<button class="btn sm primary" id="rbAdd">＋ 넣기</button></div>
+        <div class="rb-row rb-new"><span></span><input type="text" class="rb-title" placeholder="새 교재 이름 (예: The Gingerbread Man)">${linkIn('anim', '', '🎬 애니메이션 링크')}${linkIn('audio', '', '🎧 음원 링크')}${linkIn('vocab', '', '📖 어휘 링크')}<button class="btn sm primary" id="rbAdd">＋ 넣기</button></div>
       </div>
       <div class="card mt small">
         <b>구글 드라이브 링크 만드는 법</b>
@@ -2694,6 +2694,12 @@
           <li>구글 드라이브에서 파일을 오른쪽 클릭 → <b>공유</b> → <b>링크 복사</b></li>
           <li>일반 액세스가 <b>"제한됨"</b>이면 학생이 열 수 없어요. <b>"링크가 있는 모든 사용자 · 뷰어"</b>로 바꿔 주세요</li>
           <li>복사한 주소를 위 칸에 붙여 넣고 [저장]</li>
+        </ol>
+        <b class="mt" style="display:block">책 표지 넣는 법 (셋 중 편한 것)</b>
+        <ol style="margin:6px 0 0;padding-left:20px;line-height:1.8">
+          <li>교재 줄 맨 앞의 <b>📕 칸</b>을 눌러 그림 한 장 고르기</li>
+          <li><b>🖼 표지 그림 여러 장</b>: 그림 파일 이름을 교재 이름과 똑같이 저장해서 한꺼번에 고르기 (예: The Gingerbread Man.jpg)</li>
+          <li><b>엑셀</b>: 양식의 F칸(표지)에 그림을 넣고 올리기 — 엑셀에서 <b>삽입 → 그림 → 셀에 배치</b>로 넣으면 가장 정확해요</li>
         </ol>
         <div class="muted mt-s">교재 DVD 자료는 그 교재를 산 학생에게만 링크가 가도록, 링크를 다른 곳(밴드·단톡 등)에 올리지 말아 달라고 안내해 주세요.</div>
       </div>`;
@@ -2703,16 +2709,40 @@
       $('[data-rbsave]', row).onclick = async () => { try { await api('PUT', `/api/riy/books/${row.dataset.rb}`, body(row)); toast('저장했어요'); } catch (e) { toast(e.message); } };
       $('[data-rbdel]', row).onclick = async () => { if (!confirm(`"${val(row, 'title')}" 교재를 지울까요?\n이미 낸 숙제 기록은 남아요.`)) return; await api('DELETE', `/api/riy/books/${row.dataset.rb}`); toast('지웠어요'); reload(); };
     });
+    const putCover = async (id, blob) => api('PUT', `/api/riy/books/${id}/cover`, { data: await shrinkCover(blob) });
+    $$('[data-rbcov]', el).forEach((b) => (b.onclick = () => {
+      const row = b.closest('[data-rb]');
+      const inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'image/*';
+      inp.onchange = async () => { if (!inp.files[0]) return; try { await putCover(row.dataset.rb, inp.files[0]); toast('표지를 넣었어요'); reload(); } catch (e) { toast(e.message); } };
+      inp.click();
+    }));
+    const norm = (t) => String(t).toLowerCase().replace(/\.[a-z0-9]+$/, '').replace(/[^a-z0-9가-힣]/g, '');
+    $('#rbImgs').onchange = async (e) => {
+      const fs = [...e.target.files]; if (!fs.length) return;
+      const byName = new Map(d.books.map((b) => [norm(b.title), b]));
+      let okN = 0; const miss = [];
+      for (const f of fs) { const b = byName.get(norm(f.name)); if (!b) { miss.push(f.name); continue; } try { await putCover(b.id, f); okN++; } catch { miss.push(f.name); } }
+      toast(`표지 ${okN}장 넣었어요`);
+      if (miss.length) alert(`교재 이름과 맞는 걸 못 찾은 그림이에요 (파일 이름을 교재 이름과 똑같이 해 주세요):\n${miss.join('\n')}`);
+      e.target.value = ''; reload();
+    };
     $('#rbAdd').onclick = async () => { try { await api('POST', '/api/riy/books', body($('.rb-new', el))); toast('넣었어요'); reload(); } catch (e) { toast(e.message); } };
-    $('#rbTpl').onclick = () => downloadXlsx('ReadItYourself_교재_양식.xlsx', [{ name: '교재', rows: [['레벨(1~4)', '교재 이름', '애니메이션 링크', '음원 링크', '어휘 링크(선택)'], ...d.books.map((b) => [b.level, b.title, b.anim_url || '', b.audio_url || '', b.vocab_url || '']), ...(d.books.length ? [] : [[1, '(예) 교재 이름', 'https://drive.google.com/file/d/…/view', 'https://drive.google.com/file/d/…/view', '']])] }]);
+    $('#rbTpl').onclick = () => downloadXlsx('ReadItYourself_교재_양식.xlsx', [{ name: '교재', rows: [['레벨(1~4)', '교재 이름', '애니메이션 링크', '음원 링크', '어휘 링크(선택)', '표지 그림 (삽입→그림→셀에 배치)'], ...d.books.map((b) => [b.level, b.title, b.anim_url || '', b.audio_url || '', b.vocab_url || '']), ...(d.books.length ? [] : [[1, '(예) 교재 이름', 'https://drive.google.com/file/d/…/view', 'https://drive.google.com/file/d/…/view', '']])] }]);
     $('#rbFile').onchange = async (e) => {
       const f = e.target.files[0]; if (!f) return;
       try {
         const grid = /\.csv$/i.test(f.name) ? (await f.text()).replace(/^﻿/, '').split(/\r?\n/).map((l) => l.split(',')) : await readXlsx(f);
-        const rows = grid.slice(1).filter((r) => r && String(r[1] || '').trim() && !/^\(예\)/.test(String(r[1]))).map((r) => ({ level: String(r[0] || '').replace(/\D/g, ''), title: String(r[1]).trim(), anim_url: String(r[2] || '').trim(), audio_url: String(r[3] || '').trim(), vocab_url: String(r[4] || '').trim() }));
+        const src = grid.slice(1).filter((r) => r && String(r[1] || '').trim() && !/^\(예\)/.test(String(r[1])));
+        const rows = src.map((r) => ({ level: String(r[0] || '').replace(/\D/g, ''), title: String(r[1]).trim(), anim_url: String(r[2] || '').trim(), audio_url: String(r[3] || '').trim(), vocab_url: String(r[4] || '').trim() }));
         if (!rows.length) return toast('올릴 교재가 없어요. 양식 2번째 줄부터 적어 주세요');
         const r = await api('POST', '/api/riy/books/import', { rows });
-        toast(`새로 ${r.added}권 · 링크 바꿈 ${r.updated}권`);
+        let covers = 0;
+        if (!/\.csv$/i.test(f.name)) {
+          toast('표지 그림을 찾는 중…');
+          const imgs = await readXlsxImages(f);
+          for (let i = 0; i < src.length; i++) { const blob = imgs.get(src[i].rowNum); if (blob && r.ids[i]) { try { await putCover(r.ids[i], blob); covers++; } catch {} } }
+        }
+        toast(`새로 ${r.added}권 · 링크 바꿈 ${r.updated}권${covers ? ` · 표지 ${covers}장` : ''}`);
         if (r.errors.length) alert(`못 올린 줄이 있어요:\n${r.errors.join('\n')}`);
         reload();
       } catch (err) { toast(err.message); }
@@ -4094,10 +4124,108 @@
         else if (v) val = v.textContent;
         out[(col || out.length + 1) - 1] = val;
       }
-      rows.push([...out].map((x) => x ?? ''));
+      const arr = [...out].map((x) => x ?? '');
+      arr.rowNum = Number(row.getAttribute('r')) || rows.length + 1;
+      rows.push(arr);
     }
     return rows;
   }
+  // 엑셀 안의 그림 꺼내기 → Map(줄 번호 → 그림 Blob). '셀에 배치'한 그림과 위에 띄운 그림 둘 다 읽어요.
+  async function readXlsxImages(file) {
+    const buf = new Uint8Array(await file.arrayBuffer());
+    const dv = new DataView(buf.buffer);
+    const out = new Map();
+    if (dv.getUint32(0, true) !== 0x04034b50) return out;
+    let eocd = -1;
+    for (let i = buf.length - 22; i >= Math.max(0, buf.length - 70000); i--) if (dv.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
+    if (eocd < 0) return out;
+    const count = dv.getUint16(eocd + 10, true);
+    let p = dv.getUint32(eocd + 16, true);
+    const files = {};
+    const dec = new TextDecoder();
+    for (let k = 0; k < count; k++) {
+      const method = dv.getUint16(p + 10, true), csize = dv.getUint32(p + 20, true);
+      const nlen = dv.getUint16(p + 28, true), elen = dv.getUint16(p + 30, true), clen = dv.getUint16(p + 32, true);
+      const off = dv.getUint32(p + 42, true);
+      files[dec.decode(buf.slice(p + 46, p + 46 + nlen))] = { method, csize, off };
+      p += 46 + nlen + elen + clen;
+    }
+    const bin = async (name) => {
+      const f = files[name]; if (!f) return null;
+      const start = f.off + 30 + dv.getUint16(f.off + 26, true) + dv.getUint16(f.off + 28, true);
+      const raw = buf.slice(start, start + f.csize);
+      if (f.method === 0) return raw;
+      return new Uint8Array(await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer());
+    };
+    const text = async (n) => { const b = await bin(n); return b ? dec.decode(b) : null; };
+    const xml = (t) => new DOMParser().parseFromString(t, 'application/xml');
+    const els = (node, local) => [...node.getElementsByTagName('*')].filter((e) => e.localName === local);
+    const rels = async (relPath, baseDir) => {
+      const t = await text(relPath); const m = new Map();
+      if (!t) return m;
+      for (const r of els(xml(t), 'Relationship')) { const tg = r.getAttribute('Target') || ''; m.set(r.getAttribute('Id'), tg.startsWith('/') ? tg.slice(1) : new URL(tg, 'http://x/' + baseDir).pathname.slice(1)); }
+      return m;
+    };
+    const blobOf = async (path) => { const b = await bin(path); if (!b) return null; const ext = path.split('.').pop().toLowerCase(); return new Blob([b], { type: ext === 'png' ? 'image/png' : ext === 'gif' ? 'image/gif' : ext === 'webp' ? 'image/webp' : 'image/jpeg' }); };
+    const sheet = files['xl/worksheets/sheet1.xml'] ? 'xl/worksheets/sheet1.xml' : Object.keys(files).filter((n) => /^xl\/worksheets\/sheet\d+\.xml$/.test(n)).sort()[0];
+    if (!sheet) return out;
+    const sdoc = xml(await text(sheet));
+    // ① 셀에 배치한 그림 (vm 속성 → metadata → richValue → 그림 파일)
+    try {
+      const rvRel = await rels('xl/richData/_rels/richValueRel.xml.rels', 'xl/richData/');
+      const relList = (await text('xl/richData/richValueRel.xml')) ? els(xml(await text('xl/richData/richValueRel.xml')), 'rel').map((r) => r.getAttribute('r:id') || [...r.attributes].find((a) => a.localName === 'id')?.value) : [];
+      const rvDoc = await text('xl/richData/rdrichvalue.xml');
+      const rvs = rvDoc ? els(xml(rvDoc), 'rv').map((rv) => Number((els(rv, 'v')[0] || {}).textContent)) : [];
+      const meta = await text('xl/metadata.xml');
+      let vmToRv = (i) => i - 1;
+      if (meta) {
+        const md = xml(meta);
+        const fut = els(md, 'futureMetadata').find((f) => f.getAttribute('name') === 'XLRICHVALUE');
+        const futI = fut ? els(fut, 'bk').map((bk) => Number((els(bk, 'rvb')[0] || { getAttribute: () => null }).getAttribute('i'))) : [];
+        const vms = els(els(md, 'valueMetadata')[0] || md, 'bk').map((bk) => Number((els(bk, 'rc')[0] || { getAttribute: () => 0 }).getAttribute('v')));
+        if (vms.length) vmToRv = (i) => { const v = vms[i - 1]; return futI.length && v != null && !Number.isNaN(futI[v]) ? futI[v] : v; };
+      }
+      for (const c of els(sdoc, 'c')) {
+        const vm = Number(c.getAttribute('vm')); if (!vm) continue;
+        const row = Number((c.getAttribute('r') || '').replace(/\D/g, ''));
+        const rvI = vmToRv(vm); const relI = rvs[rvI];
+        const target = rvRel.get(relList[relI]);
+        if (row && target && !out.has(row)) { const b = await blobOf(target); if (b) out.set(row, b); }
+      }
+    } catch {}
+    // ② 위에 띄운 그림 (drawing 의 시작 칸 줄)
+    try {
+      const sRels = await rels(sheet.replace('worksheets/', 'worksheets/_rels/') + '.rels', 'xl/worksheets/');
+      for (const d of els(sdoc, 'drawing')) {
+        const rid = [...d.attributes].find((a) => a.localName === 'id')?.value;
+        const dpath = sRels.get(rid); if (!dpath) continue;
+        const dRels = await rels(dpath.replace('drawings/', 'drawings/_rels/') + '.rels', 'xl/drawings/');
+        const ddoc = xml(await text(dpath));
+        for (const anc of [...els(ddoc, 'twoCellAnchor'), ...els(ddoc, 'oneCellAnchor')]) {
+          const from = els(anc, 'from')[0]; const blip = els(anc, 'blip')[0];
+          if (!from || !blip) continue;
+          const row = Number((els(from, 'row')[0] || {}).textContent) + 1;
+          const emb = [...blip.attributes].find((a) => a.localName === 'embed')?.value;
+          const target = dRels.get(emb);
+          if (row && target && !out.has(row)) { const b = await blobOf(target); if (b) out.set(row, b); }
+        }
+      }
+    } catch {}
+    return out;
+  }
+  // 그림을 표지 크기(가로 최대 320)로 줄여 jpg 로
+  async function shrinkCover(blob) {
+    const u = URL.createObjectURL(blob);
+    try {
+      const img = await new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => no(new Error('그림을 열 수 없어요')); i.src = u; });
+      const sc = Math.min(1, 320 / img.width, 440 / img.height);
+      const c = document.createElement('canvas');
+      c.width = Math.round(img.width * sc); c.height = Math.round(img.height * sc);
+      const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height);
+      return c.toDataURL('image/jpeg', 0.85);
+    } finally { URL.revokeObjectURL(u); }
+  }
+  const riyCover = (b, w = 54, cls = '') => b && b.cover_v ? `<img class="riy-cover ${cls}" src="/api/riy-covers/${b.id}?v=${b.cover_v}" alt="" style="width:${w}px" loading="lazy">` : `<span class="riy-cover none ${cls}" style="width:${w}px;height:${Math.round(w * 1.33)}px">📕</span>`;
   const excelDate = (v) => {
     // 엑셀 날짜 숫자(1954~2119년 범위)만 날짜로 바꿔요. 130319 같은 생년월일 6자리는 그대로 둬요.
     if (!/^\d+(\.\d+)?$/.test(String(v)) || Number(v) < 20000 || Number(v) >= 80000) return String(v);
