@@ -61,6 +61,7 @@ export const SCHEMA = [
     end_time TEXT,
     room TEXT,
     fee INTEGER,
+    log_fields TEXT,
     active INTEGER NOT NULL DEFAULT 1,
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
   )`,
@@ -145,6 +146,13 @@ export const SCHEMA = [
     teacher_id INTEGER,
     content TEXT,
     homework TEXT,
+    books TEXT,
+    extras TEXT,
+    lessons TEXT,
+    homework_items TEXT,
+    class_mood TEXT,
+    class_achieve TEXT,
+    class_note TEXT,
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     updated_at TEXT NOT NULL DEFAULT (datetime('now')),
     UNIQUE (course_id, date)
@@ -153,7 +161,106 @@ export const SCHEMA = [
     log_id INTEGER NOT NULL,
     student_id INTEGER NOT NULL,
     note TEXT,
+    hw TEXT,
+    achieve TEXT,
+    progress TEXT,
+    hw_items TEXT,
     PRIMARY KEY (log_id, student_id)
+  )`,
+  // 학생별 할인 (항목과 금액은 설정의 discount_items)
+  `CREATE TABLE IF NOT EXISTS student_discounts (
+    student_id INTEGER NOT NULL,
+    item_id TEXT NOT NULL,
+    PRIMARY KEY (student_id, item_id)
+  )`,
+  // 과목별 등록일·퇴원일
+  `CREATE TABLE IF NOT EXISTS student_subjects (
+    student_id INTEGER NOT NULL,
+    subject TEXT NOT NULL,
+    start_date TEXT,
+    end_date TEXT,
+    PRIMARY KEY (student_id, subject)
+  )`,
+  // 교재 목록
+  `CREATE TABLE IF NOT EXISTS books (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    level TEXT,
+    subject TEXT,
+    supplier TEXT,
+    name TEXT NOT NULL,
+    list_price INTEGER,
+    sale_price INTEGER,
+    image TEXT,
+    image_v INTEGER,
+    memo TEXT,
+    active INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  )`,
+  // 교재 입고 (수량이 음수면 반품·조정)
+  `CREATE TABLE IF NOT EXISTS book_stock (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    book_id INTEGER NOT NULL,
+    date TEXT NOT NULL,
+    qty INTEGER NOT NULL,
+    supplier TEXT,
+    memo TEXT,
+    created_by INTEGER,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  )`,
+  // 청구서 보낸 기록
+  `CREATE TABLE IF NOT EXISTS bills (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    student_id INTEGER NOT NULL,
+    month TEXT NOT NULL,
+    kind TEXT,
+    items TEXT,
+    total INTEGER NOT NULL,
+    status TEXT,
+    sent_by INTEGER,
+    sent_at TEXT NOT NULL DEFAULT (datetime('now'))
+  )`,
+  // 진도표: 반마다 단원 계획
+  `CREATE TABLE IF NOT EXISTS course_units (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    course_id INTEGER NOT NULL,
+    seq INTEGER NOT NULL DEFAULT 0,
+    book TEXT,
+    title TEXT NOT NULL,
+    planned_date TEXT,
+    done_date TEXT,
+    done_log_id INTEGER
+  )`,
+  // 일지 알림 보낸 기록 (같은 수업에 두 번 보내지 않게)
+  `CREATE TABLE IF NOT EXISTS log_reminders (
+    course_id INTEGER NOT NULL,
+    date TEXT NOT NULL,
+    sent_at TEXT NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (course_id, date)
+  )`,
+  // 영단어 시험 (본시험 attempt=1, 재시험 2, 3 …)
+  `CREATE TABLE IF NOT EXISTS word_tests (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    student_id INTEGER NOT NULL,
+    course_id INTEGER,
+    teacher_id INTEGER,
+    date TEXT NOT NULL,
+    book TEXT,
+    range TEXT,
+    total INTEGER NOT NULL,
+    score INTEGER NOT NULL,
+    pass_score INTEGER NOT NULL,
+    passed INTEGER NOT NULL,
+    attempt INTEGER NOT NULL DEFAULT 1,
+    parent_id INTEGER,
+    memo TEXT,
+    photo TEXT,
+    photo_v INTEGER,
+    token TEXT,
+    sent_at TEXT,
+    retest_at TEXT,
+    retest_memo TEXT,
+    retest_by INTEGER,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
   )`,
   // 교재 배부 내역
   `CREATE TABLE IF NOT EXISTS book_deliveries (
@@ -161,6 +268,7 @@ export const SCHEMA = [
     student_id INTEGER NOT NULL,
     date TEXT NOT NULL,
     title TEXT NOT NULL,
+    book_id INTEGER,
     subject TEXT,
     qty INTEGER NOT NULL DEFAULT 1,
     price INTEGER,
@@ -182,6 +290,91 @@ export const SCHEMA = [
     ref TEXT,
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
   )`,
+  // 할 일: scope academy(원장이 정한 학원 업무) / personal(내 할 일)
+  // repeat once(그날 하루, 못 하면 다음 날로 넘어감) / daily(매일) / weekly(고른 요일)
+  `CREATE TABLE IF NOT EXISTS tasks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    scope TEXT NOT NULL DEFAULT 'personal',
+    title TEXT NOT NULL,
+    memo TEXT,
+    assignee_id INTEGER,
+    repeat TEXT NOT NULL DEFAULT 'once',
+    days TEXT,
+    date TEXT,
+    needs_report INTEGER NOT NULL DEFAULT 0,
+    created_by INTEGER NOT NULL,
+    active INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  )`,
+  `CREATE TABLE IF NOT EXISTS task_done (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    task_id INTEGER NOT NULL,
+    user_id INTEGER NOT NULL,
+    date TEXT NOT NULL,
+    done_at TEXT NOT NULL DEFAULT (datetime('now')),
+    report TEXT,
+    report_status TEXT,
+    checked_at TEXT,
+    UNIQUE (task_id, user_id, date)
+  )`,
+  // ── 원장 전용 매출·비용 (보안 영역)
+  `CREATE TABLE IF NOT EXISTS expenses (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    month TEXT NOT NULL,
+    category TEXT NOT NULL,
+    amount INTEGER NOT NULL,
+    teacher_id INTEGER,
+    memo TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  )`,
+  `CREATE TABLE IF NOT EXISTS trusted_devices (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    token_hash TEXT NOT NULL UNIQUE,
+    user_agent TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    last_used TEXT
+  )`,
+  `CREATE TABLE IF NOT EXISTS finance_sessions (
+    token_hash TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL,
+    device_id INTEGER NOT NULL,
+    expires_at TEXT NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS finance_secure (
+    k TEXT PRIMARY KEY,
+    v TEXT
+  )`,
+  `CREATE TABLE IF NOT EXISTS security_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind TEXT NOT NULL,
+    detail TEXT,
+    ip TEXT,
+    user_agent TEXT,
+    device_hint TEXT,
+    user_id INTEGER,
+    seen INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  )`,
+  // 숙제 건별 검사: 숙제를 낸 일지(src_log_id)의 몇 번째 숙제(item_idx)를 학생별로 ○△×
+  // △·×이고 done_at 이 비어 있으면 "미이행" → 대시보드에 떠요. 나중에 해 오면 done_at 을 채워요.
+  `CREATE TABLE IF NOT EXISTS hw_checks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    src_log_id INTEGER NOT NULL,
+    item_idx INTEGER NOT NULL,
+    item_text TEXT,
+    course_id INTEGER NOT NULL,
+    student_id INTEGER NOT NULL,
+    check_date TEXT NOT NULL,
+    status TEXT NOT NULL,
+    checked_by INTEGER,
+    checked_at TEXT NOT NULL DEFAULT (datetime('now')),
+    done_at TEXT,
+    done_by INTEGER,
+    done_memo TEXT,
+    UNIQUE (src_log_id, item_idx, student_id)
+  )`,
   `CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY,
     value TEXT
@@ -191,8 +384,23 @@ export const SCHEMA = [
   `CREATE INDEX IF NOT EXISTS idx_msg_created ON messages (created_at)`,
   `CREATE INDEX IF NOT EXISTS idx_consult_student ON consultations (student_id)`,
   `CREATE INDEX IF NOT EXISTS idx_books_student ON book_deliveries (student_id)`,
+  `CREATE INDEX IF NOT EXISTS idx_deliv_book ON book_deliveries (book_id)`,
+  `CREATE INDEX IF NOT EXISTS idx_stock_book ON book_stock (book_id)`,
+  `CREATE INDEX IF NOT EXISTS idx_bills_student ON bills (student_id, month)`,
+  `CREATE INDEX IF NOT EXISTS idx_units_course ON course_units (course_id, seq)`,
+  `CREATE INDEX IF NOT EXISTS idx_logs_date ON class_logs (date)`,
+  `CREATE INDEX IF NOT EXISTS idx_wt_student ON word_tests (student_id, date)`,
+  `CREATE INDEX IF NOT EXISTS idx_wt_course ON word_tests (course_id, date)`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS idx_wt_token ON word_tests (token)`,
   `CREATE INDEX IF NOT EXISTS idx_pay_student ON payments (student_id, kind)`,
   `CREATE INDEX IF NOT EXISTS idx_students_family ON students (family_id)`,
+  `CREATE INDEX IF NOT EXISTS idx_task_done ON task_done (user_id, date)`,
+  `CREATE INDEX IF NOT EXISTS idx_hwc_open ON hw_checks (done_at, status)`,
+  `CREATE INDEX IF NOT EXISTS idx_hwc_student ON hw_checks (student_id, check_date)`,
+  `CREATE INDEX IF NOT EXISTS idx_hwc_course ON hw_checks (course_id, check_date)`,
+  `CREATE INDEX IF NOT EXISTS idx_expenses_month ON expenses (month)`,
+  `CREATE INDEX IF NOT EXISTS idx_sec_events ON security_events (seen, created_at)`,
+  `CREATE INDEX IF NOT EXISTS idx_task_report ON task_done (report_status)`,
 ];
 
 export const DEFAULT_SETTINGS = {
@@ -205,6 +413,37 @@ export const DEFAULT_SETTINGS = {
   tpl_attendance: '[{학원}] {학생} 학생이 {날짜} {반} 수업에 {상태}하였습니다.{메모}',
   tpl_feedback: '[{학원}] {학생} 학생 {과목} 수업 피드백\n\n{내용}\n\n- {선생님} 드림',
   send_mode: 'preview',
+  // 할인 항목 (설정에서 바꿀 수 있어요)
+  discount_items: JSON.stringify([
+    { id: 'd1', name: '2과목수강할인', amount: 20000 },
+    { id: 'd2', name: '3과목수강할인', amount: 40000 },
+    { id: 'd3', name: '3과목수강할인', amount: 50000 },
+    { id: 'd4', name: '가족할인', amount: 10000 },
+    { id: 'd5', name: '가족할인', amount: 30000 },
+  ]),
+  // 추가 수업료 항목 (교육비에 더해져요 · 설정에서 바꿀 수 있어요)
+  extra_items: JSON.stringify([
+    { id: 'x1', name: '사고력수학 1회', amount: 40000 },
+    { id: 'x2', name: '사고력수학 2회', amount: 80000 },
+  ]),
+  book_suppliers: JSON.stringify(['샘터서점', '대한서정', '러닝북스', '조이매스', '인터넷 총판']),
+  // 수업 일지 알림: 수업이 끝나고 after_min 분이 지나도 일지가 없으면 알림
+  log_remind: JSON.stringify({ on: true, after_min: 60, sms: true }),
+  tpl_log_remind: '[{학원}] {선생님}쌤, 오늘 {반} ({시간}) 수업 일지가 아직 없어요. 시간 되실 때 작성 부탁드려요 🙏',
+  // 영단어 시험
+  word_pass_pct: '90',
+  word_books: JSON.stringify([
+    { name: '워드마스터 고등 Complete', days: 40 },
+    { name: '워드마스터 하이스트', days: 50 },
+    { name: '워드마스터 고등 숙어 1000', days: 50 },
+  ]),
+  tpl_word: '[{학원}] {학생} 단어시험 {차수}\n{교재} {범위}\n점수 {점수} ({결과})\n\n시험지 보기: {링크}',
+  tpl_word_retest: '[{학원}] {학생} 영어 단어 재시험 안내\n{일시}\n범위: {교재} {범위}{메모}\n꼭 준비해서 와 주세요!',
+  bank_account: '',
+  bank_account_book: '',
+  tpl_bill_tuition: '[{학원}] {학생} 학생 {월}월 교육비 안내\n\n{내역}\n합계 {합계}\n\n입금 계좌: {계좌}\n이미 납부하셨다면 이 문자는 넘겨 주세요. 감사합니다.',
+  tpl_bill_book: '[{학원}] {학생} 학생 교재비 안내\n\n{내역}\n합계 {합계}\n\n입금 계좌: {계좌}\n이미 납부하셨다면 이 문자는 넘겨 주세요. 감사합니다.',
+  tpl_bill: '[{학원}] {학생} 학생 {월}월 수납 안내\n\n{내역}\n합계 {합계}\n\n입금 계좌: {계좌}\n이미 납부하셨다면 이 문자는 넘겨 주세요. 감사합니다.',
   // 강사에게 보여 줄 학생 정보 (원장은 항상 전부 봅니다)
   teacher_view: JSON.stringify({
     birth: true,
@@ -232,12 +471,32 @@ export const TEACHER_VIEW_LABELS = {
 };
 
 const MIGRATIONS = [
+  'ALTER TABLE courses ADD COLUMN log_tracks TEXT',
+  'ALTER TABLE courses ADD COLUMN log_indiv TEXT',
+  'ALTER TABLE class_log_notes ADD COLUMN progress TEXT',
+  'ALTER TABLE class_log_notes ADD COLUMN hw_items TEXT',
+  'ALTER TABLE class_logs ADD COLUMN lessons TEXT',
+  'ALTER TABLE class_logs ADD COLUMN homework_items TEXT',
+  'ALTER TABLE class_logs ADD COLUMN class_mood TEXT',
+  'ALTER TABLE class_logs ADD COLUMN class_achieve TEXT',
+  'ALTER TABLE class_logs ADD COLUMN class_note TEXT',
+  'ALTER TABLE word_tests ADD COLUMN retest_at TEXT',
+  'ALTER TABLE word_tests ADD COLUMN retest_memo TEXT',
+  'ALTER TABLE word_tests ADD COLUMN retest_by INTEGER',
   'ALTER TABLE users ADD COLUMN photo TEXT',
   'ALTER TABLE users ADD COLUMN photo_v INTEGER',
   'ALTER TABLE users ADD COLUMN staff_role TEXT',
   'ALTER TABLE courses ADD COLUMN fee INTEGER',
   'ALTER TABLE courses ADD COLUMN times TEXT',
   'ALTER TABLE payments ADD COLUMN ref TEXT',
+  'ALTER TABLE book_deliveries ADD COLUMN book_id INTEGER',
+  'ALTER TABLE bills ADD COLUMN kind TEXT',
+  'ALTER TABLE class_log_notes ADD COLUMN hw TEXT',
+  'ALTER TABLE class_log_notes ADD COLUMN achieve TEXT',
+  'ALTER TABLE course_units ADD COLUMN book TEXT',
+  'ALTER TABLE courses ADD COLUMN log_fields TEXT',
+  'ALTER TABLE class_logs ADD COLUMN books TEXT',
+  'ALTER TABLE class_logs ADD COLUMN extras TEXT',
   'ALTER TABLE enrollments ADD COLUMN fee INTEGER',
   'ALTER TABLE consultations ADD COLUMN subject TEXT',
 ];
@@ -246,10 +505,15 @@ let initialized = false;
 
 export async function ensureSchema(db) {
   if (initialized) return;
-  await db.batch(SCHEMA.map((sql) => db.prepare(sql)));
-  // 예전에 만든 데이터베이스에 새 칸이 없으면 추가합니다.
+  // 1) 표 만들기 (이미 있으면 그대로)
+  await db.batch(SCHEMA.filter((sql) => !/CREATE INDEX/.test(sql)).map((sql) => db.prepare(sql)));
+  // 2) 예전에 만든 데이터베이스에 새 칸이 없으면 추가 (이미 있으면 넘어감)
   for (const sql of MIGRATIONS) {
     try { await db.prepare(sql).run(); } catch (e) { /* 이미 있으면 그냥 넘어갑니다 */ }
+  }
+  // 3) 색인은 새 칸이 생긴 다음에 만들어요. 하나가 실패해도 앱은 멈추지 않아요.
+  for (const sql of SCHEMA.filter((x) => /CREATE INDEX/.test(x))) {
+    try { await db.prepare(sql).run(); } catch (e) { console.error('index', e && e.message); }
   }
   initialized = true;
 }
