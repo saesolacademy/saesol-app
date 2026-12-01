@@ -522,8 +522,14 @@
   }
 
   // ───────── 수업 일지 ─────────
+  // 영역별 수업 한 줄 요약: "Speaking · Come On Everyone 5 · UNIT 7"
+  function lessonText(raw, withMemo) {
+    let a = [];
+    try { a = typeof raw === 'string' ? JSON.parse(raw) : raw || []; } catch {}
+    return a.map((x) => `<span class="chip lesson-chip">${h(x.area)}${x.book ? ` · ${h(x.book)}` : ''}${x.unit ? ` · UNIT ${x.unit}` : ''}</span>${withMemo && x.memo ? ` <span class="small">${h(x.memo)}</span>` : ''} `).join(withMemo ? '<br>' : '');
+  }
   async function renderLog(box, courseId, date) {
-    const [{ log, notes, recent, units, hw_miss, fields, words }, att] = await Promise.all([api('GET', `/api/classlog?course_id=${courseId}&date=${date}`), api('GET', `/api/attendance?course_id=${courseId}&date=${date}`)]);
+    const [{ log, notes, recent, units, hw_miss, fields, words, tracks = [], moods = [] }, att] = await Promise.all([api('GET', `/api/classlog?course_id=${courseId}&date=${date}`), api('GET', `/api/attendance?course_id=${courseId}&date=${date}`)]);
     const noteOf = new Map(notes.map((n) => [n.student_id, n]));
     const wordOf = new Map();
     for (const w of words || []) { if (!wordOf.has(w.student_id)) wordOf.set(w.student_id, []); wordOf.get(w.student_id).push(w); }
@@ -536,13 +542,50 @@
     const chosenBooks = new Set(log && log.books ? log.books.split(', ') : units.filter((u) => u.done_log_id === logId).map((u) => u.book || ''));
     let extras = {};
     try { extras = log && log.extras ? JSON.parse(log.extras) : {}; } catch {}
+    const T = tracks.length > 0; // 영역(Speaking·Grammar…)으로 쓰는 반
+    let lessons = [];
+    try { lessons = log && log.lessons ? JSON.parse(log.lessons) : []; } catch {}
+    const lessonOf = new Map(lessons.map((x) => [x.area, x]));
+    const lessonHtml = !T ? '' : `
+          <div class="field"><span class="small muted">📗 오늘 수업 — 영역을 누르면 교재 · UNIT · 메모 칸이 열려요 (여러 개 골라도 돼요)</span>
+            <div class="chips mt-s">${tracks.map((t) => `<button type="button" class="pick area-pick ${lessonOf.has(t.name) ? 'on' : ''}" data-area="${h(t.name)}">${h(t.name)}</button>`).join('')}</div>
+            ${tracks.map((t) => { const L = lessonOf.get(t.name) || {}; return `
+            <div class="lesson-card" data-larea="${h(t.name)}" ${lessonOf.has(t.name) ? '' : 'hidden'}>
+              <div class="row"><b>${h(t.name)}</b><span class="space"></span><button type="button" class="btn sm" data-lclose="${h(t.name)}">빼기</button></div>
+              <div class="small muted mt-s">교재</div>
+              ${t.books.length ? `<div class="chips">${t.books.map((bk) => `<button type="button" class="pick" data-lbook="${h(bk)}" ${L.book === bk ? 'data-on="1"' : ''}>${h(bk)}</button>`).join('')}</div>`
+                : `<input type="text" data-lbooktxt value="${h(L.book || '')}" placeholder="교재 이름 (교재가 정해지면 적어 주세요)">`}
+              ${t.units ? `<div class="small muted mt-s">UNIT</div><div class="chips unit-chips">${Array.from({ length: t.units }, (_, i) => i + 1).map((n) => `<button type="button" class="pick unit" data-lunit="${n}" ${L.unit === n ? 'data-on="1"' : ''}>${n}</button>`).join('')}</div>` : ''}
+              <div class="small muted mt-s">수업 내용</div>
+              <textarea data-lmemo placeholder="예: 7과 대화문 따라 말하기, 역할극">${h(L.memo || '')}</textarea>
+            </div>`; }).join('')}
+          </div>`;
+    const classHtml = !T ? '' : `
+          <div class="field"><span class="small muted">✨ 성취도 — 반 전체 분위기를 적거나, 학생을 골라 따로 적을 수 있어요</span>
+            <div class="grid g2 mt-s">
+              <div class="lesson-card"><b>👥 반 전체</b>
+                <div class="small muted mt-s">수업 분위기</div>
+                <div class="chips">${moods.map((m) => `<button type="button" class="pick" data-mood="${h(m)}" ${log && log.class_mood === m ? 'data-on="1"' : ''}>${h(m)}</button>`).join('')}</div>
+                <div class="small muted mt-s">반 전체 성취도</div>
+                ${'__CLASSACH__'}
+                <div class="small muted mt-s">메모</div>
+                <textarea name="class_note" placeholder="예: 다들 집중 잘 함, 새 단어 어려워함">${h(log ? log.class_note || '' : '')}</textarea>
+              </div>
+              <div class="lesson-card"><b>🙋 학생별</b>
+                <div class="small muted mt-s">따로 적을 학생을 누르세요 → 아래 표에 나와요 · 학생 카드에도 날짜·선생님·반과 함께 쌓여요</div>
+                <div class="chips">${att.rows.map((r) => { const n = noteOf.get(r.student_id) || {}; const on = !!(n.note || n.achieve); return `<button type="button" class="pick ${on ? 'on' : ''}" data-pickstu="${r.student_id}">${h(r.name)}</button>`; }).join('')}</div>
+              </div>
+            </div>
+          </div>`;
     const seg = (name, opts, val) => `<div class="seg sm">${opts.map(([v, l]) => `<button type="button" data-seg="${name}" data-v="${v}" class="${val === v ? 'on' : ''}">${l}</button>`).join('')}<input type="hidden" name="${name}" value="${h(val || '')}"></div>`;
     box.innerHTML = `
       <div class="card mt">
         <div class="row"><h2 style="margin:0">📘 ${prettyDate(date)} 수업 일지</h2><span class="space"></span>${log ? `<span class="small muted">${h(log.teacher_name || '')} · ${prettyTime(log.updated_at)} 저장</span>` : '<span class="chip orange">아직 안 씀</span>'}</div>
         <form id="logf" class="mt">
-          <label class="field"><span>수업 내용 · 진도</span><textarea name="content" placeholder="예: 일차함수 그래프 그리기, 교재 p.38~44">${h(log ? log.content || '' : '')}</textarea></label>
-          <div class="field"><div class="row"><span class="small muted">📚 교재 · 단원 — 눌러서 고르세요 · ${units.length ? `진도율 ${Math.round((doneN / units.length) * 100)}% (${doneN}/${units.length})` : '아직 교재·단원이 없어요'}</span><span class="space"></span><a href="#" id="editUnits" class="small">교재·단원·기타 항목 ${units.length || fields.length ? '고치기' : '설정하기'}</a></div>
+          ${lessonHtml}
+          ${T ? `<details ${log && log.content ? 'open' : ''}><summary class="small muted">✏️ 기타 메모 (필요할 때만)</summary><textarea name="content" class="mt-s" placeholder="예: 다음 시간 준비물">${h(log ? log.content || '' : '')}</textarea></details>`
+            : `<label class="field"><span>수업 내용 · 진도</span><textarea name="content" placeholder="예: 일차함수 그래프 그리기, 교재 p.38~44">${h(log ? log.content || '' : '')}</textarea></label>`}
+          <div class="field" ${T && !units.length ? 'hidden' : ''}><div class="row"><span class="small muted">📚 교재 · 단원 — 눌러서 고르세요 · ${units.length ? `진도율 ${Math.round((doneN / units.length) * 100)}% (${doneN}/${units.length})` : '아직 교재·단원이 없어요'}</span><span class="space"></span><a href="#" id="editUnits" class="small">교재·단원·기타 항목 ${units.length || fields.length ? '고치기' : '설정하기'}</a></div>
             ${bookNames.filter(Boolean).length ? `<div class="chips mt-s">${bookNames.filter(Boolean).map((b) => `<button type="button" class="pick ${chosenBooks.has(b) ? 'on' : ''}" data-book="${h(b)}">📘 ${h(b)}</button>`).join('')}</div>` : ''}
             <div id="unitArea">${bookNames.map((b) => {
               const list = units.filter((u) => (u.book || '') === b && (!u.done_date || u.done_log_id === logId));
@@ -556,11 +599,12 @@
               ${fd.options && fd.options.length ? `<div class="chips">${fd.options.map((o) => `<button type="button" class="pick ${extras[fd.name] === o ? 'on' : ''}" data-ex="${i}" data-v="${h(o)}">${h(o)}</button>`).join('')}</div>` : `<input type="text" data-ext="${i}" value="${h(extras[fd.name] || '')}" style="flex:1">`}
             </div>`).join('')}</div>` : ''}
           <label class="field"><span>숙제</span><input type="text" name="homework" value="${h(log ? log.homework || '' : '')}" placeholder="예: 쎈 p.45~50"></label>
+          ${classHtml.replace("${'__CLASSACH__'}", '').replace('__CLASSACH__', seg('class_achieve', [['상', '상'], ['중', '중'], ['하', '하']], log ? log.class_achieve : ''))}
           ${att.rows.length ? `<div class="field"><div class="row"><span class="small muted">학생별 숙제 검사 · 성취도 · 메모 (선생님들끼리만 봐요 · 학부모 문자로 나가지 않아요)</span><span class="space"></span><button type="button" class="btn sm" id="hwAll">숙제 모두 ○</button></div>
             <div class="table-wrap"><table class="list logtable"><thead><tr><th>학생</th><th>출결</th>${hasWords ? '<th>단어시험</th>' : ''}<th>숙제 검사</th><th>성취도</th><th>메모</th></tr></thead><tbody>${att.rows.map((r) => {
               const n = noteOf.get(r.student_id) || {};
               const m = missOf.get(r.student_id);
-              return `<tr data-sid="${r.student_id}"><td style="min-width:130px"><div class="row" style="flex-wrap:nowrap">${sAvatar({ id: r.student_id, name: r.name, photo_v: r.photo_v }, 26)}<div><b>${h(r.name)}</b>${m && m.miss ? `<div class="small red-t">최근 숙제 × ${m.miss}번</div>` : ''}</div></div></td>
+              return `<tr data-sid="${r.student_id}" ${T && !(n.note || n.achieve || n.hw) ? 'hidden' : ''}><td style="min-width:130px"><div class="row" style="flex-wrap:nowrap">${sAvatar({ id: r.student_id, name: r.name, photo_v: r.photo_v }, 26)}<div><b>${h(r.name)}</b>${m && m.miss ? `<div class="small red-t">최근 숙제 × ${m.miss}번</div>` : ''}</div></div></td>
                 <td>${r.status ? statusChip(r.status) : '<span class="muted small">-</span>'}</td>
                 ${hasWords ? `<td>${(wordOf.get(r.student_id) || []).map((w) => `<span class="wchip ${w.passed ? 'ok' : 'no'}">${w.attempt > 1 ? '재 ' : ''}${w.score}/${w.total} ${w.passed ? '✓' : '✗'}</span>`).join(' ') || '<span class="muted small">-</span>'}</td>` : ''}
                 <td>${seg('hw_' + r.student_id, [['○', '○'], ['△', '△'], ['×', '×']], n.hw)}</td>
@@ -569,7 +613,7 @@
             }).join('')}</tbody></table></div></div>` : ''}
           <div class="row"><span class="space"></span><button class="btn primary">일지 저장</button></div>
         </form>
-        ${recent.length ? `<div class="small muted mt"><b>지난 수업</b>${recent.map((x) => `<div style="margin-top:4px">${prettyDate(x.date)} — ${x.books ? `📘 ${h(x.books)} ` : ''}${h(x.content || '')}${x.homework ? ` · 숙제: ${h(x.homework)}` : ''}</div>`).join('')}</div>` : ''}
+        ${recent.length ? `<div class="small muted mt"><b>지난 수업</b>${recent.map((x) => `<div style="margin-top:4px">${prettyDate(x.date)} — ${lessonText(x.lessons)}${x.books ? `📘 ${h(x.books)} ` : ''}${h(x.content || '')}${x.homework ? ` · 숙제: ${h(x.homework)}` : ''}</div>`).join('')}</div>` : ''}
       </div>`;
     $$('[data-seg]', box).forEach((b) => (b.onclick = () => {
       const wrap = b.parentElement, hid = $('input[type=hidden]', wrap);
@@ -595,7 +639,28 @@
       $$(`[data-ex="${b.dataset.ex}"]`, box).forEach((x) => x.classList.remove('on'));
       if (on) b.classList.add('on');
     }));
-    if ($('#hwAll', box)) $('#hwAll', box).onclick = () => $$('[data-seg^="hw_"][data-v="○"]', box).forEach((b) => { if (!b.classList.contains('on')) b.click(); });
+    if ($('#hwAll', box)) $('#hwAll', box).onclick = () => { $$('tr[data-sid]', box).forEach((tr) => (tr.hidden = false)); $$('[data-seg^="hw_"][data-v="○"]', box).forEach((b) => { if (!b.classList.contains('on')) b.click(); }); };
+    // 영역(Speaking…)·교재·UNIT·분위기: 하나만 고르는 칩
+    const single = (sel) => $$(sel, box).forEach((b) => {
+      if (b.dataset.on) b.classList.add('on');
+      b.onclick = () => { const on = !b.classList.contains('on'); $$(sel, b.closest('.lesson-card') || box).forEach((x) => x.classList.remove('on')); if (on) b.classList.add('on'); };
+    });
+    single('[data-lbook]'); single('[data-lunit]'); single('[data-mood]');
+    $$('[data-area]', box).forEach((b) => (b.onclick = () => {
+      const on = b.classList.toggle('on');
+      const card = $(`.lesson-card[data-larea="${CSS.escape(b.dataset.area)}"]`, box);
+      card.hidden = !on;
+      if (on) { const first = $('[data-lbook], [data-lbooktxt]', card); if (first) first.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }
+    }));
+    $$('[data-lclose]', box).forEach((b) => (b.onclick = () => { const a = $(`[data-area="${CSS.escape(b.dataset.lclose)}"]`, box); if (a && a.classList.contains('on')) a.click(); }));
+    $$('[data-pickstu]', box).forEach((b) => (b.onclick = () => {
+      const on = b.classList.toggle('on');
+      const tr = $(`tr[data-sid="${b.dataset.pickstu}"]`, box);
+      if (!tr) return;
+      tr.hidden = !on;
+      if (on) { const inp = $('input[name^=note_]', tr); inp && inp.focus(); }
+      else { $$('[data-seg^="ach_"].on', tr).forEach((x) => x.click()); const inp = $('input[name^=note_]', tr); if (inp) inp.value = ''; }
+    }));
     $('#editUnits', box).onclick = (e) => { e.preventDefault(); setupModal(courseId, () => renderLog(box, courseId, date)); };
     $('#logf', box).onsubmit = async (e) => {
       e.preventDefault();
@@ -610,7 +675,13 @@
           const v = on ? on.dataset.v : tx ? tx.value.trim() : '';
           if (v) ex[fd.name] = v;
         });
-        await api('PUT', '/api/classlog', { course_id: courseId, date, content: f.content, homework: f.homework, notes: notesBody, unit_ids, books, extras: ex });
+        const lessonsBody = $$('.lesson-card[data-larea]', box).filter((c) => !c.hidden).map((c) => {
+          const bk = $('[data-lbook].on', c), bt = $('[data-lbooktxt]', c), un = $('[data-lunit].on', c);
+          return { area: c.dataset.larea, book: bk ? bk.dataset.lbook : bt ? bt.value.trim() : '', unit: un ? Number(un.dataset.lunit) : null, memo: $('[data-lmemo]', c).value.trim() };
+        });
+        if (T) for (const L of lessonsBody) if (!L.book && !L.unit && !L.memo) throw new Error(`${L.area}: 교재나 UNIT을 고르거나 수업 내용을 적어 주세요`);
+        const md = $('[data-mood].on', box);
+        await api('PUT', '/api/classlog', { course_id: courseId, date, content: f.content, homework: f.homework, notes: notesBody, unit_ids, books, extras: ex, lessons: lessonsBody, class_mood: md ? md.dataset.mood : '', class_achieve: f.class_achieve || '', class_note: f.class_note || '' });
         toast('수업 일지를 저장했어요');
         renderLog(box, courseId, date);
       } catch (err) { toast(err.message); }
@@ -620,7 +691,7 @@
   // 반 수업 설정: 교재명 · 교재별 단원 · 일지 기타 항목 (반 관리 / 진도표 / 일지에서 열어요)
   async function unitsModal(courseId, done) { return setupModal(courseId, done); }
   async function setupModal(courseId, done) {
-    const [{ course, units }, cat, crs] = await Promise.all([api('GET', `/api/courses/${courseId}/units`), api('GET', '/api/catalog').catch(() => ({ books: [] })), api('GET', '/api/courses')]);
+    const [{ course, units, tracks = [] }, cat, crs] = await Promise.all([api('GET', `/api/courses/${courseId}/units`), api('GET', '/api/catalog').catch(() => ({ books: [] })), api('GET', '/api/courses')]);
     let fields = [];
     try { fields = JSON.parse(course.log_fields || '[]') || []; } catch {}
     const groups = [];
@@ -637,13 +708,20 @@
       <textarea class="bk-units" style="min-height:120px;margin-top:6px" placeholder="한 줄에 한 단원 (예정일은 | 뒤에, 선택)&#10;1단원 일차함수의 뜻 | 2026-12-01&#10;2단원 일차함수의 그래프">${h(g.units.map((u) => `${u.title}${u.planned_date ? ' | ' + u.planned_date : ''}`).join('\n'))}</textarea>
       ${g.units.some((u) => u.done_date) ? `<div class="small muted">완료: ${g.units.filter((u) => u.done_date).map((u) => h(u.title)).join(', ')}</div>` : ''}
     </div>`;
+    const trackRow = (t = { name: '', books: [], units: 16 }) => `<div class="bkblock card trackrow">
+      <div class="row"><input type="text" class="t-name" value="${h(t.name)}" placeholder="영역 (예: Speaking)" style="flex:1"><span class="small muted">UNIT</span><input type="number" class="t-units" value="${t.units || ''}" min="0" max="60" style="width:80px" placeholder="16"><button type="button" class="btn sm danger" data-rmt>✕</button></div>
+      <textarea class="t-books" style="min-height:80px;margin-top:6px" placeholder="교재 — 한 줄에 하나 (비워 두면 교재 이름을 글로 적어요)&#10;Come On Everyone 1&#10;Come On Everyone 2">${h((t.books || []).join('\n'))}</textarea></div>`;
     const fieldRow = (f = { name: '', options: [] }) => `<div class="row fieldrow" style="margin-bottom:6px"><input type="text" class="f-name" value="${h(f.name)}" placeholder="항목 이름 (예: 단어시험)" style="flex:1"><input type="text" class="f-opts" value="${h((f.options || []).join(', '))}" placeholder="선택지를 쉼표로 (예: 통과, 재시험) · 비우면 글로 적기" style="flex:2"><button type="button" class="btn sm danger" data-rmf>✕</button></div>`;
     modal({
       title: `${course.name} · 수업 일지 설정`, wide: true, submitText: '저장',
       body: `
         <datalist id="catList">${cat.books.map((b) => `<option value="${h(b.name)}">`).join('')}</datalist>
         ${others.length ? `<div class="row small" style="margin-bottom:10px"><span class="muted">다른 반 설정 그대로 가져오기</span><select id="copyFrom" style="width:auto"><option value="">— 반 고르기 —</option>${others.map((c) => `<option value="${c.id}">${h(c.name)}</option>`).join('')}</select><button type="button" class="btn sm" id="copyGo">가져오기</button></div>` : ''}
-        <div class="form-sec">📚 교재와 단원</div>
+        <div class="form-sec">📗 수업 영역 (영역 → 교재 → UNIT)</div>
+        <p class="small muted" style="margin-top:-4px">영역을 넣으면 수업 일지에서 <b>영역 → 교재 → UNIT → 수업 내용</b> 순서로 눌러서 써요. 영어 반처럼 여러 교재를 같이 쓰는 반에 좋아요. 비워 두면 예전처럼 써요.</p>
+        <div id="tList">${tracks.map(trackRow).join('')}</div>
+        <div class="row"><button type="button" class="btn sm" id="tAdd">＋ 영역 추가</button><button type="button" class="btn sm" id="tPreset">초등영어 구성 넣기 (Speaking·Grammar·Reading·Listening·Voca)</button>${tracks.length ? '<button type="button" class="btn sm danger" id="tClear">영역 모두 빼기</button>' : ''}</div>
+        <div class="form-sec mt">📚 교재와 단원 (진도표)</div>
         <p class="small muted" style="margin-top:-4px">수업 일지에서 교재를 누르면 그 교재의 단원이 나와요. 단원을 누르면 진도표에 "완료"로 기록돼요. 교재명은 [교재 관리]에 있는 교재를 목록에서 고를 수도 있어요.</p>
         <div id="bkList">${groups.map(bookBlock).join('')}</div>
         <button type="button" class="btn sm" id="bkAdd">＋ 교재 추가</button>
@@ -656,12 +734,25 @@
         const wireF = (el) => ($('[data-rmf]', el).onclick = () => el.remove());
         $$('.bkblock', f).forEach(wireBk);
         $$('.fieldrow', f).forEach(wireF);
+        const wireT = (el) => ($('[data-rmt]', el).onclick = () => el.remove());
+        $$('.trackrow', f).forEach(wireT);
+        const addT = (t) => { const d = document.createElement('div'); d.innerHTML = trackRow(t); const el = d.firstElementChild; $('#tList', f).appendChild(el); wireT(el); return el; };
+        $('#tAdd', f).onclick = () => $('.t-name', addT()).focus();
+        $('#tPreset', f).onclick = () => {
+          if ($$('.trackrow', f).length && !confirm('지금 영역을 초등영어 구성으로 바꿀까요?')) return;
+          $('#tList', f).innerHTML = '';
+          const r = (n, fn) => Array.from({ length: n }, (_, i) => fn(i + 1));
+          [['Speaking', r(6, (n) => `Come On Everyone ${n}`)], ['Grammar', [...r(3, (n) => `Grammar Stage Start ${n}`), ...r(3, (n) => `Grammar Stage ${n}`), ...r(3, (n) => `Grammar Stage Plus ${n}`)]],
+            ['Reading', ['Read It 60-1', 'Read It 60-2', 'Read It 100-1', 'Read It 100-2', 'Read It 100-3']], ['Listening', [...r(3, (n) => `Listening Stage Start ${n}`), ...r(3, (n) => `Listening Stage ${n}`), ...r(3, (n) => `Listening Stage Plus ${n}`)]], ['Voca', []]]
+            .forEach(([name, books]) => addT({ name, books, units: 16 }));
+        };
+        if ($('#tClear', f)) $('#tClear', f).onclick = () => { $('#tList', f).innerHTML = ''; };
         $('#bkAdd', f).onclick = () => { const d = document.createElement('div'); d.innerHTML = bookBlock({ book: '', units: [] }); const el = d.firstElementChild; $('#bkList', f).appendChild(el); wireBk(el); $('.bk-name-in', el).focus(); };
         $('#fAdd', f).onclick = () => { const d = document.createElement('div'); d.innerHTML = fieldRow(); const el = d.firstElementChild; $('#fList', f).appendChild(el); wireF(el); $('.f-name', el).focus(); };
         if ($('#copyGo', f)) $('#copyGo', f).onclick = async () => {
           const from = $('#copyFrom', f).value;
           if (!from) return toast('가져올 반을 골라 주세요');
-          if (!confirm('그 반의 교재·단원·기타 항목으로 바꿀까요? (이미 완료한 단원 기록은 남아요)')) return;
+          if (!confirm('그 반의 수업 영역·교재·단원·기타 항목으로 바꿀까요? (이미 완료한 단원 기록은 남아요)')) return;
           await api('POST', `/api/courses/${courseId}/copy-setup`, { from_course_id: Number(from) });
           toast('가져왔어요');
           close();
@@ -683,6 +774,8 @@
         const fieldsBody = $$('.fieldrow', f).map((r) => ({ name: $('.f-name', r).value.trim(), options: $('.f-opts', r).value })).filter((x) => x.name);
         await api('PUT', `/api/courses/${courseId}/units`, { units: list });
         await api('PUT', `/api/courses/${courseId}/log-fields`, { fields: fieldsBody });
+        const tracksBody = $$('.trackrow', f).map((r) => ({ name: $('.t-name', r).value.trim(), units: $('.t-units', r).value, books: $('.t-books', r).value.split(/\r?\n/).map((x) => x.trim()).filter(Boolean) })).filter((x) => x.name);
+        await api('PUT', `/api/courses/${courseId}/tracks`, { tracks: tracksBody });
         toast('수업 일지 설정을 저장했어요');
         done && done();
       },
@@ -1122,8 +1215,10 @@
           <div class="card logcard">
             <div class="row"><span class="chip">${h(l.subject)}</span><b>${h(l.course_name)}</b>${withAvatar(l.teacher_id, l.teacher_photo_v, l.teacher_name, 20)}<span class="space"></span>${chips(l)}
               <a class="btn sm" href="#/attendance?date=${l.date}&course=${l.course_id}">열기</a></div>
+            ${l.lessons ? `<div style="margin-top:6px">${lessonText(l.lessons, true)}</div>` : ''}
             ${l.books ? `<div class="small" style="margin-top:4px">📘 ${h(l.books)}</div>` : ''}
             ${l.content ? `<div class="content">📖 ${h(l.content)}</div>` : ''}
+            ${l.class_mood || l.class_achieve || l.class_note ? `<div class="small" style="margin-top:4px">👥 반 전체: ${[l.class_mood, l.class_achieve ? `성취도 ${l.class_achieve}` : '', l.class_note].filter(Boolean).map(h).join(' · ')}</div>` : ''}
             ${(() => { try { const e = JSON.parse(l.extras || '{}'); const k = Object.keys(e); return k.length ? `<div class="chips" style="margin-top:6px">${k.map((x) => `<span class="chip">${h(x)}: ${h(e[x])}</span>`).join('')}</div>` : ''; } catch { return ''; } })()}
             ${l.units ? `<div class="small" style="margin-top:4px">📈 진도: ${h(l.units)}</div>` : ''}
             ${l.homework ? `<div class="small" style="margin-top:4px">✏️ 숙제: ${h(l.homework)}</div>` : ''}
@@ -2082,17 +2177,17 @@
     ].filter(Boolean);
 
     // ── 학습 기록: 성취도 누적(강사·날짜) / 숙제 30일 / 상담 누적
-    const achList = (d.achieves || []).filter((x) => x.achieve);
+    const achList = (d.achieves || []).filter((x) => x.achieve || x.note);
     const hw30 = (d.achieves || []).filter((x) => x.hw && x.date >= since30);
     const achTeachers = [...new Map(achList.map((x) => [x.teacher_id, x.teacher_name])).entries()];
     const achCount = (list) => ['상', '중', '하'].map((k) => `<span class="ach-dot ach-${k}">${k}</span>${list.filter((x) => x.achieve === k).length}번`).join(' &nbsp; ');
-    const achRows = (list) => list.map((x) => `<tr data-ateacher="${x.teacher_id || ''}"><td style="white-space:nowrap">${prettyDate(x.date)}</td><td><span class="ach-dot ach-${h(x.achieve)}">${h(x.achieve)}</span></td>
-        <td style="white-space:nowrap"><span class="chip">${h(x.subject)}</span> ${h(x.course_name)}</td><td style="white-space:nowrap">${withAvatar(x.teacher_id, x.teacher_photo_v, x.teacher_name || '-', 20)}</td><td class="small">${h(x.note || '')}</td></tr>`).join('');
+    const achRows = (list) => list.map((x) => `<tr data-ateacher="${x.teacher_id || ''}"><td style="white-space:nowrap">${prettyDate(x.date)}</td><td>${x.achieve ? `<span class="ach-dot ach-${h(x.achieve)}">${h(x.achieve)}</span>` : '<span class="muted small">-</span>'}</td>
+        <td style="white-space:nowrap"><span class="chip">${h(x.subject)}</span> ${h(x.course_name)}${x.lessons ? `<div style="margin-top:3px">${lessonText(x.lessons)}</div>` : ''}</td><td style="white-space:nowrap">${withAvatar(x.teacher_id, x.teacher_photo_v, x.teacher_name || '-', 20)}</td><td class="small">${h(x.note || '')}</td></tr>`).join('');
     const achHtml = achList.length ? `
         <div class="row small"><span>모두 ${achList.length}번 · ${achCount(achList)}</span><span class="space"></span>
-          <span class="muted">최근 흐름</span> ${achList.slice(0, 12).reverse().map((x) => `<span class="ach-dot ach-${h(x.achieve)}" title="${h(x.date)} ${h(x.teacher_name || '')}">${h(x.achieve)}</span>`).join('')}</div>
+          <span class="muted">최근 흐름</span> ${achList.filter((x) => x.achieve).slice(0, 12).reverse().map((x) => `<span class="ach-dot ach-${h(x.achieve)}" title="${h(x.date)} ${h(x.teacher_name || '')}">${h(x.achieve)}</span>`).join('')}</div>
         ${achTeachers.length > 1 ? `<div class="rtabs no-print mt"><button class="btn sm primary" data-ateach="">모든 선생님</button>${achTeachers.map(([tid, tn]) => `<button class="btn sm" data-ateach="${tid || ''}">${h(tn || '-')} ${achList.filter((x) => x.teacher_id === tid).length}</button>`).join('')}</div>` : ''}
-        <div class="table-wrap mt"><table class="list"><thead><tr><th>날짜</th><th>성취도</th><th>반</th><th>선생님</th><th>선생님 메모</th></tr></thead><tbody id="achBody">${achRows(achList)}</tbody></table></div>`
+        <div class="table-wrap mt"><table class="list"><thead><tr><th>날짜</th><th>성취도</th><th>반 · 수업</th><th>선생님</th><th>선생님 메모</th></tr></thead><tbody id="achBody">${achRows(achList)}</tbody></table></div>`
       : '<div class="empty">아직 성취도 기록이 없어요. 선생님이 수업 일지에서 상·중·하를 누르면 여기에 쌓여요.</div>';
     const hwHtml = hw30.length ? `
         <div class="small">최근 30일 숙제 검사 ${hw30.length}번 · ${['○', '△', '×'].map((k) => `${k} ${hw30.filter((x) => x.hw === k).length}번`).join(' · ')}</div>
@@ -2136,7 +2231,7 @@
       <div class="card mt" id="recCard">
         <div class="row"><h2 style="margin:0">학습 기록</h2><span class="space"></span>
           <div class="rtabs no-print">
-            <button class="btn sm primary" data-rtab="ach">📈 성취도 누적 ${achList.length}</button>
+            <button class="btn sm primary" data-rtab="ach">📈 성취도·메모 누적 ${achList.length}</button>
             <button class="btn sm" data-rtab="hw">✏️ 숙제 (최근 30일) ${hw30.length}</button>
             <button class="btn sm" data-rtab="con">💬 상담 누적 ${d.consultations.length}</button>
           </div></div>

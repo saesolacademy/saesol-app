@@ -402,3 +402,9 @@ table.match select, table.match input[type=month], table.match input[type=text] 
 .bar.neg > i { background: #e5484d; }
 .lockbox { max-width: 420px; margin: 40px auto; text-align: center; }
 .pin-in { font-size: 28px; letter-spacing: 12px; text-align: center; }
+.lesson-card { border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; margin-top: 10px; background: #fbfdf8; }
+.lesson-card textarea { min-height: 70px; margin-top: 4px; }
+.area-pick { font-weight: 700; }
+.unit-chips .pick.unit { min-width: 40px; justify-content: center; }
+.lesson-chip { background: #e6f4d6; color: #2f5d0c; }
+.mt-s { margin-top: 6px; }

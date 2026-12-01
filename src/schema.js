@@ -148,6 +148,10 @@ export const SCHEMA = [
     homework TEXT,
     books TEXT,
     extras TEXT,
+    lessons TEXT,
+    class_mood TEXT,
+    class_achieve TEXT,
+    class_note TEXT,
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     updated_at TEXT NOT NULL DEFAULT (datetime('now')),
     UNIQUE (course_id, date)
@@ -443,6 +447,11 @@ export const TEACHER_VIEW_LABELS = {
 };
 
 const MIGRATIONS = [
+  'ALTER TABLE courses ADD COLUMN log_tracks TEXT',
+  'ALTER TABLE class_logs ADD COLUMN lessons TEXT',
+  'ALTER TABLE class_logs ADD COLUMN class_mood TEXT',
+  'ALTER TABLE class_logs ADD COLUMN class_achieve TEXT',
+  'ALTER TABLE class_logs ADD COLUMN class_note TEXT',
   'ALTER TABLE word_tests ADD COLUMN retest_at TEXT',
   'ALTER TABLE word_tests ADD COLUMN retest_memo TEXT',
   'ALTER TABLE word_tests ADD COLUMN retest_by INTEGER',
