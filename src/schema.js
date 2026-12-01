@@ -410,6 +410,40 @@ export const SCHEMA = [
     fails INTEGER NOT NULL DEFAULT 0,
     lock_until TEXT
   )`,
+  `CREATE TABLE IF NOT EXISTS makeups (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    course_id INTEGER,
+    teacher_id INTEGER,
+    date TEXT NOT NULL,
+    start_time TEXT,
+    end_time TEXT,
+    reason TEXT,
+    content TEXT,
+    class_note TEXT,
+    status TEXT NOT NULL DEFAULT '예정',
+    logged_at TEXT,
+    created_by INTEGER,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  )`,
+  `CREATE TABLE IF NOT EXISTS makeup_students (
+    makeup_id INTEGER NOT NULL,
+    student_id INTEGER NOT NULL,
+    attend TEXT,
+    achieve TEXT,
+    note TEXT,
+    PRIMARY KEY (makeup_id, student_id)
+  )`,
+  `CREATE TABLE IF NOT EXISTS sms_queue (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    send_at TEXT NOT NULL,
+    msgs TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT '대기',
+    ref_type TEXT,
+    ref_id INTEGER,
+    created_by INTEGER,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    sent_at TEXT
+  )`,
   `CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY,
     value TEXT
@@ -436,6 +470,9 @@ export const SCHEMA = [
   `CREATE INDEX IF NOT EXISTS idx_expenses_month ON expenses (month)`,
   `CREATE INDEX IF NOT EXISTS idx_sec_events ON security_events (seen, created_at)`,
   `CREATE INDEX IF NOT EXISTS idx_task_report ON task_done (report_status)`,
+  `CREATE INDEX IF NOT EXISTS idx_makeup_date ON makeups (date)`,
+  `CREATE INDEX IF NOT EXISTS idx_makeup_stu ON makeup_students (student_id)`,
+  `CREATE INDEX IF NOT EXISTS idx_smsq ON sms_queue (status, send_at)`,
 ];
 
 export const DEFAULT_SETTINGS = {
@@ -473,6 +510,7 @@ export const DEFAULT_SETTINGS = {
     { name: '워드마스터 고등 숙어 1000', days: 50 },
   ]),
   tpl_word: '[{학원}] {학생} 단어시험 {차수}\n{교재} {범위}\n점수 {점수} ({결과})\n\n시험지 보기: {링크}',
+  tpl_makeup: '[{학원}] {학생} 학생 보강 수업 안내\n📅 {일시}\n📚 {반} ({선생님} 선생님)\n사유: {사유}\n늦지 않게 와 주세요!',
   tpl_word_retest: '[{학원}] {학생} 영어 단어 재시험 안내\n{일시}\n범위: {교재} {범위}{메모}\n꼭 준비해서 와 주세요!',
   bank_account: '',
   bank_account_book: '',

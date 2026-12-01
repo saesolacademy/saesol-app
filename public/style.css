@@ -488,3 +488,51 @@ table.match select, table.match input[type=month], table.match input[type=text] 
 .riskboard { border: 2px solid #f3b0aa; }
 .bitem { display: flex; justify-content: flex-end; align-items: center; gap: 4px; margin-top: 3px; white-space: nowrap; }
 .bitem .btn.sm { padding: 0 6px; min-height: 22px; font-size: 11px; }
+/* 선생님 시간표 */
+.tt-wrap { padding: 0; overflow: auto; max-height: calc(100vh - 190px); }
+.tt { border-collapse: separate; border-spacing: 0; width: 100%; min-width: 900px; table-layout: fixed; }
+.tt th { position: sticky; top: 0; z-index: 2; background: #eef6e3; padding: 10px 6px; font-size: 14px; border-bottom: 1px solid var(--line); }
+.tt th small { color: #5b8f1f; font-weight: 600; }
+.tt td { vertical-align: top; padding: 8px 4px; border-bottom: 1px solid var(--line); border-left: 1px solid #f0f2ec; }
+.tt .tt-who { position: sticky; left: 0; z-index: 1; background: #fff; min-width: 165px; width: 165px; border-left: 0; }
+.tt th.tt-who { z-index: 3; background: #eef6e3; text-align: left; padding-left: 14px; }
+.tt td.tt-today { background: #f8fcf1; }
+.tt th.tt-today { background: #dcefc4; }
+.tt-card { display: flex; flex-direction: column; gap: 2px; width: 100%; text-align: left; border: 1px solid #e3e8dc; border-left: 4px solid #9ccc65; border-radius: 10px; background: #fff; padding: 7px 8px; margin-bottom: 6px; font: inherit; cursor: pointer; box-shadow: 0 1px 2px rgba(0,0,0,.04); }
+.tt-card:hover { box-shadow: 0 2px 8px rgba(0,0,0,.1); }
+.tt-card b { font-size: 13.5px; line-height: 1.25; word-break: keep-all; }
+.tt-card span { font-size: 12px; color: #667; }
+.tt-card.subj-영어 { border-left-color: #7cb342; background: #f7fbf1; }
+.tt-card.subj-수학 { border-left-color: #42a5f5; background: #f2f8fe; }
+.tt-card.subj-국어 { border-left-color: #ffa726; background: #fff8ee; }
+.tt-card.subj-과학 { border-left-color: #ab47bc; background: #faf3fc; }
+.tt-none { color: #b5bab0; font-size: 12px; text-align: center; padding: 18px 0; border: 1px dashed #e6e9e2; border-radius: 10px; }
+.tt-stu { display: flex; flex-wrap: wrap; gap: 6px; }
+.tt-stu .chip { text-decoration: none; }
+@media (max-width: 700px) { .tt .tt-who { min-width: 120px; width: 120px; } .tt { min-width: 820px; } }
+/* 보강 수업 */
+.mk-sec h2 { display: flex; align-items: center; gap: 8px; }
+.mk-sec.todo { border: 2px solid #f2cbc6; background: #fffafa; }
+.mk-item { display: flex; gap: 12px; align-items: flex-start; padding: 12px 4px; border-top: 1px solid var(--line); }
+.mk-item:first-of-type { border-top: 0; }
+.mk-when { display: flex; flex-direction: column; align-items: center; min-width: 64px; background: #eef6e3; border-radius: 12px; padding: 6px 4px; line-height: 1.2; }
+.mk-item.todo .mk-when { background: #fde6e3; }
+.mk-when b { font-size: 17px; } .mk-when span, .mk-when small { font-size: 12px; color: #667; }
+.mk-stus { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+.mk-stus .chip { text-decoration: none; }
+.mk-acts { display: flex; flex-direction: column; gap: 4px; align-items: stretch; }
+.mk-roster { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+.mk-stu { display: inline-flex; align-items: center; gap: 4px; border: 1px solid var(--line); border-radius: 10px; padding: 5px 10px; cursor: pointer; background: #fff; font-size: 14px; }
+.mk-stu input { width: auto; }
+.mk-stu.on { background: #eef6e3; border-color: #9ccc65; }
+.mk-sms { border: 1px dashed #cfd8c3; border-radius: 12px; padding: 10px 12px; background: #fbfdf8; }
+.mk-row { display: grid; grid-template-columns: 80px auto auto 1fr; gap: 8px; align-items: center; padding: 6px 0; border-bottom: 1px solid #f0f2ec; }
+.mk-name { white-space: nowrap; }
+.mk-banner { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+@media (max-width: 700px) {
+  .mk-item { flex-wrap: wrap; }
+  .mk-acts { flex-direction: row; flex-wrap: wrap; width: 100%; }
+  .mk-row { grid-template-columns: 1fr 1fr; }
+  .mk-row .mk-name { grid-column: 1 / -1; }
+  .mk-row .mk-note { grid-column: 1 / -1; }
+}

@@ -216,8 +216,8 @@
   // ───────── 메뉴 ─────────
   const NAV = [
     { group: null, items: [['', '🏠', '대시보드']] },
-    { group: '원장 전용', owner: true, items: [['teachers', '👥', '선생님 계정'], ['courses', '🗂️', '반 관리'], ['periods', '🗓️', '피드백 기간'], ['bills', '🧾', '청구서 보내기'], ['payimport', '💳', '결제·입금 대조'], ['finance', '💰', '매출·수익 🔒'], ['settings', '⚙️', '설정']] },
-    { group: '학생 관리', items: [['attendance', '✅', '출결·수업 일지'], ['word', '📝', '단어시험 채점'], ['logs', '📒', '일지 모아 보기'], ['progress', '📈', '진도표'], ['feedback', '📝', '피드백 작성'], ['risks', '🚨', '이탈 신호 관리'], ['messages', '📨', '피드백·문자 발송 기록'], ['consultations', '💬', '상담 정리']] },
+    { group: '원장 전용', owner: true, items: [['teachers', '👥', '선생님 계정'], ['courses', '🗂️', '반 관리'], ['timetable', '📅', '선생님 시간표'], ['periods', '🗓️', '피드백 기간'], ['bills', '🧾', '청구서 보내기'], ['payimport', '💳', '결제·입금 대조'], ['finance', '💰', '매출·수익 🔒'], ['settings', '⚙️', '설정']] },
+    { group: '학생 관리', items: [['attendance', '✅', '출결·수업 일지'], ['makeup', '🔁', '보강 수업'], ['word', '📝', '단어시험 채점'], ['logs', '📒', '일지 모아 보기'], ['progress', '📈', '진도표'], ['feedback', '📝', '피드백 작성'], ['risks', '🚨', '이탈 신호 관리'], ['messages', '📨', '피드백·문자 발송 기록'], ['consultations', '💬', '상담 정리']] },
     { group: '기본 정보', items: [['students', '🎒', '학생 명부'], ['books', '📚', '교재 관리'], ['courses', '🗂️', '반 학생 넣기', 'manager']] },
   ];
 
@@ -301,7 +301,7 @@
   // 표가 있는 화면에는 언제나 [⬇ 엑셀] 버튼을 달아요 (학생 명부·매출은 따로 있어요)
   const XLS_TITLES = { attendance: '출결', logs: '일지모아보기', progress: '진도표', messages: '문자발송기록', consultations: '상담', books: '교재', bills: '청구서', courses: '반', teachers: '선생님', risks: '이탈신호', payimport: '입금대조', feedback: '피드백' };
   function addXlsButton(main, key) {
-    if (SCORE || key === 'students' || key === 'finance' || key === '' || $('#xlsBtn', main)) return;
+    if (SCORE || key === 'students' || key === 'finance' || key === 'timetable' || key === 'makeup' || key === '' || $('#xlsBtn', main)) return;
     const head = $('.page-head', main);
     if (!head) return;
     const btn = document.createElement('button');
@@ -594,6 +594,7 @@
         <a class="card stat ${s.today_alerts.length ? 'warn' : ''}" href="#/attendance" style="text-decoration:none"><div class="label">🔔 오늘 출결 알림</div><div class="num">${s.today_alerts.reduce((a, b) => a + b.n, 0)}<small>건</small></div><div class="sub">${h(alertTxt)}</div></a>
         ${MG ? '' : `<a class="card stat ${s.risk_high ? 'warn' : ''}" href="#/risks" style="text-decoration:none"><div class="label">🚨 이탈 신호</div><div class="num">${s.risk_total}<small>명</small></div><div class="sub">높음 ${s.risk_high} · 상담 후속 ${s.consult_pending}건</div></a>`}
       </div>
+      ${d.makeups && (d.makeups.today.length || d.makeups.todo) ? `<div class="card mt mk-banner"><b>🔁 보강</b>${d.makeups.today.map((m) => `<span class="chip ${m.status === '완료' ? 'green' : ''}">${h(m.start_time || '')} ${h(m.course_name || '반 없음')} · ${m.n}명${isOwner() && m.teacher_name ? ` · ${h(m.teacher_name)}` : ''}${m.status === '완료' ? ' ✓' : ''}</span>`).join('')}${d.makeups.todo ? `<span class="chip red">일지 안 쓴 보강 ${d.makeups.todo}건</span>` : ''}<span class="space"></span><a class="btn sm" href="#/makeup">보강 수업 →</a></div>` : ''}
       ${d.course_count ? countCardHtml(d.course_count, 'ccDash') : ''}
 
       <div class="grid g2 mt">
@@ -1236,7 +1237,7 @@
     const rangeOpts = () => {
       const fromUnits = d.units.filter((u) => u.book === st.book).map((u) => u.title);
       const wb = d.word_books.find((b) => b.name === st.book);
-      const days = wb ? Array.from({ length: wb.days }, (_, i) => `Day ${i + 1}`) : [];
+      const days = wb ? Array.from({ length: wb.days }, (_, i) => wb.unit === 'UNIT' ? `UNIT ${String(i + 1).padStart(2, '0')}` : `Day ${i + 1}`) : [];
       return fromUnits.length ? fromUnits : days;
     };
     const draw = () => {
@@ -1245,7 +1246,14 @@
         <div class="card mt">
           <div class="row"><h2 style="margin:0">${h(d.course.name)}</h2><span class="small muted">${prettyDate(date)}</span></div>
           <div class="grid g3f mt">
-            <label class="field"><span>교재</span><select id="wbook"><option value="">— 고르기 —</option>${books.map((b) => `<option ${st.book === b ? 'selected' : ''}>${h(b)}</option>`).join('')}<option value="__">직접 적기…</option></select></label>
+            <label class="field"><span>교재</span><select id="wbook"><option value="">— 고르기 —</option>${(() => {
+              const opt = (b) => `<option ${st.book === b ? 'selected' : ''}>${h(b)}</option>`;
+              const unitB = new Set(d.word_books.filter((b) => b.unit === 'UNIT').map((b) => b.name));
+              const other = books.filter((b) => !unitB.has(b)), uni = books.filter((b) => unitB.has(b));
+              const g = (label, list) => list.length ? `<optgroup label="${label}">${list.map(opt).join('')}</optgroup>` : '';
+              const elem = /초등/.test(d.course.name || '');
+              return elem ? g('초등 영어 (UNIT 01~16)', uni) + g('Day 교재', other) : g('Day 교재', other) + g('초등 영어 (UNIT 01~16)', uni);
+            })()}${st.book && !books.includes(st.book) ? `<option selected>${h(st.book)}</option>` : ''}<option value="__">직접 적기…</option></select></label>
             <label class="field"><span>시험 범위</span>${ro.length ? `<div class="row" style="flex-wrap:nowrap"><select id="wfrom">${ro.map((x) => `<option>${h(x)}</option>`).join('')}</select><span class="muted">~</span><select id="wto"><option value="">(한 단원)</option>${ro.map((x) => `<option>${h(x)}</option>`).join('')}</select></div>` : `<input type="text" id="wrange" value="${h(st.range)}" placeholder="예: Day 1~2">`}</label>
             <label class="field"><span>문항 수 · 통과 기준 ${d.pass_pct}%</span><input type="number" id="wtotal" value="${st.total}" min="1" max="500" inputmode="numeric"></label>
           </div>
@@ -1266,7 +1274,7 @@
       const sync = () => {
         const bk = $('#wbook', box).value;
         if (bk && bk !== '__') st.book = bk;
-        if ($('#wfrom', box)) { const f = $('#wfrom', box).value, t = $('#wto', box).value; st.range = t && t !== f ? `${f}~${t.replace(/^Day /, '')}` : f; }
+        if ($('#wfrom', box)) { const f = $('#wfrom', box).value, t = $('#wto', box).value; st.range = t && t !== f ? `${f}~${t.replace(/^(Day|UNIT) /, '')}` : f; }
         if ($('#wrange', box)) st.range = $('#wrange', box).value.trim();
         st.total = Number($('#wtotal', box).value) || st.total;
       };
@@ -1276,7 +1284,7 @@
       };
       if ($('#wfrom', box)) {
         const m = st.range.match(/^(.*?)(?:~(\d+))?$/);
-        if (m && ro.includes(m[1])) { $('#wfrom', box).value = m[1]; if (m[2]) $('#wto', box).value = `Day ${m[2]}`; }
+        if (m && ro.includes(m[1])) { $('#wfrom', box).value = m[1]; if (m[2]) $('#wto', box).value = `${/^UNIT /.test(m[1]) ? 'UNIT' : 'Day'} ${m[2]}`; }
       }
       $$('[data-stu]', box).forEach((b) => (b.onclick = () => { sync(); gradeModal(d, Number(b.dataset.stu), st, null, refresh); }));
       $$('[data-re]', box).forEach((b) => (b.onclick = () => {
@@ -2288,6 +2296,197 @@
   }
   const FIN_LEFT = () => Math.max(0, Math.ceil((FIN.until - Date.now()) / 60e3));
 
+
+
+  const wbRowHtml = (b) => `<div class="row wb-row" style="margin-bottom:6px;flex-wrap:nowrap"><input type="text" class="wb-name" value="${h(b.name)}" placeholder="예: 워드마스터 중등 실력" style="flex:2;min-width:0"><input type="number" class="wb-days" value="${b.days}" min="1" max="200" style="width:72px"><select class="wb-unit" style="width:auto"><option ${b.unit !== 'UNIT' ? 'selected' : ''}>Day</option><option ${b.unit === 'UNIT' ? 'selected' : ''}>UNIT</option></select><button type="button" class="btn sm danger" data-wbdel>✕</button></div>`;
+  // ───────── 보강 수업 ─────────
+  const mkSeg = (name, opts, val) => `<div class="seg sm" data-mseg="${name}">${opts.map((v) => `<button type="button" data-v="${v}" class="${val === v ? 'on' : ''}">${v}</button>`).join('')}</div>`;
+  function wireSeg(root) {
+    $$('[data-mseg]', root).forEach((g) => $$('button', g).forEach((b) => (b.onclick = () => { const on = b.classList.contains('on'); $$('button', g).forEach((x) => x.classList.remove('on')); if (!on) b.classList.add('on'); })));
+  }
+  const segVal = (g) => { const b = g && $('button.on', g); return b ? b.dataset.v : ''; };
+  const slotTimes = (from = '08:00', to = '21:00') => { const out = []; for (let m = +from.slice(0, 2) * 60 + +from.slice(3); m <= +to.slice(0, 2) * 60 + +to.slice(3); m += 30) out.push(`${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`); return out; };
+  const addDay = (d, n) => { const x = new Date(`${d}T00:00:00Z`); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
+
+  // 문자 보내기 부분 (등록할 때·나중에 보낼 때 같이 써요)
+  function mkSmsHtml(o, title = '📨 안내 문자') {
+    const quiet = o.now.time >= o.quiet.start || o.now.time < o.quiet.end;
+    const rDate = o.now.time >= o.quiet.start ? addDay(o.now.date, 1) : o.now.date;
+    return `<div class="mk-sms mt">
+      <div class="row"><b>${title}</b><span class="space"></span>${o.send_mode === 'real' ? '' : '<span class="chip orange">미리보기 모드 · 실제로는 안 나가요</span>'}</div>
+      <div class="row mt-s" style="gap:14px">
+        <label class="inline-check"><input type="checkbox" name="n_owner" ${o.owner_phone ? 'checked' : 'disabled'}> 원장님${o.owner_phone ? '' : ' <span class="small muted">(번호 없음)</span>'}</label>
+        <label class="inline-check"><input type="checkbox" name="n_student" checked> 학생</label>
+        <label class="inline-check"><input type="checkbox" name="n_parent" checked> 학부모</label></div>
+      ${quiet ? `<div class="banner warn mt-s">🌙 지금은 늦은 시간(${o.quiet.start}~${o.quiet.end})이에요. 문자는 <b>예약</b>해서 보내는 걸 권해요.</div>` : ''}
+      <div class="row mt-s" style="gap:14px">
+        <label class="inline-check"><input type="radio" name="send" value="now" ${quiet ? '' : 'checked'}> 지금 보내기</label>
+        <label class="inline-check"><input type="radio" name="send" value="later" ${quiet ? 'checked' : ''}> 예약해서 보내기</label>
+        <label class="inline-check"><input type="radio" name="send" value="none"> 문자 안 보내기</label></div>
+      <div class="row mt-s mk-later" style="gap:6px;${quiet ? '' : 'display:none'}"><input type="date" name="s_date" value="${rDate}" min="${o.now.date}" style="width:auto"><select name="s_time" style="width:auto">${slotTimes().map((t) => `<option ${t === '09:00' ? 'selected' : ''}>${t}</option>`).join('')}</select><span class="small muted">에 보내요</span></div>
+    </div>`;
+  }
+  function mkSmsWire(form) {
+    const upd = () => { const v = (form.querySelector('[name=send]:checked') || {}).value; $('.mk-later', form).style.display = v === 'later' ? '' : 'none'; };
+    $$('[name=send]', form).forEach((x) => (x.onchange = upd));
+  }
+  function mkSmsBody(d) {
+    if (d.send === 'none') return { notify: {} };
+    return { notify: { owner: !!d.n_owner, student: !!d.n_student, parent: !!d.n_parent }, send: d.send, send_at: d.send === 'later' ? `${d.s_date} ${d.s_time}` : null };
+  }
+  const mkSmsToast = (sm) => !sm || sm.mode === 'none' ? (sm && sm.no_phone ? '문자 보낼 번호가 없어요' : '') : sm.mode === 'later' ? ` · 문자 ${sm.count}건 ${sm.send_at.slice(5).replace('-', '/')} 예약` : ` · 문자 ${sm.sent}건 ${sm.send_mode === 'real' ? '보냄' : '(미리보기)'}${sm.failed ? `, ${sm.failed}건 실패` : ''}`;
+
+  async function makeupModal(m, done) {
+    const o = await api('GET', '/api/makeups/options');
+    const own = isOwner();
+    const sById = new Map(o.students.map((x) => [x.id, x]));
+    let picked = new Set(m ? m.students.map((x) => x.student_id) : []);
+    const extraNames = new Map(m ? m.students.map((x) => [x.student_id, x]) : []);
+    modal({
+      title: m ? '보강 수업 고치기' : '🔁 보강 수업 등록', submitText: m ? '저장' : '등록하기', wide: true,
+      body: `
+        <div class="grid g3">
+          <label class="field"><span>보강 날짜</span><input type="date" name="date" value="${h(m ? m.date : o.now.date)}" required></label>
+          <label class="field"><span>시작 시간</span><input type="time" name="start_time" step="600" value="${h(m ? m.start_time || '' : '')}" required></label>
+          <label class="field"><span>끝 시간</span><input type="time" name="end_time" step="600" value="${h(m ? m.end_time || '' : '')}"></label>
+        </div>
+        <div class="grid g2 mt-s">
+          <label class="field"><span>반</span><select name="course_id" ${m ? 'disabled' : ''}><option value="">반 고르기 (없으면 비워 두기)</option>${o.courses.map((c) => `<option value="${c.id}" ${m && m.course_id === c.id ? 'selected' : ''}>${h(c.name)}${own && c.teacher_name ? ` · ${h(c.teacher_name)}` : ''}</option>`).join('')}</select></label>
+          ${own && !m ? `<label class="field"><span>보강하는 선생님</span><select name="teacher_id"><option value="">반 담당 선생님</option>${o.teachers.map((t) => `<option value="${t.id}">${h(t.name)}</option>`).join('')}</select></label>` : '<div></div>'}
+        </div>
+        <div class="field mt-s"><span>보강 들을 학생 <b id="mkCnt"></b></span>
+          <div id="mkRoster" class="mk-roster"></div>
+          <div class="suggest-wrap mt-s"><input type="text" id="mkFind" placeholder="🔍 다른 반 학생 이름으로 찾아 넣기"><div class="suggest" id="mkSug" hidden></div></div></div>
+        <label class="field mt-s"><span>보강 사유 (선생님이 직접 적어요)</span><textarea name="reason" required placeholder="예: 11/28(금) 학교 행사로 결석해서 보충" style="min-height:70px">${h(m ? m.reason || '' : '')}</textarea></label>
+        ${m ? '' : mkSmsHtml(o)}`,
+      onOpen: (form) => {
+        if (!m) mkSmsWire(form);
+        const sel = $('[name=course_id]', form);
+        const draw = () => {
+          const c = o.courses.find((x) => x.id === Number(sel.value));
+          const ids = [...new Set([...(c ? c.student_ids : []), ...picked])];
+          $('#mkRoster', form).innerHTML = ids.length ? ids.map((id) => { const x = sById.get(id) || extraNames.get(id) || { name: '?' }; return `<label class="mk-stu ${picked.has(id) ? 'on' : ''}"><input type="checkbox" value="${id}" ${picked.has(id) ? 'checked' : ''}> <b>${h(x.name)}</b> <span class="small muted">${h(x.grade || '')}</span></label>`; }).join('') : '<div class="small muted">반을 고르면 반 학생이 나와요. 다른 반 학생은 아래에서 찾아 넣어요.</div>';
+          $$('#mkRoster input', form).forEach((x) => (x.onchange = () => { const id = Number(x.value); x.checked ? picked.add(id) : picked.delete(id); x.closest('.mk-stu').classList.toggle('on', x.checked); cnt(); }));
+          cnt();
+        };
+        const cnt = () => ($('#mkCnt', form).textContent = picked.size ? `${picked.size}명` : '');
+        sel.onchange = draw;
+        const find = $('#mkFind', form), sug = $('#mkSug', form);
+        find.oninput = () => {
+          const k = find.value.trim();
+          const list = k ? o.students.filter((x) => x.name.includes(k)).slice(0, 8) : [];
+          sug.hidden = !list.length;
+          sug.innerHTML = list.map((x) => `<button type="button" class="sug" data-id="${x.id}"><b>${h(x.name)}</b> <span class="small muted">${h(x.school || '')} ${h(x.grade || '')}</span></button>`).join('');
+          $$('[data-id]', sug).forEach((b) => (b.onclick = () => { picked.add(Number(b.dataset.id)); find.value = ''; sug.hidden = true; draw(); }));
+        };
+        draw();
+      },
+      onSubmit: async (d) => {
+        if (!picked.size) throw new Error('보강 들을 학생을 골라 주세요');
+        const body = { date: d.date, start_time: d.start_time, end_time: d.end_time, reason: d.reason, student_ids: [...picked] };
+        if (m) { await api('PUT', `/api/makeups/${m.id}`, body); toast('고쳤어요'); return done(); }
+        const r = await api('POST', '/api/makeups', { ...body, course_id: d.course_id || null, teacher_id: d.teacher_id || null, ...mkSmsBody(d) });
+        toast(`보강을 등록했어요${mkSmsToast(r.sms)}`);
+        done();
+      },
+    });
+  }
+
+  function makeupLogModal(m, done) {
+    modal({
+      title: `✍️ 보강 일지 · ${m.when}`, submitText: '일지 저장', wide: true,
+      body: `<div class="small muted">${h(m.course_name || '반 없음')} · ${h(m.teacher_name || '')} · 사유: ${h(m.reason || '')}</div>
+        <label class="field mt"><span>📘 보강 수업 내용</span><textarea name="content" required placeholder="오늘 보강에서 한 내용 (교재·단원·쪽수 등)" style="min-height:90px">${h(m.content || '')}</textarea></label>
+        <div class="field mt"><span>👥 학생별 출석 · 성취도 · 메모</span>
+          ${m.students.map((x) => `<div class="mk-row" data-sid="${x.student_id}"><b class="mk-name">${h(x.name)}</b>${mkSeg('attend', ['출석', '지각', '결석'], x.attend || (m.status === '완료' ? '' : '출석'))}${mkSeg('achieve', ['상', '중', '하'], x.achieve || '')}<input type="text" class="mk-note" placeholder="이 학생 메모 (학생 명부에 쌓여요)" value="${h(x.note || '')}"></div>`).join('')}</div>
+        <label class="field mt"><span>반 전체 메모 (선택)</span><input type="text" name="class_note" value="${h(m.class_note || '')}" placeholder="예: 집중 잘함"></label>`,
+      onOpen: (form) => wireSeg(form),
+      onSubmit: async (d, form) => {
+        const notes = $$('.mk-row', form).map((r) => ({ student_id: Number(r.dataset.sid), attend: segVal($('[data-mseg=attend]', r)), achieve: segVal($('[data-mseg=achieve]', r)), note: $('.mk-note', r).value }));
+        await api('PUT', `/api/makeups/${m.id}/log`, { content: d.content, class_note: d.class_note, notes });
+        toast('보강 일지를 저장했어요. 학생 명부에도 쌓였어요'); done();
+      },
+    });
+  }
+
+  async function pageMakeup(el) {
+    const d = await api('GET', '/api/makeups');
+    const reload = () => router();
+    const qLabel = (x) => x.status === '대기' ? `⏰ ${x.send_at.slice(5).replace('-', '/')} 예약 (${x.count}건)` : x.status === '발송' ? `📨 예약 문자 보냄 (${x.count}건)` : x.status === '취소' ? '예약 취소함' : x.status;
+    const item = (m, kind) => `<div class="mk-item ${kind}">
+        <div class="mk-when"><b>${h(m.date.slice(5).replace('-', '/'))}</b><span>(${'일월화수목금토'[new Date(`${m.date}T00:00:00Z`).getUTCDay()]})</span><small>${h(m.start_time || '')}${m.end_time ? `~${h(m.end_time)}` : ''}</small></div>
+        <div style="flex:1;min-width:0">
+          <div class="row" style="gap:6px"><b>${h(m.course_name || '반 없음')}</b>${m.subject ? `<span class="chip">${h(m.subject)}</span>` : ''}${withAvatar(m.teacher_id, m.teacher_photo_v, m.teacher_name || '-', 20)}</div>
+          <div class="mk-stus">${m.students.map((x) => `<a href="#/students/${x.student_id}" class="chip ${x.attend === '결석' ? 'red' : ''}">${h(x.name)}${x.achieve ? ` <span class="ach-dot ach-${h(x.achieve)}">${h(x.achieve)}</span>` : ''}${x.attend && x.attend !== '출석' ? ` ${h(x.attend)}` : ''}</a>`).join('')}</div>
+          <div class="small mt-s"><span class="muted">사유</span> ${h(m.reason || '')}</div>
+          ${m.content ? `<div class="small mt-s"><span class="muted">📘 수업</span> ${h(m.content)}</div>` : ''}
+          <div class="small muted mt-s">${m.sms_sent ? `📨 문자 ${m.sms_sent}건 보냄` : ''} ${m.queue.map((x) => `<span>${qLabel(x)}${x.status === '대기' ? ` <button class="btn sm danger-ghost" data-qcancel="${x.id}">예약 취소</button>` : ''}</span>`).join(' ')}</div>
+        </div>
+        <div class="mk-acts">
+          ${kind === 'todo' ? `<button class="btn sm primary" data-mlog="${m.id}">✍️ 일지 쓰기</button>` : kind === 'done' ? `<button class="btn sm" data-mlog="${m.id}">일지 고치기</button>` : `<button class="btn sm primary" data-mlog="${m.id}">✍️ 일지 쓰기</button>`}
+          ${kind !== 'done' ? `<button class="btn sm" data-medit="${m.id}">고치기</button><button class="btn sm" data-msms="${m.id}">📨 문자</button>` : ''}
+          <button class="btn sm danger-ghost" data-mdel="${m.id}">삭제</button>
+        </div></div>`;
+    el.innerHTML = `
+      <div class="page-head"><div><h1>🔁 보강 수업</h1><p>보강을 등록하면 원장님·학생·학부모에게 안내 문자가 가요. 보강이 끝나면 일지를 쓰세요. 학생별 기록은 학생 명부에 쌓여요.</p></div>
+        <div class="row"><button class="btn primary" id="mkAdd">＋ 보강 등록</button></div></div>
+      ${d.todo.length ? `<div class="card mk-sec todo"><h2>✍️ 일지 쓸 보강 <span class="chip red">${d.todo.length}</span></h2><div class="small muted">보강 시간이 지났는데 아직 일지를 안 썼어요.</div>${d.todo.map((m) => item(m, 'todo')).join('')}</div>` : ''}
+      <div class="card mk-sec mt"><h2>📅 다가오는 보강 <span class="chip">${d.upcoming.length}</span></h2>${d.upcoming.map((m) => item(m, 'up')).join('') || '<div class="empty">예정된 보강이 없어요</div>'}</div>
+      <div class="card mk-sec mt"><h2>✅ 끝난 보강 <span class="small muted">최근 60일</span></h2>${d.done.map((m) => item(m, 'done')).join('') || '<div class="empty">아직 끝난 보강이 없어요</div>'}</div>`;
+    const all = [...d.todo, ...d.upcoming, ...d.done];
+    const find = (id) => all.find((x) => x.id === Number(id));
+    $('#mkAdd').onclick = () => makeupModal(null, reload);
+    $$('[data-mlog]', el).forEach((b) => (b.onclick = () => makeupLogModal(find(b.dataset.mlog), reload)));
+    $$('[data-medit]', el).forEach((b) => (b.onclick = () => makeupModal(find(b.dataset.medit), reload)));
+    $$('[data-qcancel]', el).forEach((b) => (b.onclick = async () => { if (!confirm('예약한 문자를 취소할까요?')) return; await api('DELETE', `/api/sms-queue/${b.dataset.qcancel}`); toast('예약을 취소했어요'); reload(); }));
+    $$('[data-msms]', el).forEach((b) => (b.onclick = async () => {
+      const m = find(b.dataset.msms);
+      const o = await api('GET', '/api/makeups/options');
+      modal({ title: `📨 보강 안내 문자 · ${m.when}`, submitText: '보내기', body: `<div class="small muted">${h(m.course_name || '')} · ${m.students.map((x) => h(x.name)).join(', ')}</div>${mkSmsHtml(o, '받는 사람')}`,
+        onOpen: (form) => mkSmsWire(form),
+        onSubmit: async (dd) => { const r = await api('POST', `/api/makeups/${m.id}/notify`, mkSmsBody(dd)); toast(mkSmsToast(r.sms).replace(/^ · /, '') || '보낼 문자가 없어요'); reload(); } });
+    }));
+    $$('[data-mdel]', el).forEach((b) => (b.onclick = () => {
+      const m = find(b.dataset.mdel);
+      modal({ title: '보강 수업 삭제', submitText: '삭제', body: `<p><b>${h(m.when)} ${h(m.course_name || '')}</b> 보강을 지울까요? 쓴 일지와 학생 명부 기록도 함께 지워져요.${m.queue.some((x) => x.status === '대기') ? '<br>예약해 둔 문자는 자동으로 취소돼요.' : ''}</p>
+        ${m.sms_sent && m.status !== '완료' ? '<label class="inline-check"><input type="checkbox" name="notice" checked> 이미 안내 문자를 받은 학생·학부모에게 <b>취소 문자</b> 보내기</label>' : ''}`,
+        onSubmit: async (dd) => { const r = await api('DELETE', `/api/makeups/${m.id}`, { notice: !!dd.notice }); toast(`지웠어요${r.cancel_sent ? ` · 취소 문자 ${r.cancel_sent}건` : ''}`); reload(); } });
+    }));
+  }
+  // ───────── 선생님 시간표 (원장 전용) ─────────
+  async function pageTimetable(el, _p, query) {
+    const d = await api('GET', '/api/timetable');
+    const subjOpts = [...new Set(d.rows.flatMap((r) => d.week.flatMap((w) => r.days[w].map((c) => c.subject))))];
+    const fT = query.t || '', fS = query.s || '';
+    const rows = d.rows.filter((r) => !fT || String(r.teacher_id || 0) === fT);
+    const show = (c) => !fS || c.subject === fS;
+    const link = (o) => `#/timetable?${new URLSearchParams({ t: fT, s: fS, ...o })}`;
+    const card = (c) => `<button class="tt-card subj-${h(c.subject)}" data-tc="${c.id}"><b>${h(c.name)}</b>
+      <span>🕒 ${h(c.start || '?')}${c.end ? ` ~ ${h(c.end)}` : ''}</span><span>👥 ${c.n}명${c.room ? ` · ${h(c.room)}` : ''}</span></button>`;
+    el.innerHTML = `
+      <div class="page-head"><div><h1>📅 선생님 시간표</h1><p>선생님마다 요일별 수업을 한눈에 봐요. 반을 누르면 학생 명단이 나와요. 시간·요일은 <a href="#/courses">반 관리</a>에서 바꿔요.</p></div>
+        <div class="row"><select id="ttT" style="width:auto"><option value="">선생님 전체</option>${d.rows.map((r) => `<option value="${r.teacher_id || 0}" ${String(r.teacher_id || 0) === fT ? 'selected' : ''}>${h(r.name)}</option>`).join('')}</select>
+          <select id="ttS" style="width:auto"><option value="">과목 전체</option>${subjOpts.map((x) => `<option ${x === fS ? 'selected' : ''}>${h(x)}</option>`).join('')}</select>
+          <button class="btn" id="ttXls">⬇ 엑셀</button></div></div>
+      <div class="card tt-wrap"><table class="tt no-autoxls"><thead><tr><th class="tt-who">선생님</th>${d.week.map((w) => `<th class="${w === d.today ? 'tt-today' : ''}">${w}${w === d.today ? ' <small>오늘</small>' : ''}</th>`).join('')}</tr></thead><tbody>
+        ${rows.map((r) => `<tr><td class="tt-who"><div class="row" style="gap:8px;flex-wrap:nowrap">${r.teacher_id ? avatar(r.teacher_id, r.photo_v, r.name, 40) : ''}<div><b>${h(r.name)}${r.role === 'owner' ? ' <span class="small muted">원장</span>' : r.manager ? ' <span class="small muted">감독</span>' : ''}</b>
+            ${r.phone ? `<div class="small muted">📞 ${h(fmtPhone(r.phone))}</div>` : ''}</div></div>
+            <div class="row mt" style="gap:4px"><span class="chip">담당 ${r.students}명</span><span class="chip">수업 ${r.seats}명</span><span class="chip">반 ${r.courses}</span></div></td>
+          ${d.week.map((w) => { const cs = r.days[w].filter(show); return `<td class="${w === d.today ? 'tt-today' : ''}">${cs.length ? cs.map(card).join('') : '<div class="tt-none">수업 없음</div>'}</td>`; }).join('')}</tr>`).join('') || `<tr><td colspan="8" class="empty">선생님이 없어요</td></tr>`}
+      </tbody></table></div>
+      <div class="small muted mt">담당 = 그 선생님 반을 듣는 학생 수(한 명은 한 번) · 수업 = 반마다 센 학생 수 합계</div>`;
+    $('#ttT').onchange = (e) => (location.hash = link({ t: e.target.value }));
+    $('#ttS').onchange = (e) => (location.hash = link({ s: e.target.value }));
+    const all = new Map(d.rows.flatMap((r) => d.week.flatMap((w) => r.days[w].map((c) => [c.id, { ...c, teacher: r.name }]))));
+    $$('[data-tc]', el).forEach((b) => (b.onclick = () => {
+      const c = all.get(Number(b.dataset.tc));
+      const days = d.week.map((w) => { const x = rows.flatMap((r) => r.days[w]).find((y) => y.id === c.id); return x ? `${w} ${x.start || ''}${x.end ? `~${x.end}` : ''}` : null; }).filter(Boolean);
+      modal({ title: `${c.name} · ${c.n}명`, body: `<div class="small muted">${h(c.subject)} · ${h(c.teacher)}${c.room ? ` · ${h(c.room)}` : ''}<br>${h(days.join(' / '))}</div>
+        <div class="tt-stu mt">${c.students.map((s) => `<a href="#/students/${s.id}" class="chip">${h(s.name)}${s.grade ? ` <span class="muted">${h(s.grade)}</span>` : ''}</a>`).join('') || '<div class="empty">학생이 없어요</div>'}</div>
+        <div class="row mt"><a class="btn sm" href="#/attendance?course=${c.id}">출결·일지 보기</a></div>` });
+    }));
+    $('#ttXls').onclick = () => downloadXlsx(`선생님시간표.xlsx`, [{ name: '시간표', rows: [['선생님', '담당 학생', '수업 학생', ...d.week], ...rows.map((r) => [r.name, r.students, r.seats, ...d.week.map((w) => r.days[w].filter(show).map((c) => `${c.name} ${c.start || ''}${c.end ? `~${c.end}` : ''} (${c.n}명)`).join('\n'))])] }]);
+  }
   // ───────── 문자 보내기 (학생·학부모·단체) ─────────
   function bulkMsgModal({ ids = [], schools = [], courses = [], school, grade, course }) {
     let checkedKey = null;
@@ -2653,6 +2852,15 @@
           <div style="white-space:pre-wrap;margin-top:4px">${h(k.content)}</div>${k.follow_up ? `<div class="follow ${k.follow_up_done ? 'done' : ''}">📌 ${h(k.follow_up)}</div>` : ''}</div></div>`).join('')
       : '<div class="empty">상담 기록이 없어요. 위의 [💬 상담 기록]으로 남겨 주세요.</div>';
 
+    const mkList = d.makeups || [];
+    const mkHtml = mkList.length ? `<div class="small">보강 ${mkList.length}번 · 끝남 ${mkList.filter((x) => x.status === '완료').length} · 예정 ${mkList.filter((x) => x.status === '예정').length}</div>
+        <div class="table-wrap mt"><table class="list"><thead><tr><th>날짜</th><th>출석·성취도</th><th>반 · 보강 내용</th><th>선생님</th><th>사유 · 메모</th></tr></thead><tbody>${mkList.map((x) => `<tr>
+          <td style="white-space:nowrap">${prettyDate(x.date)}<div class="small muted">${h(x.start_time || '')}${x.end_time ? `~${h(x.end_time)}` : ''}</div></td>
+          <td style="white-space:nowrap">${x.status === '예정' ? '<span class="chip">예정</span>' : `${x.attend ? `<span class="chip ${x.attend === '결석' ? 'red' : x.attend === '지각' ? 'orange' : 'green'}">${h(x.attend)}</span>` : ''} ${x.achieve ? `<span class="ach-dot ach-${h(x.achieve)}">${h(x.achieve)}</span>` : ''}`}</td>
+          <td>${x.subject ? `<span class="chip">${h(x.subject)}</span> ` : ''}${h(x.course_name || '')}${x.content ? `<div class="small" style="margin-top:3px">📘 ${h(x.content)}</div>` : ''}</td>
+          <td style="white-space:nowrap">${withAvatar(x.teacher_id, x.teacher_photo_v, x.teacher_name || '-', 20)}</td>
+          <td class="small"><span class="muted">사유</span> ${h(x.reason || '')}${x.note ? `<div>✏️ ${h(x.note)}</div>` : ''}</td></tr>`).join('')}</tbody></table></div>`
+      : '<div class="empty">보강 기록이 없어요. [🔁 보강 수업]에서 등록하면 여기에 쌓여요.</div>';
     const payTable = (list, kind) => list.length ? `<table class="list"><thead><tr>${kind === '교육비' ? '<th>해당 월</th>' : '<th>내용</th>'}<th>납부일</th><th>금액</th><th>방법</th>${own ? '<th></th>' : ''}</tr></thead><tbody>${list.map((p) => `
         <tr><td>${kind === '교육비' ? h(p.month) : h(p.memo || '-')}</td><td>${h(p.paid_date)}</td><td><b>${won(p.amount)}</b></td><td>${h(p.method || '')}${kind === '교육비' && p.memo ? `<div class="small muted">${h(p.memo)}</div>` : ''}</td>
         ${own ? `<td style="text-align:right"><button class="btn sm danger no-print" data-delpay="${p.id}">삭제</button></td>` : ''}</tr>`).join('')}</tbody></table>` : '<div class="empty">수납 기록이 없어요</div>';
@@ -2687,10 +2895,12 @@
             <button class="btn sm primary" data-rtab="ach">📈 성취도·메모 누적 ${achList.length}</button>
             <button class="btn sm" data-rtab="hw">✏️ 숙제${hwcOpen.length ? ` <span class="chip red" style="padding:0 6px">밀림 ${hwcOpen.length}</span>` : ''}</button>
             <button class="btn sm" data-rtab="con">💬 상담 누적 ${d.consultations.length}</button>
+            <button class="btn sm" data-rtab="mk">🔁 보강 ${(d.makeups || []).length}</button>
           </div></div>
         <div class="mt" data-rpane="ach">${achHtml}</div>
         <div class="mt" data-rpane="hw" style="display:none">${hwHtml}</div>
         <div class="mt" data-rpane="con" style="display:none">${conHtml}</div>
+        <div class="mt" data-rpane="mk" style="display:none">${mkHtml}</div>
       </div>
 
       <div class="grid g2 mt">
@@ -3149,11 +3359,12 @@
         <label class="field"><span>🧾 함께 청구할 때 문구</span><textarea name="tpl_bill" style="min-height:130px">${h(s.tpl_bill)}</textarea></label>
         <h2 class="mt">영단어 시험</h2>
         <div class="row"><label class="inline-check">통과 기준 <input type="number" name="word_pass_pct" value="${h(s.word_pass_pct || 90)}" min="1" max="100" style="width:80px"> % 이상 맞히면 통과</label></div>
-        <p class="small muted mt">단어 교재 (교재 이름과 Day 수 · 채점 화면에서 Day 1~N으로 범위를 고를 수 있어요. 반 관리에서 교재·단원을 넣은 반은 그 단원으로 골라요)</p>
-        <div id="wbooks">${s.word_books.map((b) => `<div class="row wb-row" style="margin-bottom:6px"><input type="text" class="wb-name" value="${h(b.name)}" style="flex:2"><input type="number" class="wb-days" value="${b.days}" style="width:90px"><span class="small muted">Day</span><button type="button" class="btn sm danger" data-wbdel>✕</button></div>`).join('')}</div>
+        <p class="small muted mt">단어 교재 (교재 이름 · 개수 · 단위 — 채점 화면에서 Day 1~N 또는 UNIT 01~N으로 범위를 골라요. 리드잇·그래머스테이지·리스닝스테이지는 UNIT 16개예요)</p>
+        <div id="wbooks">${s.word_books.map((b) => wbRowHtml(b)).join('')}</div>
         <button type="button" class="btn sm" id="wbAdd">＋ 단어 교재 추가</button>
         <label class="field mt"><span>단어시험 결과 문자 — 쓸 수 있는 칸: {학원} {학생} {차수} {교재} {범위} {점수} {결과} {링크}</span><textarea name="tpl_word" style="min-height:110px">${h(s.tpl_word)}</textarea></label>
         <label class="field mt"><span>재시험 안내 문자 — 쓸 수 있는 칸: {학원} {학생} {일시} {교재} {범위} {메모}</span><textarea name="tpl_word_retest" style="min-height:100px">${h(s.tpl_word_retest || '')}</textarea></label>
+        <label class="field mt"><span>🔁 보강 안내 문자 — 쓸 수 있는 칸: {학원} {학생} {일시} {반} {선생님} {사유}</span><textarea name="tpl_makeup" style="min-height:110px">${h(s.tpl_makeup || '')}</textarea></label>
         <h2 class="mt">수업 일지 알림</h2>
         <p class="small muted" style="margin-top:-6px">수업이 끝나고 정한 시간이 지나도 일지가 없으면 그 선생님 대시보드에 알림이 뜨고, 문자도 보낼 수 있어요. 문자는 30분마다 확인해서 한 수업에 한 번만 보내요. (선생님 연락처가 [선생님 계정]에 있어야 해요)</p>
         <div class="row" style="gap:14px">
@@ -3175,7 +3386,7 @@
       </form>`;
     const wireWb = (row) => ($('[data-wbdel]', row).onclick = () => row.remove());
     $$('.wb-row', el).forEach(wireWb);
-    $('#wbAdd').onclick = () => { const dv = document.createElement('div'); dv.className = 'row wb-row'; dv.style.marginBottom = '6px'; dv.innerHTML = '<input type="text" class="wb-name" placeholder="예: 워드마스터 중등 실력" style="flex:2"><input type="number" class="wb-days" value="40" style="width:90px"><span class="small muted">Day</span><button type="button" class="btn sm danger" data-wbdel>✕</button>'; $('#wbooks').appendChild(dv); wireWb(dv); };
+    $('#wbAdd').onclick = () => { const t = document.createElement('div'); t.innerHTML = wbRowHtml({ name: '', days: 40, unit: 'Day' }); const dv = t.firstElementChild; $('#wbooks').appendChild(dv); wireWb(dv); $('.wb-name', dv).focus(); };
     const wireDisc = (row) => ($('[data-ddel]', row).onclick = () => row.remove());
     $$('.disc-row', el).forEach(wireDisc);
     $('#discAdd').onclick = () => {
@@ -3203,7 +3414,7 @@
         const discount_items = $$('.disc-row', e.target).map((r) => ({ id: $('[data-did]', r).value, name: $('[data-dname]', r).value, amount: $('[data-damt]', r).value })).filter((x) => x.name.trim());
         const extra_items = $$('.extra-row', e.target).map((r) => ({ id: $('[data-did]', r).value, name: $('[data-dname]', r).value, amount: $('[data-damt]', r).value })).filter((x) => x.name.trim());
         const book_suppliers = String(d.suppliers || '').split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
-        await api('PUT', '/api/settings', { academy_name: d.academy_name, mottos: [d.motto0, d.motto1, d.motto2], tpl_attendance: d.tpl_attendance, tpl_feedback: d.tpl_feedback, send_mode: d.send_mode, teacher_view, discount_items, extra_items, book_suppliers, bank_account: d.bank_account, bank_account_book: d.bank_account_book, tpl_bill: d.tpl_bill, tpl_bill_tuition: d.tpl_bill_tuition, tpl_bill_book: d.tpl_bill_book, word_pass_pct: d.word_pass_pct, tpl_word: d.tpl_word, tpl_word_retest: d.tpl_word_retest, word_books: $$('.wb-row', e.target).map((r) => ({ name: $('.wb-name', r).value, days: $('.wb-days', r).value })), log_remind: { on: !!d.lr_on, after_min: d.lr_after, sms: !!d.lr_sms, start_date: d.lr_start }, tpl_log_remind: d.tpl_log_remind });
+        await api('PUT', '/api/settings', { academy_name: d.academy_name, mottos: [d.motto0, d.motto1, d.motto2], tpl_attendance: d.tpl_attendance, tpl_feedback: d.tpl_feedback, send_mode: d.send_mode, teacher_view, discount_items, extra_items, book_suppliers, bank_account: d.bank_account, bank_account_book: d.bank_account_book, tpl_bill: d.tpl_bill, tpl_bill_tuition: d.tpl_bill_tuition, tpl_bill_book: d.tpl_bill_book, word_pass_pct: d.word_pass_pct, tpl_word: d.tpl_word, tpl_word_retest: d.tpl_word_retest, tpl_makeup: d.tpl_makeup, word_books: $$('.wb-row', e.target).map((r) => ({ name: $('.wb-name', r).value, days: $('.wb-days', r).value, unit: $('.wb-unit', r).value })), log_remind: { on: !!d.lr_on, after_min: d.lr_after, sms: !!d.lr_sms, start_date: d.lr_start }, tpl_log_remind: d.tpl_log_remind });
         state.academy = d.academy_name;
         toast('저장했어요');
         renderShell();
@@ -3714,6 +3925,8 @@
     payimport: { render: pagePayImport, owner: true },
     bills: { render: pageBills, owner: true },
     finance: { render: pageFinance, owner: true },
+    timetable: { render: pageTimetable, owner: true },
+    makeup: { render: pageMakeup, allow: () => !isManager() },
     books: { render: pageBooks },
     logs: { render: pageLogs },
     word: { render: pageWord },
