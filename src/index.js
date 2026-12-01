@@ -124,7 +124,7 @@ const publicUser = (u) => ({ id: u.id, login_id: u.login_id, name: u.name, role:
 
 const routes = [];
 // 감독이 쓸 수 없는 기능 (수업 일지·상담·피드백 작성·진도·이탈 신호·숙제 검사·요청 외)
-const MANAGER_BLOCK = [/^\/api\/makeups/, /^\/api\/sms-queue/, /^\/api\/classlog/, /^\/api\/logs/, /^\/api\/progress/, /^\/api\/consultations/, /^\/api\/feedback/, /^\/api\/risks/, /^\/api\/hwchecks/, /^\/api\/courses\/\d+\/(units|tracks|indiv|toc|log-fields|copy-setup)/];
+const MANAGER_BLOCK = [/^\/api\/online/, /^\/api\/reports/, /^\/api\/makeups/, /^\/api\/sms-queue/, /^\/api\/classlog/, /^\/api\/logs/, /^\/api\/progress/, /^\/api\/consultations/, /^\/api\/feedback/, /^\/api\/risks/, /^\/api\/hwchecks/, /^\/api\/courses\/\d+\/(units|tracks|indiv|toc|log-fields|copy-setup)/];
 function route(method, path, handler, opts = {}) {
   const keys = [];
   const re = new RegExp('^' + path.replace(/:(\w+)/g, (_, k) => (keys.push(k), '([^/]+)')) + '$');
@@ -496,6 +496,7 @@ route('GET', '/api/students/:id', async ({ db, user, params }) => {
   jobs.achieves = q.all(db, `SELECT l.date, l.course_id, c.name AS course_name, c.subject, l.teacher_id, u.name AS teacher_name, u.photo_v AS teacher_photo_v, n.achieve, n.hw, n.note, l.lessons, l.toc_lessons, n.progress, n.hw_items
     FROM class_log_notes n JOIN class_logs l ON l.id = n.log_id JOIN courses c ON c.id = l.course_id LEFT JOIN users u ON u.id = l.teacher_id
     WHERE n.student_id = ? AND (IFNULL(n.achieve, '') != '' OR IFNULL(n.hw, '') != '' OR IFNULL(n.note, '') != '' OR IFNULL(n.progress, '') != '') ORDER BY l.date DESC, l.id DESC LIMIT 1000`, id);
+  jobs.online = onlineOfStudent(db, id);
   jobs.makeups = q.all(db, `SELECT m.id, m.date, m.start_time, m.end_time, m.reason, m.content, m.class_note, m.status, m.course_id, c.name AS course_name, c.subject, m.teacher_id, u.name AS teacher_name, u.photo_v AS teacher_photo_v, ms.attend, ms.achieve, ms.note
     FROM makeup_students ms JOIN makeups m ON m.id = ms.makeup_id LEFT JOIN courses c ON c.id = m.course_id LEFT JOIN users u ON u.id = m.teacher_id
     WHERE ms.student_id = ? ORDER BY m.date DESC, m.start_time DESC LIMIT 300`, id);
@@ -548,7 +549,7 @@ route('GET', '/api/students/:id', async ({ db, user, params }) => {
   if (!view.parents) out.messages = out.messages.map((m) => ({ ...m, to_phone: maskPhone(m.to_phone) }));
   // 감독: 인적사항·연락처·출결·영단어 결과·재시험 일정만 (수업 일지·상담·성취도·숙제·교재·문자는 안 보여요)
   if (isManager(user)) {
-    for (const k of ['consultations', 'logs', 'achieves', 'feedbacks', 'flags', 'books', 'hw_checks', 'messages', 'makeups']) out[k] = [];
+    for (const k of ['consultations', 'logs', 'achieves', 'feedbacks', 'flags', 'books', 'hw_checks', 'messages', 'makeups', 'online']) out[k] = [];
     view.books = false;
     return { student, view, month, ...out, limited: true };
   }
@@ -752,7 +753,7 @@ route('DELETE', '/api/students/:id', async ({ db, params, body }) => {
   const del = (table) => db.prepare(`DELETE FROM ${table} WHERE student_id = ?`).bind(id);
   const stmts = [
     db.prepare('DELETE FROM class_log_notes WHERE student_id = ?').bind(id),
-    ...['enrollments', 'attendance', 'feedbacks', 'messages', 'consultations', 'risk_flags', 'student_discounts', 'student_subjects', 'bills', 'word_tests', 'payments', 'hw_checks', 'makeup_students'].map(del),
+    ...['enrollments', 'attendance', 'feedbacks', 'messages', 'consultations', 'risk_flags', 'student_discounts', 'student_subjects', 'bills', 'word_tests', 'payments', 'hw_checks', 'makeup_students', 'online_checks', 'monthly_reports'].map(del),
     db.prepare('UPDATE book_deliveries SET student_id = 0, memo = NULL WHERE student_id = ?').bind(id),
     db.prepare('DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE student_id = ?)').bind(id),
     db.prepare('DELETE FROM users WHERE student_id = ? AND role = ?').bind(id, 'student'),
@@ -1447,6 +1448,8 @@ async function runSmsQueue(env) {
     const res = msgs.length ? await sendMessages(env, db, settings, j.created_by, msgs) : [];
     n += res.filter((x) => x.status !== '실패').length;
     await q.run(db, `UPDATE sms_queue SET status = '발송', sent_at = datetime('now') WHERE id = ?`, j.id);
+    const rids = [...new Set(msgs.filter((m, i) => m.ref_type === 'report' && res[i] && res[i].status !== '실패').map((m) => m.ref_id))];
+    if (rids.length) await db.batch(rids.map((id) => db.prepare(`UPDATE monthly_reports SET status = '보냄', sent_at = datetime('now') WHERE id = ?`).bind(id)));
   }
   return { sent: n };
 }
@@ -1567,6 +1570,381 @@ route('DELETE', '/api/sms-queue/:id', async ({ db, user, params }) => {
   await q.run(db, `UPDATE sms_queue SET status = '취소' WHERE id = ?`, j.id);
   return { ok: true };
 });
+
+// ───────── 온라인 과제 (LEEDI) ─────────
+// LEEDI로 낸 과제를 건별로 ○(다 함) △(일부) ×(안 함) 체크해요. 학생 명부·새솔로그·월간 보고서에 나와요.
+const ONLINE_RE = /leedi|레디|리디/i;
+const OK3 = ['○', '△', '×'];
+function taskFor(t, sid) {
+  if (!t.student_ids) return true;
+  try { const a = JSON.parse(t.student_ids); return !Array.isArray(a) || a.includes(sid); } catch { return true; }
+}
+async function onlineCourses(db, user) {
+  const own = seesAll(user);
+  const list = await q.all(db, `SELECT c.id, c.name, c.subject, c.teacher_id, c.active, u.name AS teacher_name FROM courses c LEFT JOIN users u ON u.id = c.teacher_id
+    WHERE (c.active = 1 OR EXISTS (SELECT 1 FROM online_tasks t WHERE t.course_id = c.id)) ${own ? '' : 'AND c.teacher_id = ?'} ORDER BY c.active DESC, c.name`, ...(own ? [] : [user.id]));
+  const used = new Set((await q.all(db, 'SELECT DISTINCT course_id FROM online_tasks')).map((x) => x.course_id));
+  return list.filter((c) => ONLINE_RE.test(c.name) || used.has(c.id));
+}
+function monthRange(month) {
+  const [y, m] = month.split('-').map(Number);
+  const last = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  return { from: `${month}-01`, to: `${month}-${String(last).padStart(2, '0')}` };
+}
+const isMonth = (m) => /^\d{4}-(0[1-9]|1[0-2])$/.test(m || '');
+async function onlineTaskMust(db, user, id) {
+  const t = await q.first(db, 'SELECT * FROM online_tasks WHERE id = ?', id);
+  if (!t) fail(404, '과제를 찾을 수 없어요');
+  await mustSeeCourse(db, user, t.course_id);
+  return t;
+}
+function onlineFields(body, base = {}) {
+  const v = { ...base };
+  if ('title' in body) { v.title = clean(body.title); if (!v.title) fail(400, '과제 이름을 적어 주세요'); v.title = v.title.slice(0, 200); }
+  if ('assigned_date' in body) { if (!isDate(body.assigned_date)) fail(400, '과제 낸 날을 골라 주세요'); v.assigned_date = body.assigned_date; }
+  if ('due_date' in body) v.due_date = isDate(body.due_date) ? body.due_date : null;
+  if (v.due_date && v.assigned_date && v.due_date < v.assigned_date) fail(400, '마감일이 과제 낸 날보다 빨라요');
+  if ('memo' in body) v.memo = (clean(body.memo) || '').slice(0, 500) || null;
+  if ('student_ids' in body) { const a = Array.isArray(body.student_ids) ? [...new Set(body.student_ids.map(Number).filter((x) => x > 0))] : null; v.student_ids = a && a.length ? JSON.stringify(a) : null; }
+  return v;
+}
+async function onlineOpen(db, { courseIds = null, studentId = null }) {
+  // 마감이 지났는데 체크 안 했거나 △·×인 과제 (늦게 해 온 건 빼요)
+  const now = today();
+  const where = [];
+  const prm = [now, addDays(now, -60)];
+  if (courseIds) { if (!courseIds.length) return []; where.push(`t.course_id IN (${courseIds.map(() => '?').join(',')})`); prm.push(...courseIds); }
+  const tasks = await q.all(db, `SELECT t.*, c.name AS course_name FROM online_tasks t JOIN courses c ON c.id = t.course_id WHERE IFNULL(t.due_date, t.assigned_date) < ? AND t.assigned_date >= ? ${where.length ? 'AND ' + where.join(' AND ') : ''} ORDER BY t.due_date, t.id`, ...prm);
+  if (!tasks.length) return [];
+  const ids = tasks.map((t) => t.id);
+  const checks = await q.all(db, `SELECT * FROM online_checks WHERE task_id IN (${ids.map(() => '?').join(',')})`, ...ids);
+  const ck = new Map(checks.map((c) => [`${c.task_id}|${c.student_id}`, c]));
+  const cids = [...new Set(tasks.map((t) => t.course_id))];
+  const enr = await q.all(db, `SELECT e.course_id, s.id, s.name FROM enrollments e JOIN students s ON s.id = e.student_id WHERE s.status = '재원' AND e.course_id IN (${cids.map(() => '?').join(',')})${studentId ? ' AND s.id = ?' : ''}`, ...cids, ...(studentId ? [studentId] : []));
+  const out = [];
+  for (const t of tasks) for (const e of enr.filter((x) => x.course_id === t.course_id && taskFor(t, x.id))) {
+    const c = ck.get(`${t.id}|${e.id}`);
+    if (c && (c.status === '○' || c.done_late_at)) continue;
+    out.push({ task_id: t.id, title: t.title, course_id: t.course_id, course_name: t.course_name, assigned_date: t.assigned_date, due_date: t.due_date, student_id: e.id, student_name: e.name, status: c ? c.status : null });
+  }
+  return out;
+}
+
+route('GET', '/api/online', async ({ db, user, query }) => {
+  const courses = await onlineCourses(db, user);
+  const course = courses.find((c) => c.id === Number(query.course_id)) || courses[0] || null;
+  const month = isMonth(query.month) ? query.month : today().slice(0, 7);
+  if (!course) return { courses, course: null, month, students: [], tasks: [], checks: [], open: [] };
+  const { from, to } = monthRange(month);
+  const students = await q.all(db, `SELECT s.id, s.name, s.grade, s.school, s.photo_v FROM enrollments e JOIN students s ON s.id = e.student_id WHERE e.course_id = ? AND s.status = '재원' ORDER BY s.name`, course.id);
+  const tasks = await q.all(db, `SELECT t.*, u.name AS created_by_name FROM online_tasks t LEFT JOIN users u ON u.id = t.created_by WHERE t.course_id = ? AND t.assigned_date BETWEEN ? AND ? ORDER BY t.assigned_date, t.id`, course.id, from, to);
+  const checks = tasks.length ? await q.all(db, `SELECT * FROM online_checks WHERE task_id IN (${tasks.map(() => '?').join(',')})`, ...tasks.map((t) => t.id)) : [];
+  const open = await onlineOpen(db, { courseIds: [course.id] });
+  return { today: today(), courses, course, month, students, tasks: tasks.map((t) => ({ ...t, student_ids: t.student_ids ? JSON.parse(t.student_ids) : null })), checks, open };
+});
+route('POST', '/api/online/tasks', async ({ db, user, body }) => {
+  const c = await mustSeeCourse(db, user, Number(body.course_id));
+  const v = onlineFields({ assigned_date: today(), ...body });
+  if (!v.title) fail(400, '과제 이름을 적어 주세요');
+  const r = await q.run(db, 'INSERT INTO online_tasks (course_id, title, assigned_date, due_date, memo, student_ids, created_by) VALUES (?, ?, ?, ?, ?, ?, ?)', c.id, v.title, v.assigned_date, v.due_date || null, v.memo || null, v.student_ids || null, user.id);
+  return { ok: true, id: r.meta.last_row_id };
+});
+route('PUT', '/api/online/tasks/:id', async ({ db, user, body, params }) => {
+  const t = await onlineTaskMust(db, user, Number(params.id));
+  const v = onlineFields(body, t);
+  await q.run(db, 'UPDATE online_tasks SET title = ?, assigned_date = ?, due_date = ?, memo = ?, student_ids = ? WHERE id = ?', v.title, v.assigned_date, v.due_date || null, v.memo || null, v.student_ids || null, t.id);
+  return { ok: true };
+});
+route('DELETE', '/api/online/tasks/:id', async ({ db, user, params }) => {
+  const t = await onlineTaskMust(db, user, Number(params.id));
+  await db.batch([db.prepare('DELETE FROM online_checks WHERE task_id = ?').bind(t.id), db.prepare('DELETE FROM online_tasks WHERE id = ?').bind(t.id)]);
+  return { ok: true };
+});
+route('PUT', '/api/online/tasks/:id/checks', async ({ db, user, body, params }) => {
+  const t = await onlineTaskMust(db, user, Number(params.id));
+  const stmts = [];
+  for (const c of (Array.isArray(body.checks) ? body.checks : []).slice(0, 200)) {
+    const sid = Number(c.student_id);
+    if (!sid) continue;
+    if (!OK3.includes(c.status)) { stmts.push(db.prepare('DELETE FROM online_checks WHERE task_id = ? AND student_id = ?').bind(t.id, sid)); continue; }
+    const score = c.score === '' || c.score == null ? null : Math.max(0, Math.min(1000, Math.round(Number(c.score)) || 0));
+    stmts.push(db.prepare(`INSERT INTO online_checks (task_id, student_id, status, score, memo, checked_by) VALUES (?, ?, ?, ?, ?, ?)
+      ON CONFLICT (task_id, student_id) DO UPDATE SET status = excluded.status, score = excluded.score, memo = excluded.memo, checked_by = excluded.checked_by, checked_at = datetime('now'),
+        done_late_at = CASE WHEN excluded.status = '○' THEN NULL ELSE online_checks.done_late_at END`).bind(t.id, sid, c.status, score, (clean(c.memo) || '').slice(0, 300) || null, user.id));
+  }
+  if (stmts.length) await db.batch(stmts);
+  return { ok: true };
+});
+route('POST', '/api/online/late', async ({ db, user, body }) => {
+  const t = await onlineTaskMust(db, user, Number(body.task_id));
+  const sid = Number(body.student_id);
+  const undo = !!body.undo;
+  const c = await q.first(db, 'SELECT * FROM online_checks WHERE task_id = ? AND student_id = ?', t.id, sid);
+  if (undo) { if (c) await q.run(db, 'UPDATE online_checks SET done_late_at = NULL WHERE task_id = ? AND student_id = ?', t.id, sid); return { ok: true }; }
+  if (c) await q.run(db, `UPDATE online_checks SET done_late_at = datetime('now'), checked_by = ? WHERE task_id = ? AND student_id = ?`, user.id, t.id, sid);
+  else await q.run(db, `INSERT INTO online_checks (task_id, student_id, status, done_late_at, checked_by) VALUES (?, ?, '×', datetime('now'), ?)`, t.id, sid, user.id);
+  return { ok: true };
+});
+// 학생 한 명의 온라인 과제 기록
+async function onlineOfStudent(db, sid, from = null, to = null) {
+  const tasks = await q.all(db, `SELECT t.*, c.name AS course_name FROM online_tasks t JOIN courses c ON c.id = t.course_id
+    WHERE (t.course_id IN (SELECT course_id FROM enrollments WHERE student_id = ?) OR t.id IN (SELECT task_id FROM online_checks WHERE student_id = ?))
+    ${from ? 'AND t.assigned_date BETWEEN ? AND ?' : ''} ORDER BY t.assigned_date DESC, t.id DESC LIMIT 300`, sid, sid, ...(from ? [from, to] : []));
+  const mine = tasks.filter((t) => taskFor(t, sid));
+  if (!mine.length) return [];
+  const checks = await q.all(db, `SELECT * FROM online_checks WHERE student_id = ? AND task_id IN (${mine.map(() => '?').join(',')})`, sid, ...mine.map((t) => t.id));
+  const ck = new Map(checks.map((c) => [c.task_id, c]));
+  const now = today();
+  return mine.map((t) => { const c = ck.get(t.id); return { id: t.id, title: t.title, course_name: t.course_name, assigned_date: t.assigned_date, due_date: t.due_date, memo: t.memo, status: c ? c.status : null, score: c ? c.score : null, check_memo: c ? c.memo : null, done_late_at: c ? c.done_late_at : null, overdue: (t.due_date || t.assigned_date) < now }; });
+}
+
+// ───────── 월간 학습 보고서 (원장 전용) ─────────
+// 한 달 동안 쌓인 기록(출결·수업 성취도·숙제·단어시험·LEEDI·보강·피드백)을 모아 학부모님께 링크로 보내요.
+// 보고서 기간: 'YYYY-MM' 월간 · 'YYYY-S1' 1학기(3~8월) · 'YYYY-S2' 2학기(9~다음 해 2월) · 'YYYY-Y' 학년도(3월~다음 해 2월)
+function periodInfo(key) {
+  key = String(key || '');
+  if (isMonth(key)) { const r = monthRange(key); return { key, kind: 'month', ...r, label: `${Number(key.slice(5))}월`, long: `${key.slice(0, 4)}년 ${Number(key.slice(5))}월` }; }
+  let m = key.match(/^(\d{4})-S([12])$/);
+  if (m) { const y = Number(m[1]); return m[2] === '1' ? { key, kind: 'sem', from: `${y}-03-01`, to: `${y}-08-31`, label: `${y}년 1학기`, long: `${y}년 1학기 (3~8월)` } : { key, kind: 'sem', from: `${y}-09-01`, to: monthRange(`${y + 1}-02`).to, label: `${y}년 2학기`, long: `${y}년 2학기 (9월~${y + 1}년 2월)` }; }
+  m = key.match(/^(\d{4})-Y$/);
+  if (m) { const y = Number(m[1]); return { key, kind: 'year', from: `${y}-03-01`, to: monthRange(`${y + 1}-02`).to, label: `${y}학년도`, long: `${y}학년도 (${y}년 3월~${y + 1}년 2월)` }; }
+  return null;
+}
+const addMonth = (ym, n) => { const d = new Date(Date.UTC(Number(ym.slice(0, 4)), Number(ym.slice(5, 7)) - 1 + n, 1)); return d.toISOString().slice(0, 7); };
+const mustPeriod = (k) => periodInfo(k) || fail(400, '기간을 골라 주세요');
+const REPORT_SECTIONS = { subj: '과목별 한눈에', trend: '달마다 변화 (학기·학년)', att: '출결', class: '수업 · 성취도', notes: '선생님 수업 메모', hw: '숙제', word: '영단어 시험', online: 'LEEDI 과제', makeup: '보강 수업', feedback: '선생님 피드백' };
+const REPORT_DEFAULT = ['subj', 'trend', 'att', 'class', 'hw', 'word', 'online', 'makeup', 'feedback'];
+function reportSections(r) { try { const a = JSON.parse(r && r.sections); if (Array.isArray(a)) return a.filter((k) => k in REPORT_SECTIONS); } catch {} return REPORT_DEFAULT; }
+const pct = (a, b) => (b ? Math.round((a / b) * 100) : null);
+function lessonLine(l) {
+  const parts = [];
+  try { for (const x of JSON.parse(l.lessons || '[]')) parts.push([x.area, x.book, x.unit ? `UNIT ${x.unit}` : ''].filter(Boolean).join(' ')); } catch {}
+  try { for (const x of JSON.parse(l.toc_lessons || '[]')) parts.push([x.book, [x.big, x.mid, x.small].filter(Boolean).join(' › '), x.page].filter(Boolean).join(' ')); } catch {}
+  try { for (const x of JSON.parse(l.progress || '[]')) parts.push([x.book, x.memo].filter(Boolean).join(' ')); } catch {}
+  if (!parts.length && l.content) parts.push(String(l.content).split('\n')[0].slice(0, 80));
+  return parts.join(' / ');
+}
+async function reportData(db, sid, key) {
+  const P = mustPeriod(key);
+  const { from, to } = P;
+  const month = key;
+  const st = await q.first(db, 'SELECT id, name, school, grade FROM students WHERE id = ?', sid);
+  if (!st) fail(404, '학생을 찾을 수 없어요');
+  const att = await q.all(db, `SELECT a.date, a.status, c.name AS course_name, c.subject FROM attendance a JOIN courses c ON c.id = a.course_id WHERE a.student_id = ? AND a.date BETWEEN ? AND ? ORDER BY a.date`, sid, from, to);
+  const cls = await q.all(db, `SELECT l.date, l.course_id, c.name AS course_name, c.subject, u.name AS teacher_name, l.content, l.lessons, l.toc_lessons, n.progress, n.achieve, n.note, n.hw
+    FROM class_logs l JOIN courses c ON c.id = l.course_id LEFT JOIN users u ON u.id = l.teacher_id
+    LEFT JOIN class_log_notes n ON n.log_id = l.id AND n.student_id = ?
+    WHERE l.date BETWEEN ? AND ? AND IFNULL(l.draft, 0) = 0 AND l.course_id IN (SELECT course_id FROM enrollments WHERE student_id = ? UNION SELECT course_id FROM attendance WHERE student_id = ? AND date BETWEEN ? AND ?)
+    ORDER BY l.date`, sid, from, to, sid, sid, from, to);
+  // 결석한 날 수업은 성취도에서 빼요
+  const absent = new Set(att.filter((a) => a.status === '결석').map((a) => `${a.course_name}|${a.date}`));
+  const byCourse = new Map();
+  for (const l of cls) {
+    if (!byCourse.has(l.course_id)) byCourse.set(l.course_id, { course_name: l.course_name, subject: l.subject, teacher_name: l.teacher_name, classes: 0, ach: { 상: 0, 중: 0, 하: 0 }, lessons: [], notes: [] });
+    const b = byCourse.get(l.course_id);
+    if (absent.has(`${l.course_name}|${l.date}`)) continue;
+    b.classes++;
+    if (l.achieve) b.ach[l.achieve]++;
+    const line = lessonLine(l);
+    if (line) b.lessons.push({ date: l.date, text: line });
+    if (l.note) b.notes.push({ date: l.date, text: l.note, achieve: l.achieve });
+    if (l.teacher_name) b.teacher_name = l.teacher_name;
+  }
+  const hw = await q.all(db, `SELECT h.status, h.item_text, h.check_date, h.done_at, h.course_id, c.name AS course_name, c.subject FROM hw_checks h JOIN courses c ON c.id = h.course_id WHERE h.student_id = ? AND h.check_date BETWEEN ? AND ? ORDER BY h.check_date`, sid, from, to);
+  const words = await q.all(db, `SELECT date, book, range, score, total, passed, attempt FROM word_tests WHERE student_id = ? AND date BETWEEN ? AND ? ORDER BY date, attempt`, sid, from, to);
+  const online = await onlineOfStudent(db, sid, from, to);
+  const makeups = await q.all(db, `SELECT m.date, m.start_time, m.end_time, m.reason, m.content, m.status, c.name AS course_name, ms.attend, ms.achieve, ms.note FROM makeup_students ms JOIN makeups m ON m.id = ms.makeup_id LEFT JOIN courses c ON c.id = m.course_id WHERE ms.student_id = ? AND m.date BETWEEN ? AND ? ORDER BY m.date`, sid, from, to);
+  const feedbacks = await q.all(db, `SELECT f.content, f.sent_at, c.name AS course_name, c.subject, u.name AS teacher_name FROM feedbacks f JOIN courses c ON c.id = f.course_id LEFT JOIN users u ON u.id = f.teacher_id WHERE f.student_id = ? AND f.status = '발송완료' AND substr(f.sent_at, 1, 10) BETWEEN ? AND ? ORDER BY f.sent_at`, sid, from, to);
+  const cnt = (list, k, v) => list.filter((x) => x[k] === v).length;
+  const firsts = words.filter((w) => w.attempt <= 1);
+  const onlineDue = online.filter((t) => t.status || t.overdue);
+  // 과목별 한눈에 (전과목)
+  const subj = new Map();
+  const sOf = (k) => { if (!subj.has(k)) subj.set(k, { subject: k, courses: new Set(), teachers: new Set(), classes: 0, ach: { 상: 0, 중: 0, 하: 0 }, att: 0, attOk: 0, hw: 0, hwOk: 0 }); return subj.get(k); };
+  for (const b of byCourse.values()) { const x = sOf(b.subject || '기타'); x.courses.add(b.course_name); if (b.teacher_name) x.teachers.add(b.teacher_name); x.classes += b.classes; for (const k of ['상', '중', '하']) x.ach[k] += b.ach[k]; }
+  for (const a of att) { const x = sOf(a.subject || '기타'); x.courses.add(a.course_name); x.att++; if (a.status !== '결석') x.attOk++; }
+  for (const h of hw) { const x = sOf(h.subject || '기타'); x.hw++; if (h.status === '○') x.hwOk++; }
+  const subjects = [...subj.values()].map((x) => ({ subject: x.subject, courses: [...x.courses].join(', '), teachers: [...x.teachers].join(', '), classes: x.classes, ach: x.ach, att_rate: pct(x.attOk, x.att), hw_rate: pct(x.hwOk, x.hw), hw_total: x.hw }))
+    .sort((a, b) => ['국어', '영어', '수학'].indexOf(a.subject) - ['국어', '영어', '수학'].indexOf(b.subject));
+  // 달마다 변화 (학기·학년 보고서)
+  const trend = [];
+  if (P.kind !== 'month') {
+    const now = today();
+    for (let d = from.slice(0, 7); d <= to.slice(0, 7) && `${d}-01` <= now; d = addMonth(d, 1)) {
+      const inM = (x) => String(x || '').slice(0, 7) === d;
+      const a = att.filter((x) => inM(x.date)), hh = hw.filter((x) => inM(x.check_date)), ww = words.filter((x) => inM(x.date) && x.attempt <= 1), oo = online.filter((x) => inM(x.assigned_date) && (x.status || x.overdue));
+      const ach = { 상: 0, 중: 0, 하: 0 }; for (const l of cls) if (inM(l.date) && l.achieve) ach[l.achieve]++;
+      trend.push({ month: d, att_rate: pct(a.filter((x) => x.status !== '결석').length, a.length), att: a.length, hw_rate: pct(hh.filter((x) => x.status === '○').length, hh.length), word_rate: pct(ww.filter((x) => x.passed).length, ww.length), online_rate: pct(oo.filter((x) => x.status === '○').length, oo.length), ach });
+    }
+  }
+  return {
+    student: st, month, period: P, subjects, trend,
+    att: { list: att, 출석: cnt(att, 'status', '출석'), 지각: cnt(att, 'status', '지각'), 결석: cnt(att, 'status', '결석'), 조퇴: cnt(att, 'status', '조퇴'), total: att.length },
+    classes: [...byCourse.values()].map((b) => ({ ...b, lessons: b.lessons.slice(P.kind === 'month' ? -8 : -12), notes: b.notes.slice(P.kind === 'month' ? -10 : -15) })),
+    hw: { list: hw, ok: cnt(hw, 'status', '○'), part: cnt(hw, 'status', '△'), no: cnt(hw, 'status', '×'), late: hw.filter((x) => x.done_at).length, total: hw.length, rate: pct(cnt(hw, 'status', '○'), hw.length) },
+    word: { list: words, tests: firsts.length, first_pass: firsts.filter((w) => w.passed).length, first_rate: pct(firsts.filter((w) => w.passed).length, firsts.length), avg: firsts.length ? Math.round(firsts.reduce((a, w) => a + (w.total ? (w.score / w.total) * 100 : 0), 0) / firsts.length) : null, retests: words.length - firsts.length },
+    online: { list: online.slice().reverse(), total: online.length, ok: cnt(online, 'status', '○'), part: cnt(online, 'status', '△'), no: cnt(online, 'status', '×'), late: online.filter((t) => t.done_late_at).length, rate: pct(cnt(online, 'status', '○'), onlineDue.length) },
+    makeups, feedbacks,
+  };
+}
+async function reportRow(db, sid, month, user) {
+  let r = await q.first(db, 'SELECT * FROM monthly_reports WHERE student_id = ? AND month = ?', sid, month);
+  if (!r) {
+    await q.run(db, 'INSERT OR IGNORE INTO monthly_reports (student_id, month, token, sections, updated_by) VALUES (?, ?, ?, ?, ?)', sid, month, newToken().slice(0, 24), JSON.stringify(REPORT_DEFAULT), user ? user.id : null);
+    r = await q.first(db, 'SELECT * FROM monthly_reports WHERE student_id = ? AND month = ?', sid, month);
+  }
+  return r;
+}
+route('GET', '/api/reports', async ({ db, query }) => {
+  const P = periodInfo(query.period || query.month) || periodInfo(today().slice(0, 7));
+  const month = P.key;
+  const { from, to } = P;
+  const students = await q.all(db, `SELECT s.id, s.name, s.school, s.grade, (IFNULL(s.mother_phone, '') != '' OR IFNULL(s.father_phone, '') != '') AS has_parent,
+      (SELECT group_concat(c.name, ', ') FROM enrollments e JOIN courses c ON c.id = e.course_id WHERE e.student_id = s.id AND c.active = 1) AS courses,
+      (SELECT group_concat(DISTINCT e.course_id) FROM enrollments e WHERE e.student_id = s.id) AS course_ids
+    FROM students s WHERE s.status = '재원' ORDER BY s.name`);
+  const grp = async (sql, ...p) => { const m = new Map(); for (const r of await q.all(db, sql, ...p)) { if (!m.has(r.student_id)) m.set(r.student_id, {}); m.get(r.student_id)[r.k] = r.n; } return m; };
+  const att = await grp(`SELECT student_id, status AS k, COUNT(*) AS n FROM attendance WHERE date BETWEEN ? AND ? GROUP BY student_id, status`, from, to);
+  const ach = await grp(`SELECT n.student_id, n.achieve AS k, COUNT(*) AS n FROM class_log_notes n JOIN class_logs l ON l.id = n.log_id WHERE l.date BETWEEN ? AND ? AND n.achieve IS NOT NULL GROUP BY n.student_id, n.achieve`, from, to);
+  const hw = await grp(`SELECT student_id, status AS k, COUNT(*) AS n FROM hw_checks WHERE check_date BETWEEN ? AND ? GROUP BY student_id, status`, from, to);
+  const wd = await grp(`SELECT student_id, CASE WHEN passed = 1 THEN 'p' ELSE 'f' END AS k, COUNT(*) AS n FROM word_tests WHERE date BETWEEN ? AND ? AND attempt <= 1 GROUP BY student_id, k`, from, to);
+  const reps = new Map((await q.all(db, 'SELECT student_id, status, sent_at, updated_at, IFNULL(comment, \'\') != \'\' AS has_comment FROM monthly_reports WHERE month = ?', month)).map((r) => [r.student_id, r]));
+  // LEEDI
+  const tasks = await q.all(db, 'SELECT * FROM online_tasks WHERE assigned_date BETWEEN ? AND ?', from, to);
+  const ochk = tasks.length ? await q.all(db, `SELECT task_id, student_id, status FROM online_checks WHERE task_id IN (${tasks.map(() => '?').join(',')})`, ...tasks.map((t) => t.id)) : [];
+  const ock = new Map(ochk.map((c) => [`${c.task_id}|${c.student_id}`, c.status]));
+  const sumOk = (o, k) => (o && o[k]) || 0;
+  const rows = students.map((s) => {
+    const cids = String(s.course_ids || '').split(',').map(Number);
+    const my = tasks.filter((t) => cids.includes(t.course_id) && taskFor(t, s.id));
+    const okN = my.filter((t) => ock.get(`${t.id}|${s.id}`) === '○').length;
+    const a = att.get(s.id), h = hw.get(s.id), w = wd.get(s.id), c = ach.get(s.id);
+    const hwT = sumOk(h, '○') + sumOk(h, '△') + sumOk(h, '×');
+    const wT = sumOk(w, 'p') + sumOk(w, 'f');
+    return { id: s.id, name: s.name, school: s.school, grade: s.grade, courses: s.courses, has_parent: !!s.has_parent,
+      att: { 출석: sumOk(a, '출석'), 지각: sumOk(a, '지각'), 결석: sumOk(a, '결석') },
+      ach: { 상: sumOk(c, '상'), 중: sumOk(c, '중'), 하: sumOk(c, '하') },
+      hw_rate: pct(sumOk(h, '○'), hwT), hw_total: hwT, word_rate: pct(sumOk(w, 'p'), wT), word_total: wT, online_rate: my.length ? pct(okN, my.length) : null, online_total: my.length,
+      report: reps.get(s.id) || null };
+  });
+  const settings = await getSettings(db);
+  return { month, period: P, rows, sections: REPORT_SECTIONS, send_mode: settings.send_mode, tpl: settings.tpl_report, now: nowKST() };
+}, OWNER);
+route('GET', '/api/reports/:sid/:month', async ({ db, user, params, url }) => {
+  mustPeriod(params.month);
+  const sid = Number(params.sid);
+  const data = await reportData(db, sid, params.month);
+  const r = await reportRow(db, sid, params.month, user);
+  return { report: { ...r, sections: reportSections(r) }, data, sections: REPORT_SECTIONS, link: `${url.origin}/r/${r.token}` };
+}, OWNER);
+route('PUT', '/api/reports/:sid/:month', async ({ db, user, body, params }) => {
+  mustPeriod(params.month);
+  const r = await reportRow(db, Number(params.sid), params.month, user);
+  const secs = Array.isArray(body.sections) ? body.sections.filter((k) => k in REPORT_SECTIONS) : reportSections(r);
+  await q.run(db, `UPDATE monthly_reports SET comment = ?, sections = ?, updated_by = ?, updated_at = datetime('now'), status = CASE WHEN status = '보냄' THEN status ELSE '작성함' END WHERE id = ?`, (clean(body.comment) || '').slice(0, 3000) || null, JSON.stringify(secs), user.id, r.id);
+  return { ok: true };
+}, OWNER);
+route('POST', '/api/reports/send', async ({ env, db, user, body, url }) => {
+  const P = mustPeriod(body.period || body.month);
+  const month = P.key;
+  const ids = [...new Set((Array.isArray(body.student_ids) ? body.student_ids : []).map(Number).filter(Boolean))].slice(0, 300);
+  if (!ids.length) fail(400, '보낼 학생을 골라 주세요');
+  const later = body.send === 'later';
+  let at = null;
+  if (later) {
+    at = clean(body.send_at);
+    if (!/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(at || '')) fail(400, '문자 예약 시간을 골라 주세요');
+    const now = nowKST();
+    if (at <= `${now.date} ${now.time}`) fail(400, '예약 시간은 지금보다 뒤여야 해요');
+  }
+  const settings = await getSettings(db);
+  const mm = P.kind === 'month' ? String(Number(month.slice(5))) : '';
+  const msgs = [];
+  const repIds = [];
+  for (const sid of ids) {
+    const s = await q.first(db, `SELECT s.id, s.name, s.student_phone, ${PHONES} FROM students s WHERE s.id = ?`, sid);
+    if (!s) continue;
+    const r = await reportRow(db, sid, month, user);
+    repIds.push(r.id);
+    const tpl = P.kind === 'month' ? settings.tpl_report : String(settings.tpl_report).replace(/\{월\}월/g, '{기간}');
+    const text = fillTemplate(tpl, { 학원: settings.academy_name, 학생: s.name, 월: P.kind === 'month' ? mm : P.label, 기간: P.label, 링크: `${url.origin}/r/${r.token}` });
+    const base = { kind: '월간 보고서', text, ref_type: 'report', ref_id: r.id };
+    msgs.push(...messagesFor(s, base).filter((m) => m.to));
+    if (body.to === 'both' && s.student_phone) msgs.push({ ...base, student_id: s.id, to: s.student_phone });
+  }
+  if (!msgs.length) fail(400, '보낼 수 있는 번호가 없어요');
+  if (later) {
+    await q.run(db, `INSERT INTO sms_queue (send_at, msgs, ref_type, ref_id, created_by) VALUES (?, ?, 'report', NULL, ?)`, at, JSON.stringify(msgs), user.id);
+    await db.batch(repIds.map((id) => db.prepare(`UPDATE monthly_reports SET status = '예약', sent_at = ? WHERE id = ?`).bind(at, id)));
+    return { ok: true, mode: 'later', send_at: at, count: msgs.length, students: repIds.length };
+  }
+  const res = [];
+  for (let i = 0; i < msgs.length; i += 40) res.push(...(await sendMessages(env, db, settings, user.id, msgs.slice(i, i + 40))));
+  const okRep = new Set(msgs.filter((m, i) => res[i].status !== '실패').map((m) => m.ref_id));
+  if (okRep.size) await db.batch([...okRep].map((id) => db.prepare(`UPDATE monthly_reports SET status = '보냄', sent_at = datetime('now') WHERE id = ?`).bind(id)));
+  return { ok: true, mode: 'now', count: msgs.length, sent: res.filter((x) => x.status !== '실패').length, failed: res.filter((x) => x.status === '실패').length, students: okRep.size, send_mode: settings.send_mode };
+}, OWNER);
+
+// 학부모님이 보는 보고서 페이지 (/r/토큰)
+async function reportPage(db, token) {
+  const r = await q.first(db, 'SELECT * FROM monthly_reports WHERE token = ?', token);
+  const html = (t, b) => new Response(`<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>${t}</title>${REPORT_CSS}</head><body>${b}</body></html>`, { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'private, no-store', 'x-robots-tag': 'noindex' } });
+  if (!r) return new Response('보고서를 찾을 수 없어요', { status: 404, headers: { 'content-type': 'text/plain; charset=utf-8' } });
+  const settings = await getSettings(db);
+  const d = await reportData(db, r.student_id, r.month);
+  const on = new Set(reportSections(r));
+  const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const md = (x) => `${Number(x.slice(5, 7))}/${Number(x.slice(8, 10))}`;
+  const bar = (label, v, sub) => `<div class="bar"><div class="bl">${label}</div><div class="bt"><i style="width:${v == null ? 0 : v}%"></i></div><div class="bv">${v == null ? '-' : v + '%'}</div>${sub ? `<div class="bs">${sub}</div>` : ''}</div>`;
+  const mark = (v) => `<span class="mk m${v === '○' ? 'o' : v === '△' ? 'p' : v === '×' ? 'x' : 'n'}">${v || '–'}</span>`;
+  const P = d.period;
+  const parts = [];
+  parts.push(`<div class="head"><div class="ac">${esc(settings.academy_name)}</div><h1>${esc(d.student.name)} 학생 <span>${esc(P.label)} 학습 보고서</span></h1><div class="sub">${esc(P.long)} · ${esc([d.student.school, d.student.grade].filter(Boolean).join(' '))}</div></div>`);
+  // 한눈에
+  const tiles = [];
+  if (on.has('att') && d.att.total) tiles.push(`<div class="t"><b>${pct(d.att.출석 + d.att.지각, d.att.total)}%</b><span>출석률</span></div>`);
+  if (on.has('hw') && d.hw.total) tiles.push(`<div class="t"><b>${d.hw.rate == null ? '-' : d.hw.rate + '%'}</b><span>숙제 이행</span></div>`);
+  if (on.has('word') && d.word.tests) tiles.push(`<div class="t"><b>${d.word.first_rate}%</b><span>단어 한 번에 통과</span></div>`);
+  if (on.has('online') && d.online.total) tiles.push(`<div class="t"><b>${d.online.rate == null ? '-' : d.online.rate + '%'}</b><span>LEEDI 과제</span></div>`);
+  if (tiles.length) parts.push(`<div class="tiles">${tiles.join('')}</div>`);
+  if (r.comment) parts.push(`<div class="c note"><h2>💌 원장 코멘트</h2><p>${esc(r.comment).replace(/\n/g, '<br>')}</p></div>`);
+  if (on.has('subj') && d.subjects.length) parts.push(`<div class="c"><h2>📚 과목별 한눈에</h2><table><tr><th>과목</th><th>수업</th><th>출석</th><th>성취도 상·중·하</th><th>숙제</th></tr>${d.subjects.map((x) => `<tr><td><b>${esc(x.subject)}</b><br><small>${esc(x.courses)}${x.teachers ? ` · ${esc(x.teachers)} 선생님` : ''}</small></td><td>${x.classes}회</td><td>${x.att_rate == null ? '-' : x.att_rate + '%'}</td><td>${x.ach.상 + x.ach.중 + x.ach.하 ? `${x.ach.상} · ${x.ach.중} · ${x.ach.하}` : '-'}</td><td>${x.hw_rate == null ? '-' : x.hw_rate + '%'}</td></tr>`).join('')}</table></div>`);
+  const trendRows = d.trend.filter((t) => t.att || t.hw_rate != null || t.word_rate != null || t.online_rate != null || t.ach.상 + t.ach.중 + t.ach.하);
+  if (on.has('trend') && trendRows.length > 1) parts.push(`<div class="c"><h2>📈 달마다 변화</h2><table><tr><th>달</th><th>출석</th><th>숙제</th><th>단어</th><th>LEEDI</th><th>성취도 상·중·하</th></tr>${trendRows.map((t) => `<tr><td><b>${Number(t.month.slice(5))}월</b></td>${[t.att_rate, t.hw_rate, t.word_rate, t.online_rate].map((v) => `<td>${v == null ? '<small>-</small>' : `<div class="tb"><i style="width:${v}%"></i></div>${v}%`}</td>`).join('')}<td>${t.ach.상 + t.ach.중 + t.ach.하 ? `${t.ach.상} · ${t.ach.중} · ${t.ach.하}` : '<small>-</small>'}</td></tr>`).join('')}</table></div>`);
+  if (on.has('att')) parts.push(`<div class="c"><h2>📅 출결</h2><div class="row4"><div><b>${d.att.출석}</b>출석</div><div><b>${d.att.지각}</b>지각</div><div><b>${d.att.결석}</b>결석</div><div><b>${d.att.조퇴}</b>조퇴</div></div>${d.att.list.filter((a) => a.status !== '출석').length ? `<div class="small">${d.att.list.filter((a) => a.status !== '출석').map((a) => `${md(a.date)} ${esc(a.course_name)} ${a.status}`).join(' · ')}</div>` : ''}</div>`);
+  if (on.has('class') && d.classes.length) parts.push(`<div class="c"><h2>📘 수업 · 성취도</h2>${d.classes.map((c) => { const t = c.ach.상 + c.ach.중 + c.ach.하; return `<div class="crs"><div class="ch"><b>${esc(c.course_name)}</b><span>${esc(c.teacher_name || '')} 선생님 · 수업 ${c.classes}회</span></div>
+    ${t ? `<div class="ach"><span class="a1" style="flex:${c.ach.상 || 0.001}">상 ${c.ach.상}</span><span class="a2" style="flex:${c.ach.중 || 0.001}">중 ${c.ach.중}</span><span class="a3" style="flex:${c.ach.하 || 0.001}">하 ${c.ach.하}</span></div>` : ''}
+    ${c.lessons.length ? `<ul class="ls">${c.lessons.map((l) => `<li><em>${md(l.date)}</em> ${esc(l.text)}</li>`).join('')}</ul>` : ''}
+    ${on.has('notes') && c.notes.length ? `<div class="nt">${c.notes.map((n) => `<div><em>${md(n.date)}</em> ${esc(n.text)}</div>`).join('')}</div>` : ''}</div>`; }).join('')}</div>`);
+  if (on.has('hw') && d.hw.total) parts.push(`<div class="c"><h2>✏️ 숙제</h2>${bar('다 해 옴', d.hw.rate, `○ ${d.hw.ok} · △ ${d.hw.part} · × ${d.hw.no}${d.hw.late ? ` · 늦게 해 옴 ${d.hw.late}` : ''} (총 ${d.hw.total}건)`)}</div>`);
+  if (on.has('word') && d.word.list.length) parts.push(`<div class="c"><h2>🔤 영단어 시험</h2>${bar('한 번에 통과', d.word.first_rate, `시험 ${d.word.tests}번 · 평균 ${d.word.avg}점${d.word.retests ? ` · 재시험 ${d.word.retests}번` : ''}`)}
+    <table><tr><th>날짜</th><th>범위</th><th>점수</th><th></th></tr>${d.word.list.map((w) => `<tr><td>${md(w.date)}</td><td>${esc(w.book || '')} ${esc(w.range || '')}${w.attempt > 1 ? ' <small>(재시험)</small>' : ''}</td><td>${w.score}/${w.total}</td><td>${w.passed ? '<span class="ok">통과</span>' : '<span class="no">재시험</span>'}</td></tr>`).join('')}</table></div>`);
+  if (on.has('online') && d.online.total) parts.push(`<div class="c"><h2>💻 LEEDI 과제</h2>${bar('다 함', d.online.rate, `○ ${d.online.ok} · △ ${d.online.part} · × ${d.online.no}${d.online.late ? ` · 늦게 함 ${d.online.late}` : ''} (총 ${d.online.total}개)`)}
+    <table><tr><th>낸 날</th><th>과제</th><th>결과</th></tr>${d.online.list.map((t) => `<tr><td>${md(t.assigned_date)}</td><td>${esc(t.title)}${t.score != null ? ` <small>${t.score}점</small>` : ''}</td><td>${mark(t.status)}${t.done_late_at ? ' <small>늦게 함</small>' : ''}</td></tr>`).join('')}</table></div>`);
+  if (on.has('makeup') && d.makeups.length) parts.push(`<div class="c"><h2>🔁 보강 수업</h2>${d.makeups.map((x) => `<div class="mk2"><b>${md(x.date)} ${esc(x.start_time || '')}</b> ${esc(x.course_name || '')}${x.attend ? ` · ${esc(x.attend)}` : ''}<div class="small">사유: ${esc(x.reason || '')}${x.content ? `<br>내용: ${esc(x.content)}` : ''}</div></div>`).join('')}</div>`);
+  if (on.has('feedback') && d.feedbacks.length) parts.push(`<div class="c"><h2>📝 선생님 피드백</h2>${d.feedbacks.map((f) => `<div class="fb"><div class="small"><b>${esc(f.course_name)}</b> · ${esc(f.teacher_name || '')} 선생님</div><p>${esc(f.content).replace(/\n/g, '<br>')}</p></div>`).join('')}</div>`);
+  parts.push(`<div class="foot">${esc(settings.academy_name)} · 궁금한 점은 학원으로 연락 주세요<br><button onclick="print()">🖨️ 인쇄 · PDF로 저장</button></div>`);
+  return html(`${esc(d.student.name)} ${esc(P.label)} 학습 보고서`, `<div class="w">${parts.join('')}</div>`);
+}
+const REPORT_CSS = `<style>
+body{margin:0;font-family:Pretendard,-apple-system,'Apple SD Gothic Neo','Malgun Gothic',sans-serif;background:#f4f8ec;color:#1f330a;font-size:15px;line-height:1.5}
+.w{max-width:640px;margin:0 auto;padding:16px}.head{background:linear-gradient(135deg,#8dc63f,#b5dc72);border-radius:20px;padding:20px;color:#17300a;margin-bottom:12px}
+.ac{font-size:13px;font-weight:700;opacity:.8}h1{margin:4px 0;font-size:22px}h1 span{display:block;font-size:17px;font-weight:700}.sub{font-size:13px;opacity:.8}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:8px;margin-bottom:12px}.t{background:#fff;border-radius:14px;padding:12px;text-align:center;box-shadow:0 1px 6px rgba(0,0,0,.05)}.t b{display:block;font-size:24px;color:#4f8a10}.t span{font-size:12px;color:#667}
+.c{background:#fff;border-radius:16px;padding:16px;margin-bottom:12px;box-shadow:0 1px 8px rgba(0,0,0,.05)}h2{margin:0 0 10px;font-size:16px}
+.note{border:2px solid #cfe7a8;background:#fbfef6}.note p{margin:0;white-space:normal}
+.row4{display:grid;grid-template-columns:repeat(4,1fr);text-align:center;gap:6px}.row4 div{background:#f5f8f0;border-radius:10px;padding:8px 0;font-size:13px;color:#667}.row4 b{display:block;font-size:20px;color:#1f330a}
+.small{font-size:13px;color:#667;margin-top:6px}.crs{border-top:1px solid #eef1ea;padding:10px 0}.crs:first-of-type{border-top:0;padding-top:0}.ch{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}.ch span{font-size:13px;color:#667}
+.ach{display:flex;gap:2px;margin:8px 0;border-radius:8px;overflow:hidden;font-size:12px;font-weight:700;text-align:center}.ach span{padding:4px 0;min-width:44px}.a1{background:#8dc63f}.a2{background:#ffcf7a}.a3{background:#f7b0a8}
+.ls{margin:6px 0 0;padding-left:18px;font-size:14px}.ls em,.nt em{font-style:normal;color:#8a9a78;font-size:12px;margin-right:4px}.nt{background:#f8faf4;border-radius:10px;padding:8px 10px;margin-top:8px;font-size:14px}
+.bar{display:grid;grid-template-columns:86px 1fr 46px;gap:8px;align-items:center}.bl{font-size:13px;color:#667}.bt{height:12px;background:#eef1ea;border-radius:99px;overflow:hidden}.bt i{display:block;height:100%;background:#8dc63f;border-radius:99px}.bv{font-weight:800;text-align:right}.bs{grid-column:1/-1;font-size:12px;color:#8a9a78}
+table{width:100%;border-collapse:collapse;margin-top:10px;font-size:14px}th{text-align:left;font-size:12px;color:#8a9a78;font-weight:600;border-bottom:1px solid #eef1ea;padding:4px}td{padding:6px 4px;border-bottom:1px solid #f3f5f0}small{color:#8a9a78}
+.ok{color:#4f8a10;font-weight:700}.no{color:#c8443c;font-weight:700}.mk{display:inline-block;min-width:26px;text-align:center;border-radius:8px;font-weight:800}.mo{background:#dff0c6}.mp{background:#ffe7bd}.mx{background:#fbd9d4}.mn{background:#eee;color:#999}
+.mk2,.fb{border-top:1px solid #eef1ea;padding:8px 0}.mk2:first-of-type,.fb:first-of-type{border-top:0}.fb p{margin:4px 0 0}
+.tb{height:6px;background:#eef1ea;border-radius:99px;overflow:hidden;margin-bottom:2px}.tb i{display:block;height:100%;background:#8dc63f}
+.foot{text-align:center;color:#8a9a78;font-size:13px;margin:18px 0 30px}.foot button{margin-top:10px;border:1px solid #cfe7a8;background:#fff;border-radius:10px;padding:8px 14px;font-size:14px}
+@media print{body{background:#fff}.foot button{display:none}.c,.t{box-shadow:none;border:1px solid #e5e9df}.c{break-inside:avoid}}
+</style>`;
 
 // ───────── 요청사항 (원장 ↔ 선생님) ─────────
 const REQ_STATUS = ['미완료', '확인 중', '답변 중', '완료'];
@@ -1738,7 +2116,8 @@ route('GET', '/api/student/home', async ({ db, user }) => {
     ORDER BY CASE WHEN w.retest_at IS NULL THEN 1 ELSE 0 END, w.retest_at`, sid, addDays(today(), -60));
   const makeups = await q.all(db, `SELECT m.id, m.date, m.start_time, m.end_time, c.name AS course_name, u.name AS teacher_name FROM makeup_students ms JOIN makeups m ON m.id = ms.makeup_id LEFT JOIN courses c ON c.id = m.course_id LEFT JOIN users u ON u.id = m.teacher_id
     WHERE ms.student_id = ? AND m.status = '예정' AND m.date >= ? ORDER BY m.date, m.start_time`, sid, today());
-  return { today: today(), academy: settings.academy_name, student: st, late, current, retests, makeups };
+  const online = (await onlineOfStudent(db, sid, addDays(today(), -45), addDays(today(), 60))).filter((t) => !(t.status === '○' || t.done_late_at)).reverse();
+  return { today: today(), academy: settings.academy_name, student: st, late, current, retests, makeups, online };
 }, STUDENT);
 
 // ───────── 오늘 할 일 ─────────
@@ -2019,9 +2398,10 @@ route('GET', '/api/attendance', async ({ db, user, query }) => {
   const date = isDate(query.date) ? query.date : today();
   const rows = await q.all(
     db,
-    `SELECT s.id AS student_id, s.name, s.school, s.grade, s.photo_v, ${PHONES}, a.status, a.memo, a.notified_status
+    `SELECT s.id AS student_id, s.name, s.school, s.grade, s.photo_v, ${PHONES}, a.status, a.memo, a.notified_status, a.auto_from, af.name AS auto_from_name, af.start_time AS auto_from_start, af.times AS auto_from_times
      FROM enrollments e JOIN students s ON s.id = e.student_id
      LEFT JOIN attendance a ON a.course_id = e.course_id AND a.student_id = s.id AND a.date = ?
+     LEFT JOIN courses af ON af.id = a.auto_from
      WHERE e.course_id = ? AND s.status = '재원'
      ORDER BY s.name`,
     date,
@@ -2029,10 +2409,39 @@ route('GET', '/api/attendance', async ({ db, user, query }) => {
   );
   for (const r of rows) {
     r.has_phone = recipients(r).length > 0;
+    if (r.auto_from) r.auto_from_start = timeOn({ times: r.auto_from_times, start_time: r.auto_from_start }, weekdayOf(date)).start;
+    delete r.auto_from_times;
     delete r.father_phone, delete r.mother_phone, delete r.sms_target;
   }
   return { course, date, rows };
 });
+
+// 같은 날 앞 수업(예: 3시 수학)에 출석·지각으로 체크하면, 그 학생의 뒤 수업(4시 영어)에 '출석'이 자동으로 들어가요.
+// 자동으로 들어간 출석은 알림을 보낸 걸로 쳐서, 뒤 수업 알림은 앞 수업에 안 온 학생에게만 가요.
+// 앞 수업을 결석으로 바꾸면 자동으로 넣었던 출석은 지워요 (뒤 수업 선생님이 고친 기록은 그대로).
+async function linkLaterAttendance(db, user, course, date, records) {
+  const wd = weekdayOf(date);
+  const myStart = timeOn(course, wd).start;
+  if (!myStart) return [];
+  const came = records.filter((r) => r.status === '출석' || r.status === '지각').map((r) => Number(r.student_id));
+  const gone = records.filter((r) => r.status === '결석').map((r) => Number(r.student_id));
+  const stmts = [];
+  if (gone.length) stmts.push(db.prepare(`DELETE FROM attendance WHERE date = ? AND auto_from = ? AND student_id IN (${gone.map(() => '?').join(',')})`).bind(date, course.id, ...gone));
+  const out = [];
+  if (came.length) {
+    const later = await q.all(db, `SELECT c.*, e.student_id FROM enrollments e JOIN courses c ON c.id = e.course_id
+      WHERE c.active = 1 AND c.id != ? AND instr(',' || IFNULL(c.days, '') || ',', ',' || ? || ',') > 0 AND e.student_id IN (${came.map(() => '?').join(',')})`, course.id, wd, ...came);
+    const have = new Set((await q.all(db, `SELECT course_id, student_id FROM attendance WHERE date = ? AND student_id IN (${came.map(() => '?').join(',')})`, date, ...came)).map((x) => `${x.course_id}|${x.student_id}`));
+    for (const c of later) {
+      const st = timeOn(c, wd).start;
+      if (!st || st <= myStart || have.has(`${c.id}|${c.student_id}`)) continue;
+      stmts.push(db.prepare(`INSERT OR IGNORE INTO attendance (course_id, student_id, date, status, memo, checked_by, notified_status, auto_from, updated_at) VALUES (?, ?, ?, '출석', NULL, ?, '출석', ?, datetime('now'))`).bind(c.id, c.student_id, date, user.id, course.id));
+      out.push({ student_id: c.student_id, course_id: c.id, course_name: c.name, start: st });
+    }
+  }
+  if (stmts.length) await db.batch(stmts);
+  return out;
+}
 
 route('POST', '/api/attendance', async ({ db, env, user, body }) => {
   const course = await mustSeeCourse(db, user, Number(body.course_id));
@@ -2055,7 +2464,8 @@ route('POST', '/api/attendance', async ({ db, env, user, body }) => {
       db
         .prepare(
           `INSERT INTO attendance (course_id, student_id, date, status, memo, checked_by, updated_at) VALUES (?, ?, ?, ?, ?, ?, datetime('now'))
-           ON CONFLICT (course_id, student_id, date) DO UPDATE SET status = excluded.status, memo = excluded.memo, checked_by = excluded.checked_by, updated_at = excluded.updated_at`
+           ON CONFLICT (course_id, student_id, date) DO UPDATE SET status = excluded.status, memo = excluded.memo, checked_by = excluded.checked_by, updated_at = excluded.updated_at,
+             auto_from = CASE WHEN attendance.status = excluded.status AND IFNULL(attendance.memo, '') = IFNULL(excluded.memo, '') THEN attendance.auto_from ELSE NULL END`
         )
         .bind(course.id, sid, date, r.status, memo, user.id)
     );
@@ -2082,9 +2492,11 @@ route('POST', '/api/attendance', async ({ db, env, user, body }) => {
   const okIds = [...new Set(toNotify.filter((m, i) => results[i].status !== '실패').map((m) => m.student_id))];
   const marks = okIds.map((sid) => db.prepare('UPDATE attendance SET notified_status = status WHERE course_id = ? AND student_id = ? AND date = ?').bind(course.id, sid, date));
   if (marks.length) await db.batch(marks);
+  const linked = await linkLaterAttendance(db, user, course, date, records);
   return {
     ok: true,
     saved: stmts.length,
+    linked,
     messages: toNotify.map((m, i) => ({ student_id: m.student_id, text: m.text, to: seesAll(user) ? m.to : maskPhone(m.to), ...results[i] })),
   };
 });
@@ -2547,6 +2959,8 @@ route('DELETE', '/api/courses/:id', async ({ db, body, params }) => {
     ...['class_logs', 'enrollments', 'attendance', 'feedbacks', 'course_units', 'log_reminders', 'hw_checks'].map((t) => db.prepare(`DELETE FROM ${t} WHERE course_id = ?`).bind(id)),
     db.prepare('UPDATE word_tests SET course_id = NULL WHERE course_id = ?').bind(id),
     db.prepare('UPDATE makeups SET course_id = NULL WHERE course_id = ?').bind(id),
+    db.prepare('DELETE FROM online_checks WHERE task_id IN (SELECT id FROM online_tasks WHERE course_id = ?)').bind(id),
+    db.prepare('DELETE FROM online_tasks WHERE course_id = ?').bind(id),
     db.prepare('DELETE FROM courses WHERE id = ?').bind(id),
   ]);
   return { ok: true };
@@ -3627,6 +4041,7 @@ route('GET', '/api/dashboard', async ({ db, user }) => {
     },
     risks: risks.slice(0, 5),
     course_count: user.role === 'owner' ? await courseCounts(db, settings) : null,
+    online_open: isManager(user) ? 0 : await (async () => { const cs = await onlineCourses(db, user); return cs.length ? (await onlineOpen(db, { courseIds: cs.map((c) => c.id) })).length : 0; })(),
     makeups: isManager(user) ? null : await (async () => {
       const own = user.role === 'owner', now = nowKST();
       const sc = own ? '' : 'AND (m.teacher_id = ? OR m.created_by = ?)';
@@ -3664,6 +4079,7 @@ route('PUT', '/api/settings', async ({ db, env, body }) => {
   if ('tpl_word' in body) set.push(['tpl_word', need(body.tpl_word, '단어시험 문자 문구')]);
   if ('tpl_word_retest' in body) set.push(['tpl_word_retest', need(body.tpl_word_retest, '재시험 안내 문자 문구')]);
   if ('tpl_makeup' in body) set.push(['tpl_makeup', need(body.tpl_makeup, '보강 안내 문자 문구')]);
+  if ('tpl_report' in body) set.push(['tpl_report', need(body.tpl_report, '월간 보고서 문자 문구')]);
   if ('discount_items' in body) {
     const items = (body.discount_items || [])
       .map((x, i) => ({ id: clean(x.id) && !/^x/.test(clean(x.id)) ? clean(x.id) : `d${Date.now().toString(36)}${i}`, name: clean(x.name), amount: money(x.amount) }))
@@ -3704,6 +4120,11 @@ export default {
   },
   async fetch(request, env) {
     const url = new URL(request.url);
+    const rm = url.pathname.match(/^\/r\/([a-f0-9]{24})$/);
+    if (rm && env.DB) {
+      await ensureSchema(env.DB);
+      return reportPage(env.DB, rm[1]);
+    }
     const wm = url.pathname.match(/^\/w\/([a-f0-9]{24})(\/photo)?$/);
     if (wm && env.DB) {
       await ensureSchema(env.DB);

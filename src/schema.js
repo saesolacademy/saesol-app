@@ -444,6 +444,41 @@ export const SCHEMA = [
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     sent_at TEXT
   )`,
+  `CREATE TABLE IF NOT EXISTS online_tasks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    course_id INTEGER NOT NULL,
+    title TEXT NOT NULL,
+    assigned_date TEXT NOT NULL,
+    due_date TEXT,
+    memo TEXT,
+    student_ids TEXT,
+    created_by INTEGER,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  )`,
+  `CREATE TABLE IF NOT EXISTS online_checks (
+    task_id INTEGER NOT NULL,
+    student_id INTEGER NOT NULL,
+    status TEXT NOT NULL,
+    score INTEGER,
+    memo TEXT,
+    checked_at TEXT NOT NULL DEFAULT (datetime('now')),
+    checked_by INTEGER,
+    done_late_at TEXT,
+    PRIMARY KEY (task_id, student_id)
+  )`,
+  `CREATE TABLE IF NOT EXISTS monthly_reports (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    student_id INTEGER NOT NULL,
+    month TEXT NOT NULL,
+    comment TEXT,
+    sections TEXT,
+    token TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT '작성중',
+    sent_at TEXT,
+    updated_by INTEGER,
+    updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE (student_id, month)
+  )`,
   `CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY,
     value TEXT
@@ -473,6 +508,9 @@ export const SCHEMA = [
   `CREATE INDEX IF NOT EXISTS idx_makeup_date ON makeups (date)`,
   `CREATE INDEX IF NOT EXISTS idx_makeup_stu ON makeup_students (student_id)`,
   `CREATE INDEX IF NOT EXISTS idx_smsq ON sms_queue (status, send_at)`,
+  `CREATE INDEX IF NOT EXISTS idx_otask ON online_tasks (course_id, assigned_date)`,
+  `CREATE INDEX IF NOT EXISTS idx_ocheck_stu ON online_checks (student_id)`,
+  `CREATE INDEX IF NOT EXISTS idx_report_tok ON monthly_reports (token)`,
 ];
 
 export const DEFAULT_SETTINGS = {
@@ -511,6 +549,7 @@ export const DEFAULT_SETTINGS = {
   ]),
   tpl_word: '[{학원}] {학생} 단어시험 {차수}\n{교재} {범위}\n점수 {점수} ({결과})\n\n시험지 보기: {링크}',
   tpl_makeup: '[{학원}] {학생} 학생 보강 수업 안내\n📅 {일시}\n📚 {반} ({선생님} 선생님)\n사유: {사유}\n늦지 않게 와 주세요!',
+  tpl_report: '[{학원}] {학생} 학생 {기간} 학습 보고서를 보내 드려요.\n그동안의 출결·수업·숙제·단어시험 기록과 원장 코멘트를 담았어요.\n\n{링크}',
   tpl_word_retest: '[{학원}] {학생} 영어 단어 재시험 안내\n{일시}\n범위: {교재} {범위}{메모}\n꼭 준비해서 와 주세요!',
   bank_account: '',
   bank_account_book: '',
@@ -562,6 +601,7 @@ const MIGRATIONS = [
   'ALTER TABLE word_tests ADD COLUMN retest_at TEXT',
   'ALTER TABLE word_tests ADD COLUMN retest_memo TEXT',
   'ALTER TABLE word_tests ADD COLUMN retest_by INTEGER',
+  'ALTER TABLE attendance ADD COLUMN auto_from INTEGER',
   'ALTER TABLE users ADD COLUMN photo TEXT',
   'ALTER TABLE users ADD COLUMN photo_v INTEGER',
   'ALTER TABLE users ADD COLUMN staff_role TEXT',

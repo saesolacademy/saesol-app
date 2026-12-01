@@ -69,7 +69,7 @@
     const rPast = d.retests.filter((r) => r.retest_at && r.retest_at.slice(0, 10) < today);
     const rNext = d.retests.filter((r) => r.retest_at && r.retest_at.slice(0, 10) > today);
     const rNone = d.retests.filter((r) => !r.retest_at);
-    const todo = d.late.length + d.current.reduce((a, c) => a + c.items.length, 0);
+    const todo = d.late.length + d.current.reduce((a, c) => a + c.items.length, 0) + (d.online || []).length;
     const retestRow = (r, cls) => `<div class="s-item ${cls || ''}"><div class="s-main"><b>${h(r.book || '영단어')} ${h(r.range || '')}</b><div class="small muted">${h(r.course_name || '')} · 지난 점수 ${r.score}/${r.total}${r.retest_memo ? ` · ${h(r.retest_memo)}` : ''}</div></div>
       <div class="s-when">${r.retest_at ? h(rt(r.retest_at)) : '날짜 정하는 중'}</div></div>`;
     app.innerHTML = `<div class="study-wrap">
@@ -83,6 +83,8 @@
       ${rToday.length ? `<div class="card s-alert">🔔 <b>오늘 재시험 ${rToday.length}개</b>${rToday.map((r) => `<div class="small">${h(rt(r.retest_at).replace(/^.*\) /, ''))} · ${h(r.book || '')} ${h(r.range || '')}</div>`).join('')}</div>` : ''}
 
       ${(d.makeups || []).length ? `<div class="card"><h2>🔁 보강 수업</h2>${d.makeups.map((m) => `<div class="s-item ${m.date === today ? 'warn' : ''}"><div class="s-main"><b>${h(m.course_name || '보강')}</b><div class="small muted">${h(m.teacher_name || '')} 선생님</div></div><div class="s-when">${m.date === today ? '오늘' : pd(m.date)} ${h(m.start_time || '')}${m.end_time ? `~${h(m.end_time)}` : ''}</div></div>`).join('')}</div>` : ''}
+
+      ${(d.online || []).length ? `<div class="card"><h2>💻 LEEDI 과제 <span class="${d.online.some((t) => t.overdue) ? 'red-t' : ''}">${d.online.length}</span></h2>${d.online.map((t) => `<div class="s-item ${t.overdue ? 'bad' : ''}"><div class="s-main"><b>${h(t.title)}</b><div class="small muted">${pd(t.assigned_date)} 과제${t.status === '△' ? ' · 조금 덜 했어요' : t.status === '×' ? ' · 아직 안 했어요' : ''}</div></div><div class="s-when">${t.due_date ? `${t.overdue ? '마감 지남 ' : '마감 '}${pd(t.due_date)}` : ''}</div></div>`).join('')}</div>` : ''}
 
       <div class="card"><h2>📕 밀린 숙제 <span class="${d.late.length ? 'red-t' : ''}">${d.late.length}</span></h2>
         ${d.late.map((x) => `<div class="s-item bad"><div class="s-main"><b>${h(x.item_text || '숙제')}</b><div class="small muted">${h(x.course_name)} · ${pd(x.src_date)} 숙제</div></div><span class="chip ${x.status === '×' ? 'red' : 'orange'}">${x.status === '×' ? '안 함' : '덜 함'}</span></div>`).join('') || '<div class="s-empty">밀린 숙제가 없어요 👏</div>'}
