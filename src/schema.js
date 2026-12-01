@@ -479,6 +479,28 @@ export const SCHEMA = [
     updated_at TEXT NOT NULL DEFAULT (datetime('now')),
     UNIQUE (student_id, month)
   )`,
+  `CREATE TABLE IF NOT EXISTS riy_books (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    series TEXT NOT NULL DEFAULT 'Read It Yourself',
+    level INTEGER NOT NULL,
+    title TEXT NOT NULL,
+    anim_url TEXT,
+    audio_url TEXT,
+    vocab_url TEXT,
+    seq INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  )`,
+  `CREATE TABLE IF NOT EXISTS recordings (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    task_id INTEGER NOT NULL,
+    student_id INTEGER NOT NULL,
+    r2_key TEXT NOT NULL,
+    mime TEXT,
+    size INTEGER,
+    seconds INTEGER,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    deleted_at TEXT
+  )`,
   `CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY,
     value TEXT
@@ -511,6 +533,8 @@ export const SCHEMA = [
   `CREATE INDEX IF NOT EXISTS idx_otask ON online_tasks (course_id, assigned_date)`,
   `CREATE INDEX IF NOT EXISTS idx_ocheck_stu ON online_checks (student_id)`,
   `CREATE INDEX IF NOT EXISTS idx_report_tok ON monthly_reports (token)`,
+  `CREATE INDEX IF NOT EXISTS idx_rec_task ON recordings (task_id, student_id)`,
+  `CREATE INDEX IF NOT EXISTS idx_riy_level ON riy_books (level, seq)`,
 ];
 
 export const DEFAULT_SETTINGS = {
@@ -602,6 +626,7 @@ const MIGRATIONS = [
   'ALTER TABLE word_tests ADD COLUMN retest_memo TEXT',
   'ALTER TABLE word_tests ADD COLUMN retest_by INTEGER',
   'ALTER TABLE attendance ADD COLUMN auto_from INTEGER',
+  'ALTER TABLE online_tasks ADD COLUMN riy_book_id INTEGER',
   'ALTER TABLE users ADD COLUMN photo TEXT',
   'ALTER TABLE users ADD COLUMN photo_v INTEGER',
   'ALTER TABLE users ADD COLUMN staff_role TEXT',

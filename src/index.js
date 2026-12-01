@@ -124,7 +124,7 @@ const publicUser = (u) => ({ id: u.id, login_id: u.login_id, name: u.name, role:
 
 const routes = [];
 // 감독이 쓸 수 없는 기능 (수업 일지·상담·피드백 작성·진도·이탈 신호·숙제 검사·요청 외)
-const MANAGER_BLOCK = [/^\/api\/online/, /^\/api\/reports/, /^\/api\/makeups/, /^\/api\/sms-queue/, /^\/api\/classlog/, /^\/api\/logs/, /^\/api\/progress/, /^\/api\/consultations/, /^\/api\/feedback/, /^\/api\/risks/, /^\/api\/hwchecks/, /^\/api\/courses\/\d+\/(units|tracks|indiv|toc|log-fields|copy-setup)/];
+const MANAGER_BLOCK = [/^\/api\/riy/, /^\/api\/recordings/, /^\/api\/online/, /^\/api\/reports/, /^\/api\/makeups/, /^\/api\/sms-queue/, /^\/api\/classlog/, /^\/api\/logs/, /^\/api\/progress/, /^\/api\/consultations/, /^\/api\/feedback/, /^\/api\/risks/, /^\/api\/hwchecks/, /^\/api\/courses\/\d+\/(units|tracks|indiv|toc|log-fields|copy-setup)/];
 function route(method, path, handler, opts = {}) {
   const keys = [];
   const re = new RegExp('^' + path.replace(/:(\w+)/g, (_, k) => (keys.push(k), '([^/]+)')) + '$');
@@ -753,7 +753,7 @@ route('DELETE', '/api/students/:id', async ({ db, params, body }) => {
   const del = (table) => db.prepare(`DELETE FROM ${table} WHERE student_id = ?`).bind(id);
   const stmts = [
     db.prepare('DELETE FROM class_log_notes WHERE student_id = ?').bind(id),
-    ...['enrollments', 'attendance', 'feedbacks', 'messages', 'consultations', 'risk_flags', 'student_discounts', 'student_subjects', 'bills', 'word_tests', 'payments', 'hw_checks', 'makeup_students', 'online_checks', 'monthly_reports'].map(del),
+    ...['enrollments', 'attendance', 'feedbacks', 'messages', 'consultations', 'risk_flags', 'student_discounts', 'student_subjects', 'bills', 'word_tests', 'payments', 'hw_checks', 'makeup_students', 'online_checks', 'monthly_reports', 'recordings'].map(del),
     db.prepare('UPDATE book_deliveries SET student_id = 0, memo = NULL WHERE student_id = ?').bind(id),
     db.prepare('DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE student_id = ?)').bind(id),
     db.prepare('DELETE FROM users WHERE student_id = ? AND role = ?').bind(id, 'student'),
@@ -1376,10 +1376,11 @@ async function mkMust(db, user, id) {
   if (user.role !== 'owner' && m.teacher_id !== user.id && m.created_by !== user.id) fail(403, '내가 맡은 보강 수업이 아니에요');
   return m;
 }
-async function mkMessages(db, settings, m, who) {
+async function mkMessages(db, settings, m, who, sids = null) {
   const c = m.course_id ? await q.first(db, 'SELECT name FROM courses WHERE id = ?', m.course_id) : null;
   const t = m.teacher_id ? await q.first(db, 'SELECT name FROM users WHERE id = ?', m.teacher_id) : null;
-  const stus = await q.all(db, `SELECT s.* FROM makeup_students ms JOIN students s ON s.id = ms.student_id WHERE ms.makeup_id = ? ORDER BY s.name`, m.id);
+  const stus = sids ? (sids.length ? await q.all(db, `SELECT s.* FROM students s WHERE s.id IN (${sids.map(() => '?').join(',')}) ORDER BY s.name`, ...sids) : [])
+    : await q.all(db, `SELECT s.* FROM makeup_students ms JOIN students s ON s.id = ms.student_id WHERE ms.makeup_id = ? ORDER BY s.name`, m.id);
   const msgs = [];
   const base = { 학원: settings.academy_name, 일시: mkWhen(m), 반: c ? c.name : '보강', 선생님: t ? t.name : '', 사유: m.reason || '' };
   for (const st of stus) {
@@ -1502,6 +1503,13 @@ route('POST', '/api/makeups', async ({ env, db, user, body }) => {
   if (courseId) { const c = await mustSeeCourse(db, user, courseId); if (user.role === 'owner') teacherId = Number(body.teacher_id) || c.teacher_id || user.id; }
   else if (user.role === 'owner' && Number(body.teacher_id)) teacherId = Number(body.teacher_id);
   for (const sid of (Array.isArray(body.student_ids) ? body.student_ids : [])) await mustSeeStudent(db, user, Number(sid));
+  if (body.dry_run) {
+    const n = body.notify || {};
+    if (!n.owner && !n.student && !n.parent) return { dry_run: true, messages: [] };
+    const settings = await getSettings(db);
+    const { msgs } = await mkMessages(db, settings, { id: 0, course_id: courseId, teacher_id: teacherId, date: f.date, start_time: f.start, end_time: f.end, reason: f.reason }, { owner: !!n.owner, student: !!n.student, parent: !!n.parent }, body.student_ids.map(Number));
+    return smsPreview(db, user, settings, msgs);
+  }
   const r = await q.run(db, `INSERT INTO makeups (course_id, teacher_id, date, start_time, end_time, reason, created_by) VALUES (?, ?, ?, ?, ?, ?, ?)`, courseId, teacherId, f.date, f.start, f.end, f.reason, user.id);
   const id = r.meta.last_row_id;
   try { await mkSaveStudents(db, user, id, body.student_ids); } catch (e) { await q.run(db, 'DELETE FROM makeups WHERE id = ?', id); throw e; }
@@ -1521,6 +1529,12 @@ route('PUT', '/api/makeups/:id', async ({ db, user, body, params }) => {
 route('POST', '/api/makeups/:id/notify', async ({ env, db, user, body, params }) => {
   const m = await mkMust(db, user, Number(params.id));
   mkCheckSchedule(body, { date: m.date, start: m.start_time || '23:59' });
+  if (body.dry_run) {
+    const n = body.notify || {};
+    const settings = await getSettings(db);
+    const { msgs } = await mkMessages(db, settings, m, { owner: !!n.owner, student: !!n.student, parent: !!n.parent });
+    return smsPreview(db, user, settings, msgs);
+  }
   return { ok: true, sms: await mkSend(env, db, user, await getSettings(db), m, body) };
 });
 
@@ -1572,7 +1586,7 @@ route('DELETE', '/api/sms-queue/:id', async ({ db, user, params }) => {
 });
 
 // ───────── 온라인 과제 (LEEDI) ─────────
-// LEEDI로 낸 과제를 건별로 ○(다 함) △(일부) ×(안 함) 체크해요. 학생 명부·새솔로그·월간 보고서에 나와요.
+// LEEDI로 낸 과제를 건별로 ○(다 함) △(일부) ×(안 함) 체크해요. 학생 명부·새솔 노트·월간 보고서에 나와요.
 const ONLINE_RE = /leedi|레디|리디/i;
 const OK3 = ['○', '△', '×'];
 function taskFor(t, sid) {
@@ -1600,6 +1614,7 @@ async function onlineTaskMust(db, user, id) {
 }
 function onlineFields(body, base = {}) {
   const v = { ...base };
+  if ('riy_book_id' in body) v.riy_book_id = Number(body.riy_book_id) || null;
   if ('title' in body) { v.title = clean(body.title); if (!v.title) fail(400, '과제 이름을 적어 주세요'); v.title = v.title.slice(0, 200); }
   if ('assigned_date' in body) { if (!isDate(body.assigned_date)) fail(400, '과제 낸 날을 골라 주세요'); v.assigned_date = body.assigned_date; }
   if ('due_date' in body) v.due_date = isDate(body.due_date) ? body.due_date : null;
@@ -1630,7 +1645,7 @@ async function onlineOpen(db, { courseIds = null, studentId = null }) {
   return out;
 }
 
-route('GET', '/api/online', async ({ db, user, query }) => {
+route('GET', '/api/online', async ({ env, db, user, query }) => {
   const courses = await onlineCourses(db, user);
   const course = courses.find((c) => c.id === Number(query.course_id)) || courses[0] || null;
   const month = isMonth(query.month) ? query.month : today().slice(0, 7);
@@ -1640,24 +1655,30 @@ route('GET', '/api/online', async ({ db, user, query }) => {
   const tasks = await q.all(db, `SELECT t.*, u.name AS created_by_name FROM online_tasks t LEFT JOIN users u ON u.id = t.created_by WHERE t.course_id = ? AND t.assigned_date BETWEEN ? AND ? ORDER BY t.assigned_date, t.id`, course.id, from, to);
   const checks = tasks.length ? await q.all(db, `SELECT * FROM online_checks WHERE task_id IN (${tasks.map(() => '?').join(',')})`, ...tasks.map((t) => t.id)) : [];
   const open = await onlineOpen(db, { courseIds: [course.id] });
-  return { today: today(), courses, course, month, students, tasks: tasks.map((t) => ({ ...t, student_ids: t.student_ids ? JSON.parse(t.student_ids) : null })), checks, open };
+  const books = new Map((await q.all(db, 'SELECT * FROM riy_books')).map((b) => [b.id, b]));
+  const recs = (await recLatest(db, [...new Set([...tasks.map((t) => t.id), ...open.map((o) => o.task_id)])])).map(recPublic);
+  return { today: today(), courses, course, month, students, tasks: tasks.map((t) => ({ ...t, student_ids: t.student_ids ? JSON.parse(t.student_ids) : null, riy: t.riy_book_id ? books.get(t.riy_book_id) || null : null })), checks, open, recordings: recs, rec_ready: !!env.REC };
 });
 route('POST', '/api/online/tasks', async ({ db, user, body }) => {
   const c = await mustSeeCourse(db, user, Number(body.course_id));
-  const v = onlineFields({ assigned_date: today(), ...body });
+  let book = null;
+  if (Number(body.riy_book_id)) { book = await q.first(db, 'SELECT * FROM riy_books WHERE id = ?', Number(body.riy_book_id)); if (!book) fail(404, 'Read It Yourself 교재를 찾을 수 없어요'); }
+  const v = onlineFields({ assigned_date: today(), ...body, ...(book && !clean(body.title) ? { title: riyTitle(book) } : {}) });
   if (!v.title) fail(400, '과제 이름을 적어 주세요');
-  const r = await q.run(db, 'INSERT INTO online_tasks (course_id, title, assigned_date, due_date, memo, student_ids, created_by) VALUES (?, ?, ?, ?, ?, ?, ?)', c.id, v.title, v.assigned_date, v.due_date || null, v.memo || null, v.student_ids || null, user.id);
+  const r = await q.run(db, 'INSERT INTO online_tasks (course_id, title, assigned_date, due_date, memo, student_ids, created_by, riy_book_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)', c.id, v.title, v.assigned_date, v.due_date || null, v.memo || null, v.student_ids || null, user.id, book ? book.id : null);
   return { ok: true, id: r.meta.last_row_id };
 });
 route('PUT', '/api/online/tasks/:id', async ({ db, user, body, params }) => {
   const t = await onlineTaskMust(db, user, Number(params.id));
   const v = onlineFields(body, t);
-  await q.run(db, 'UPDATE online_tasks SET title = ?, assigned_date = ?, due_date = ?, memo = ?, student_ids = ? WHERE id = ?', v.title, v.assigned_date, v.due_date || null, v.memo || null, v.student_ids || null, t.id);
+  await q.run(db, 'UPDATE online_tasks SET title = ?, assigned_date = ?, due_date = ?, memo = ?, student_ids = ?, riy_book_id = ? WHERE id = ?', v.title, v.assigned_date, v.due_date || null, v.memo || null, v.student_ids || null, v.riy_book_id || null, t.id);
   return { ok: true };
 });
-route('DELETE', '/api/online/tasks/:id', async ({ db, user, params }) => {
+route('DELETE', '/api/online/tasks/:id', async ({ env, db, user, params }) => {
   const t = await onlineTaskMust(db, user, Number(params.id));
-  await db.batch([db.prepare('DELETE FROM online_checks WHERE task_id = ?').bind(t.id), db.prepare('DELETE FROM online_tasks WHERE id = ?').bind(t.id)]);
+  const recs = await q.all(db, 'SELECT r2_key FROM recordings WHERE task_id = ? AND deleted_at IS NULL', t.id);
+  if (recs.length && env.REC) await env.REC.delete(recs.map((x) => x.r2_key));
+  await db.batch([db.prepare('DELETE FROM online_checks WHERE task_id = ?').bind(t.id), db.prepare('DELETE FROM recordings WHERE task_id = ?').bind(t.id), db.prepare('DELETE FROM online_tasks WHERE id = ?').bind(t.id)]);
   return { ok: true };
 });
 route('PUT', '/api/online/tasks/:id/checks', async ({ db, user, body, params }) => {
@@ -1695,7 +1716,136 @@ async function onlineOfStudent(db, sid, from = null, to = null) {
   const checks = await q.all(db, `SELECT * FROM online_checks WHERE student_id = ? AND task_id IN (${mine.map(() => '?').join(',')})`, sid, ...mine.map((t) => t.id));
   const ck = new Map(checks.map((c) => [c.task_id, c]));
   const now = today();
-  return mine.map((t) => { const c = ck.get(t.id); return { id: t.id, title: t.title, course_name: t.course_name, assigned_date: t.assigned_date, due_date: t.due_date, memo: t.memo, status: c ? c.status : null, score: c ? c.score : null, check_memo: c ? c.memo : null, done_late_at: c ? c.done_late_at : null, overdue: (t.due_date || t.assigned_date) < now }; });
+  const bookIds = [...new Set(mine.map((t) => t.riy_book_id).filter(Boolean))];
+  const books = new Map(bookIds.length ? (await q.all(db, `SELECT * FROM riy_books WHERE id IN (${bookIds.map(() => '?').join(',')})`, ...bookIds)).map((b) => [b.id, b]) : []);
+  const recs = new Map((await recLatest(db, mine.map((t) => t.id), sid)).map((r) => [r.task_id, recPublic(r)]));
+  return mine.map((t) => { const c = ck.get(t.id); const b = t.riy_book_id ? books.get(t.riy_book_id) : null; return { id: t.id, title: t.title, course_name: t.course_name, assigned_date: t.assigned_date, due_date: t.due_date, memo: t.memo, status: c ? c.status : null, score: c ? c.score : null, check_memo: c ? c.memo : null, done_late_at: c ? c.done_late_at : null, overdue: (t.due_date || t.assigned_date) < now,
+    riy: b ? { level: b.level, title: b.title, anim_url: b.anim_url, audio_url: b.audio_url, vocab_url: b.vocab_url } : null, recording: recs.get(t.id) || null }; });
+}
+
+// ───────── Read It Yourself (원서 리딩 주간 숙제) ─────────
+// 교재마다 구글 드라이브 링크(애니메이션·음원·어휘)를 걸어 두면, 새솔 노트에 버튼으로 나와요.
+// 학생은 새솔 노트에서 바로 녹음해서 내요. 녹음 파일은 앱 데이터베이스가 아닌 R2 파일 창고(REC)에 두고 30일 뒤 자동으로 지워요.
+const RIY_SERIES = 'Read It Yourself';
+const REC_KEEP_DAYS = 30;
+const REC_MAX = 15 * 1024 * 1024;
+const okUrl = (u) => { const v = clean(u); if (!v) return null; if (!/^https:\/\/[^\s]+$/i.test(v)) fail(400, `링크는 https:// 로 시작하는 주소를 넣어 주세요 (${v.slice(0, 40)})`); return v.slice(0, 500); };
+function riyFields(b) {
+  const level = Math.trunc(Number(b.level));
+  if (!(level >= 1 && level <= 4)) fail(400, '레벨은 1~4 중에서 골라 주세요');
+  const title = clean(b.title);
+  if (!title) fail(400, '교재 이름을 적어 주세요');
+  return { level, title: title.slice(0, 120), anim_url: okUrl(b.anim_url), audio_url: okUrl(b.audio_url), vocab_url: okUrl(b.vocab_url) };
+}
+const riyTitle = (b) => `${RIY_SERIES} L${b.level} · ${b.title}`;
+route('GET', '/api/riy/books', async ({ db, env }) => {
+  const books = await q.all(db, 'SELECT * FROM riy_books ORDER BY level, seq, id');
+  return { series: RIY_SERIES, books, rec_ready: !!env.REC };
+});
+route('POST', '/api/riy/books', async ({ db, body }) => {
+  const v = riyFields(body);
+  const seq = (await q.first(db, 'SELECT IFNULL(MAX(seq), 0) + 1 AS n FROM riy_books WHERE level = ?', v.level)).n;
+  const r = await q.run(db, 'INSERT INTO riy_books (level, title, anim_url, audio_url, vocab_url, seq) VALUES (?, ?, ?, ?, ?, ?)', v.level, v.title, v.anim_url, v.audio_url, v.vocab_url, seq);
+  return { ok: true, id: r.meta.last_row_id };
+}, OWNER);
+route('PUT', '/api/riy/books/:id', async ({ db, body, params }) => {
+  const b = await q.first(db, 'SELECT * FROM riy_books WHERE id = ?', Number(params.id));
+  if (!b) fail(404, '교재를 찾을 수 없어요');
+  const v = riyFields({ ...b, ...body });
+  await q.run(db, 'UPDATE riy_books SET level = ?, title = ?, anim_url = ?, audio_url = ?, vocab_url = ? WHERE id = ?', v.level, v.title, v.anim_url, v.audio_url, v.vocab_url, b.id);
+  return { ok: true };
+}, OWNER);
+route('DELETE', '/api/riy/books/:id', async ({ db, params }) => {
+  const id = Number(params.id);
+  const used = await q.first(db, 'SELECT COUNT(*) AS n FROM online_tasks WHERE riy_book_id = ?', id);
+  await q.run(db, 'DELETE FROM riy_books WHERE id = ?', id);
+  return { ok: true, used: used.n };
+}, OWNER);
+// 엑셀로 한꺼번에: [{level, title, anim_url, audio_url, vocab_url}] — 같은 레벨·이름이 있으면 링크만 바꿔요
+route('POST', '/api/riy/books/import', async ({ db, body }) => {
+  const rows = (Array.isArray(body.rows) ? body.rows : []).slice(0, 500);
+  if (!rows.length) fail(400, '올릴 교재가 없어요');
+  const have = new Map((await q.all(db, 'SELECT id, level, title FROM riy_books')).map((b) => [`${b.level}|${b.title}`, b.id]));
+  let added = 0, updated = 0;
+  const errors = [];
+  const seqs = new Map((await q.all(db, 'SELECT level, IFNULL(MAX(seq), 0) AS n FROM riy_books GROUP BY level')).map((x) => [x.level, x.n]));
+  const stmts = [];
+  rows.forEach((r, i) => {
+    try {
+      const v = riyFields(r);
+      const id = have.get(`${v.level}|${v.title}`);
+      if (id) { stmts.push(db.prepare('UPDATE riy_books SET anim_url = COALESCE(?, anim_url), audio_url = COALESCE(?, audio_url), vocab_url = COALESCE(?, vocab_url) WHERE id = ?').bind(v.anim_url, v.audio_url, v.vocab_url, id)); updated++; }
+      else { const n = (seqs.get(v.level) || 0) + 1; seqs.set(v.level, n); stmts.push(db.prepare('INSERT INTO riy_books (level, title, anim_url, audio_url, vocab_url, seq) VALUES (?, ?, ?, ?, ?, ?)').bind(v.level, v.title, v.anim_url, v.audio_url, v.vocab_url, n)); have.set(`${v.level}|${v.title}`, -1); added++; }
+    } catch (e) { errors.push(`${i + 2}번째 줄: ${e.message}`); }
+  });
+  for (let i = 0; i < stmts.length; i += 50) await db.batch(stmts.slice(i, i + 50));
+  return { ok: true, added, updated, errors: errors.slice(0, 20) };
+}, OWNER);
+
+// 녹음
+async function recLatest(db, taskIds, studentId = null) {
+  if (!taskIds.length) return [];
+  return q.all(db, `SELECT r.* FROM recordings r WHERE r.deleted_at IS NULL AND r.task_id IN (${taskIds.map(() => '?').join(',')}) ${studentId ? 'AND r.student_id = ?' : ''}
+    AND r.id = (SELECT MAX(x.id) FROM recordings x WHERE x.task_id = r.task_id AND x.student_id = r.student_id AND x.deleted_at IS NULL)`, ...taskIds, ...(studentId ? [studentId] : []));
+}
+const recPublic = (r) => r && { id: r.id, task_id: r.task_id, student_id: r.student_id, seconds: r.seconds, size: r.size, created_at: r.created_at };
+async function recStream(env, request, rec) {
+  if (!env.REC) fail(503, '녹음 저장소(R2)가 아직 연결되지 않았어요');
+  if (!rec || rec.deleted_at) fail(404, '녹음을 찾을 수 없어요 (30일이 지나 지워졌을 수 있어요)');
+  const range = request.headers.get('range');
+  const m = range && range.match(/bytes=(\d+)-(\d*)/);
+  const opts = m ? { range: m[2] ? { offset: Number(m[1]), length: Number(m[2]) - Number(m[1]) + 1 } : { offset: Number(m[1]) } } : {};
+  const obj = await env.REC.get(rec.r2_key, opts);
+  if (!obj) fail(404, '녹음 파일이 없어요');
+  const h = new Headers({ 'content-type': rec.mime || 'audio/webm', 'cache-control': 'private, max-age=3600', 'accept-ranges': 'bytes' });
+  if (m) {
+    const start = Number(m[1]);
+    const end = m[2] ? Number(m[2]) : obj.size - 1;
+    h.set('content-range', `bytes ${start}-${end}/${obj.size}`);
+    h.set('content-length', String(end - start + 1));
+    return new Response(obj.body, { status: 206, headers: h });
+  }
+  h.set('content-length', String(obj.size));
+  return new Response(obj.body, { headers: h });
+}
+route('POST', '/api/student/recordings', async ({ env, db, user, request, query }) => {
+  if (!env.REC) fail(503, '녹음 저장소가 아직 준비되지 않았어요. 선생님께 말씀해 주세요');
+  const sid = user.student_id;
+  const t = await q.first(db, 'SELECT * FROM online_tasks WHERE id = ?', Number(query.task_id));
+  if (!t || !taskFor(t, sid) || !(await q.first(db, 'SELECT 1 AS ok FROM enrollments WHERE course_id = ? AND student_id = ?', t.course_id, sid))) fail(404, '숙제를 찾을 수 없어요');
+  const mime = (request.headers.get('content-type') || 'audio/webm').split(';')[0].trim();
+  if (!/^audio\/[a-z0-9.+-]+$/i.test(mime) && mime !== 'video/webm' && mime !== 'video/mp4') fail(400, '녹음 파일만 낼 수 있어요');
+  const buf = await request.arrayBuffer();
+  if (!buf.byteLength) fail(400, '녹음이 비어 있어요');
+  if (buf.byteLength > REC_MAX) fail(400, '녹음이 너무 길어요 (15MB까지)');
+  const seconds = Math.max(0, Math.min(3600, Math.round(Number(query.seconds) || 0)));
+  const ext = /mp4|m4a|aac/.test(mime) ? 'm4a' : /ogg/.test(mime) ? 'ogg' : 'webm';
+  const key = `rec/${t.id}/${sid}/${Date.now()}.${ext}`;
+  await env.REC.put(key, buf, { httpMetadata: { contentType: mime.startsWith('video/') ? mime.replace('video/', 'audio/') : mime } });
+  // 같은 숙제의 예전 녹음은 지워서 공간을 아껴요 (마지막 녹음만 남겨요)
+  const old = await q.all(db, 'SELECT id, r2_key FROM recordings WHERE task_id = ? AND student_id = ? AND deleted_at IS NULL', t.id, sid);
+  if (old.length) { await env.REC.delete(old.map((o) => o.r2_key)); await db.batch(old.map((o) => db.prepare(`UPDATE recordings SET deleted_at = datetime('now') WHERE id = ?`).bind(o.id))); }
+  const r = await q.run(db, 'INSERT INTO recordings (task_id, student_id, r2_key, mime, size, seconds) VALUES (?, ?, ?, ?, ?, ?)', t.id, sid, key, mime.startsWith('video/') ? mime.replace('video/', 'audio/') : mime, buf.byteLength, seconds);
+  return { ok: true, id: r.meta.last_row_id };
+}, { roles: ['student'] });
+route('GET', '/api/student/recordings/:id/audio', async ({ env, db, user, request, params }) => {
+  const rec = await q.first(db, 'SELECT * FROM recordings WHERE id = ? AND student_id = ?', Number(params.id), user.student_id);
+  return recStream(env, request, rec);
+}, { roles: ['student'] });
+route('GET', '/api/recordings/:id/audio', async ({ env, db, user, request, params }) => {
+  const rec = await q.first(db, 'SELECT * FROM recordings WHERE id = ?', Number(params.id));
+  if (rec) { const t = await q.first(db, 'SELECT course_id FROM online_tasks WHERE id = ?', rec.task_id); if (t) await mustSeeCourse(db, user, t.course_id); }
+  return recStream(env, request, rec);
+});
+async function runRecCleanup(env) {
+  if (!env.REC) return { deleted: 0 };
+  const db = env.DB;
+  await ensureSchema(db);
+  const old = await q.all(db, `SELECT id, r2_key FROM recordings WHERE deleted_at IS NULL AND created_at < datetime('now', ?) LIMIT 200`, `-${REC_KEEP_DAYS} days`);
+  if (!old.length) return { deleted: 0 };
+  await env.REC.delete(old.map((o) => o.r2_key));
+  await db.batch(old.map((o) => db.prepare(`UPDATE recordings SET deleted_at = datetime('now') WHERE id = ?`).bind(o.id)));
+  return { deleted: old.length };
 }
 
 // ───────── 월간 학습 보고서 (원장 전용) ─────────
@@ -1873,6 +2023,7 @@ route('POST', '/api/reports/send', async ({ env, db, user, body, url }) => {
     if (body.to === 'both' && s.student_phone) msgs.push({ ...base, student_id: s.id, to: s.student_phone });
   }
   if (!msgs.length) fail(400, '보낼 수 있는 번호가 없어요');
+  if (body.dry_run) return smsPreview(db, user, settings, msgs);
   if (later) {
     await q.run(db, `INSERT INTO sms_queue (send_at, msgs, ref_type, ref_id, created_by) VALUES (?, ?, 'report', NULL, ?)`, at, JSON.stringify(msgs), user.id);
     await db.batch(repIds.map((id) => db.prepare(`UPDATE monthly_reports SET status = '예약', sent_at = ? WHERE id = ?`).bind(at, id)));
@@ -2046,7 +2197,7 @@ route('POST', '/api/students/:id/app', async ({ db, env, user, body, params, req
     else {
       const settings = await getSettings(db);
       const url = `${new URL(request.url).origin}/study`;
-      const r = await sendMessages(env, db, settings, user.id, [{ kind: '학생 앱 안내', student_id: s.id, to: s.student_phone, text: `[${settings.academy_name}] ${s.name} 학생 앱 「새솔로그」\n${url}\n아이디: ${loginId}\n비밀번호: ${pw}\n처음 들어가면 비밀번호를 바꿔 주세요.` }]);
+      const r = await sendMessages(env, db, settings, user.id, [{ kind: '학생 앱 안내', student_id: s.id, to: s.student_phone, text: `[${settings.academy_name}] ${s.name} 학생 앱 「새솔 노트」\n${url}\n아이디: ${loginId}\n비밀번호: ${pw}\n처음 들어가면 비밀번호를 바꿔 주세요.` }]);
       sent = r[0].status;
     }
   }
@@ -2080,7 +2231,7 @@ route('POST', '/api/student/password', async ({ db, user, body }) => {
   return { ok: true };
 }, STUDENT);
 // 학생 첫 화면: 안 끝난 숙제(밀린 숙제 + 이번 숙제) + 재시험 일정
-route('GET', '/api/student/home', async ({ db, user }) => {
+route('GET', '/api/student/home', async ({ env, db, user }) => {
   const sid = user.student_id;
   const st = await q.first(db, 'SELECT id, name, school, grade FROM students WHERE id = ?', sid);
   if (!st) fail(404, '학생 정보를 찾을 수 없어요');
@@ -2117,7 +2268,7 @@ route('GET', '/api/student/home', async ({ db, user }) => {
   const makeups = await q.all(db, `SELECT m.id, m.date, m.start_time, m.end_time, c.name AS course_name, u.name AS teacher_name FROM makeup_students ms JOIN makeups m ON m.id = ms.makeup_id LEFT JOIN courses c ON c.id = m.course_id LEFT JOIN users u ON u.id = m.teacher_id
     WHERE ms.student_id = ? AND m.status = '예정' AND m.date >= ? ORDER BY m.date, m.start_time`, sid, today());
   const online = (await onlineOfStudent(db, sid, addDays(today(), -45), addDays(today(), 60))).filter((t) => !(t.status === '○' || t.done_late_at)).reverse();
-  return { today: today(), academy: settings.academy_name, student: st, late, current, retests, makeups, online };
+  return { today: today(), academy: settings.academy_name, student: st, late, current, retests, makeups, online, rec_ready: !!env.REC };
 }, STUDENT);
 
 // ───────── 오늘 할 일 ─────────
@@ -2416,6 +2567,12 @@ route('GET', '/api/attendance', async ({ db, user, query }) => {
   return { course, date, rows };
 });
 
+// 문자 미리 보기: 보내기 전에 어떤 문자가 누구에게 가는지 돌려줘요 (저장·발송 안 함)
+async function smsPreview(db, user, settings, msgs) {
+  const ids = [...new Set(msgs.map((m) => m.student_id).filter(Boolean))];
+  const names = new Map(ids.length ? (await q.all(db, `SELECT id, name FROM students WHERE id IN (${ids.map(() => '?').join(',')})`, ...ids)).map((x) => [x.id, x.name]) : []);
+  return { dry_run: true, send_mode: settings.send_mode, messages: msgs.map((m) => ({ kind: m.kind, student_id: m.student_id || null, student_name: names.get(m.student_id) || null, to: m.to ? (seesAll(user) ? m.to : maskPhone(m.to)) : null, text: m.text })) };
+}
 // 같은 날 앞 수업(예: 3시 수학)에 출석·지각으로 체크하면, 그 학생의 뒤 수업(4시 영어)에 '출석'이 자동으로 들어가요.
 // 자동으로 들어간 출석은 알림을 보낸 걸로 쳐서, 뒤 수업 알림은 앞 수업에 안 온 학생에게만 가요.
 // 앞 수업을 결석으로 바꾸면 자동으로 넣었던 출석은 지워요 (뒤 수업 선생님이 고친 기록은 그대로).
@@ -2487,6 +2644,7 @@ route('POST', '/api/attendance', async ({ db, env, user, body }) => {
       );
     }
   }
+  if (body.dry_run) return smsPreview(db, user, settings, toNotify);
   await db.batch(stmts);
   const results = await sendMessages(env, db, settings, user.id, toNotify);
   const okIds = [...new Set(toNotify.filter((m, i) => results[i].status !== '실패').map((m) => m.student_id))];
@@ -3794,6 +3952,7 @@ route('POST', '/api/feedbacks/send', async ({ db, env, user, body }) => {
   if (!allowed.length) fail(400, '보낼 수 있는 피드백이 없어요 (내용이 비어 있거나 담당 반이 아니에요)');
   const settings = await getSettings(db);
   const msgs = allowed.flatMap((r) => messagesFor({ ...r, id: r.student_id }, { kind: '피드백', text: feedbackText(settings, r, r.teacher_name), ref_type: 'feedback', ref_id: r.id }));
+  if (body.dry_run) return smsPreview(db, user, settings, msgs);
   const results = await sendMessages(env, db, settings, user.id, msgs);
   const okFb = new Set(msgs.filter((m, i) => results[i].status !== '실패').map((m) => m.ref_id));
   const ok = allowed.filter((r) => okFb.has(r.id));
@@ -4117,6 +4276,7 @@ export default {
   async scheduled(event, env, ctx) {
     ctx.waitUntil(runLogReminders(env).catch((e) => console.error('일지 알림 오류', e)));
     ctx.waitUntil(runSmsQueue(env).catch((e) => console.error('예약 문자 오류', e)));
+    ctx.waitUntil(runRecCleanup(env).catch((e) => console.error('녹음 정리 오류', e)));
   },
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -4157,7 +4317,7 @@ export default {
           if (r.om && !seesAll(ctx.user)) fail(403, '원장님이나 감독님만 할 수 있어요');
           if (isManager(ctx.user) && MANAGER_BLOCK.some((re) => re.test(url.pathname))) fail(403, '감독 계정은 이 기능을 쓸 수 없어요');
         }
-        if (request.method !== 'GET') ctx.body = await request.json().catch(() => ({}));
+        if (request.method !== 'GET') ctx.body = /^(audio|video)\//i.test(request.headers.get('content-type') || '') ? {} : await request.json().catch(() => ({}));
         const res = await r.handler(ctx);
         return res instanceof Response ? res : json(res ?? { ok: true });
       }

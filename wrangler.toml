@@ -18,3 +18,9 @@ database_id = "a5edc1af-5e1e-44ee-b92b-d4be9fbe0567"
 # 30분마다 "수업 일지 안 쓴 반"을 확인해서 선생님께 알려요
 [triggers]
 crons = ["*/30 * * * *"]
+
+# 학생 녹음 파일 창고 (R2) — Read It Yourself 리딩 녹음을 여기 저장하고 30일 뒤 지워요
+# Cloudflare에서 이름이 saesol-rec 인 R2 버킷을 먼저 만들어 주세요
+[[r2_buckets]]
+binding = "REC"
+bucket_name = "saesol-rec"

@@ -46,8 +46,8 @@
   }
   function login(msg) {
     app.innerHTML = `<div class="study-wrap"><div class="card study-login">
-      <img src="/icons/study-192.png" alt="" width="72" height="72" style="border-radius:18px">
-      <h1>새솔로그</h1><p class="small muted">선생님께 받은 아이디와 비밀번호를 넣어 주세요.<br>한 번만 들어오면 다음부터는 바로 열려요.</p>
+      <img src="/icons/study-192.png?v=2" alt="" width="72" height="72" style="border-radius:18px">
+      <h1>새솔 노트</h1><p class="small muted">선생님께 받은 아이디와 비밀번호를 넣어 주세요.<br>한 번만 들어오면 다음부터는 바로 열려요.</p>
       <form id="lf"><label class="field"><span>아이디</span><input type="text" name="login_id" autocapitalize="off" autocomplete="username" required></label>
         <label class="field"><span>비밀번호</span><input name="password" type="password" autocomplete="current-password" required></label>
         <div class="err">${h(msg || '')}</div><button class="btn primary big">들어가기</button></form></div></div>`;
@@ -55,6 +55,66 @@
       e.preventDefault();
       try { await api('POST', '/api/student/login', Object.fromEntries(new FormData(e.target))); home(); }
       catch (err) { $('.err').textContent = err.message; }
+    };
+  }
+  // LEEDI 숙제 한 줄 (Read It Yourself면 버튼 + 녹음하기)
+  const mmss = (n) => `${Math.floor(n / 60)}:${String(n % 60).padStart(2, '0')}`;
+  function onlineItem(t, d) {
+    const r = t.riy;
+    const state = t.status === '△' ? ' · 조금 덜 했어요' : t.status === '×' ? ' · 아직 안 했어요' : '';
+    const when = t.due_date ? `${t.overdue ? '마감 지남 ' : '마감 '}${pd(t.due_date)}` : '';
+    if (!r) return `<div class="s-item ${t.overdue ? 'bad' : ''}"><div class="s-main"><b>${h(t.title)}</b><div class="small muted">${pd(t.assigned_date)} 과제${state}</div></div><div class="s-when">${when}</div></div>`;
+    const btn = (u, label) => (u ? `<a class="riy-btn" href="${h(u)}" target="_blank" rel="noopener">${label}</a>` : '');
+    return `<div class="riy ${t.overdue && !t.recording ? 'bad' : ''}" data-task="${t.id}">
+      <div class="riy-top"><span class="riy-lv">Level ${r.level}</span><b>${h(r.title)}</b><span class="s-when">${when}</span></div>
+      <div class="small muted">Read It Yourself 주간 숙제${state}${t.memo ? ` · ${h(t.memo)}` : ''}</div>
+      <div class="riy-btns">${btn(r.anim_url, '🎬 애니메이션 보기')}${btn(r.audio_url, '🎧 음원 듣기')}${btn(r.vocab_url, '📖 어휘 보기')}
+        <button class="riy-btn rec" data-rec="${t.id}" ${d.rec_ready ? '' : 'disabled'}>🎙 ${t.recording ? '다시 녹음하기' : '녹음하기'}</button></div>
+      ${t.recording ? `<div class="riy-done">✅ 제출했어요 · ${h(new Date(Date.parse(t.recording.created_at.replace(' ', 'T') + 'Z') + 9 * 3600e3).toISOString().slice(5, 16).replace('-', '/').replace('T', ' '))}${t.recording.seconds ? ` · ${mmss(t.recording.seconds)}` : ''} <audio controls preload="none" src="/api/student/recordings/${t.recording.id}/audio"></audio></div>` : d.rec_ready ? '' : '<div class="small muted">녹음은 곧 열려요</div>'}
+    </div>`;
+  }
+  // 녹음기: 녹음 → 들어 보기 → 제출
+  function recorder(task) {
+    const back = document.createElement('div');
+    back.className = 'modal-back';
+    back.innerHTML = `<div class="modal rec-modal"><div class="modal-head"><h3>🎙 리딩 녹음</h3><button class="btn sm" data-x>닫기</button></div>
+      <div class="small muted">${h(task.riy.title)} · 책을 펴고 또박또박 읽어 주세요</div>
+      <div class="rec-time" id="rt">0:00</div>
+      <div class="rec-ctl"><button class="btn primary big" id="rgo">● 녹음 시작</button></div>
+      <div id="rprev"></div><div class="err" id="rerr"></div></div>`;
+    document.body.appendChild(back);
+    let mr = null, chunks = [], timer = null, secs = 0, blob = null, stream = null;
+    const stop = () => { clearInterval(timer); if (mr && mr.state !== 'inactive') mr.stop(); if (stream) stream.getTracks().forEach((t) => t.stop()); };
+    const close = () => { stop(); back.remove(); };
+    $('[data-x]', back).onclick = close;
+    const go = $('#rgo', back);
+    const pick = () => ['audio/webm;codecs=opus', 'audio/mp4', 'audio/webm', 'audio/ogg;codecs=opus'].find((m) => window.MediaRecorder && MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(m)) || '';
+    go.onclick = async () => {
+      if (mr && mr.state === 'recording') { stop(); return; }
+      $('#rerr', back).textContent = ''; $('#rprev', back).innerHTML = ''; blob = null;
+      try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }); }
+      catch { $('#rerr', back).textContent = '마이크를 쓸 수 없어요. 휴대폰 설정에서 이 앱(브라우저)의 마이크를 허용해 주세요.'; return; }
+      const type = pick();
+      mr = new MediaRecorder(stream, type ? { mimeType: type, audioBitsPerSecond: 48000 } : undefined);
+      chunks = []; secs = 0;
+      mr.ondataavailable = (e) => e.data.size && chunks.push(e.data);
+      mr.onstop = () => {
+        blob = new Blob(chunks, { type: (mr.mimeType || type || 'audio/webm').split(';')[0] });
+        go.textContent = '● 다시 녹음'; go.classList.remove('stop');
+        $('#rprev', back).innerHTML = `<audio controls src="${URL.createObjectURL(blob)}"></audio><button class="btn primary big" id="rsend">📤 제출하기</button>`;
+        $('#rsend', back).onclick = async () => {
+          const b = $('#rsend', back); b.disabled = true; b.textContent = '보내는 중…';
+          try {
+            const res = await fetch(`/api/student/recordings?task_id=${task.id}&seconds=${secs}`, { method: 'POST', headers: { 'content-type': blob.type || 'audio/webm' }, body: blob, credentials: 'same-origin' });
+            const j = await res.json().catch(() => ({}));
+            if (!res.ok) throw new Error(j.error || '보내지 못했어요');
+            toast('제출했어요! 선생님이 들어 볼게요 👏'); close(); home();
+          } catch (e) { $('#rerr', back).textContent = e.message; b.disabled = false; b.textContent = '📤 다시 제출하기'; }
+        };
+      };
+      mr.start(1000);
+      go.textContent = '■ 녹음 멈추기'; go.classList.add('stop');
+      timer = setInterval(() => { secs++; $('#rt', back).textContent = mmss(secs); if (secs >= 900) stop(); }, 1000);
     };
   }
   async function home() {
@@ -84,7 +144,7 @@
 
       ${(d.makeups || []).length ? `<div class="card"><h2>🔁 보강 수업</h2>${d.makeups.map((m) => `<div class="s-item ${m.date === today ? 'warn' : ''}"><div class="s-main"><b>${h(m.course_name || '보강')}</b><div class="small muted">${h(m.teacher_name || '')} 선생님</div></div><div class="s-when">${m.date === today ? '오늘' : pd(m.date)} ${h(m.start_time || '')}${m.end_time ? `~${h(m.end_time)}` : ''}</div></div>`).join('')}</div>` : ''}
 
-      ${(d.online || []).length ? `<div class="card"><h2>💻 LEEDI 과제 <span class="${d.online.some((t) => t.overdue) ? 'red-t' : ''}">${d.online.length}</span></h2>${d.online.map((t) => `<div class="s-item ${t.overdue ? 'bad' : ''}"><div class="s-main"><b>${h(t.title)}</b><div class="small muted">${pd(t.assigned_date)} 과제${t.status === '△' ? ' · 조금 덜 했어요' : t.status === '×' ? ' · 아직 안 했어요' : ''}</div></div><div class="s-when">${t.due_date ? `${t.overdue ? '마감 지남 ' : '마감 '}${pd(t.due_date)}` : ''}</div></div>`).join('')}</div>` : ''}
+      ${(d.online || []).length ? `<div class="card"><h2>💻 LEEDI 숙제 <span class="${d.online.some((t) => t.overdue) ? 'red-t' : ''}">${d.online.length}</span></h2>${d.online.map((t) => onlineItem(t, d)).join('')}</div>` : ''}
 
       <div class="card"><h2>📕 밀린 숙제 <span class="${d.late.length ? 'red-t' : ''}">${d.late.length}</span></h2>
         ${d.late.map((x) => `<div class="s-item bad"><div class="s-main"><b>${h(x.item_text || '숙제')}</b><div class="small muted">${h(x.course_name)} · ${pd(x.src_date)} 숙제</div></div><span class="chip ${x.status === '×' ? 'red' : 'orange'}">${x.status === '×' ? '안 함' : '덜 함'}</span></div>`).join('') || '<div class="s-empty">밀린 숙제가 없어요 👏</div>'}
@@ -102,6 +162,7 @@
       <div class="small muted" style="text-align:center;margin:10px 0 30px">아래로 당기거나 다시 열면 새로 불러와요</div>
     </div>`;
     $('#menu').onclick = menu;
+    document.querySelectorAll('[data-rec]').forEach((b) => (b.onclick = () => recorder(d.online.find((t) => t.id === Number(b.dataset.rec)))));
   }
   function menu() {
     const back = document.createElement('div');

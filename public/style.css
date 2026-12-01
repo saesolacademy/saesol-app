@@ -564,3 +564,34 @@ table.match select, table.match input[type=month], table.match input[type=text] 
 .rp-sum > div { background: #f4f9ec; border-radius: 10px; padding: 8px 4px; text-align: center; }
 .rp-sum b { display: block; font-size: 17px; } .rp-sum span { font-size: 12px; color: #667; }
 @media (max-width: 700px) { .rp-sum { grid-template-columns: repeat(3, 1fr); } }
+/* 문자 미리 보기 */
+.sms-list { max-height: 55vh; overflow: auto; display: flex; flex-direction: column; gap: 10px; }
+.sms-item { border-bottom: 1px solid var(--line); padding-bottom: 10px; }
+.sms-bubble { margin-top: 6px; background: #eef6e3; border-radius: 4px 14px 14px 14px; padding: 10px 12px; white-space: pre-wrap; font-size: 14px; line-height: 1.5; max-width: 420px; word-break: break-all; }
+/* Read It Yourself */
+.rb-head, .rb-row { display: grid; grid-template-columns: 1.3fr 1fr 1fr 1fr auto; gap: 6px; align-items: center; }
+.rb-head { padding: 0 0 6px; }
+.rb-row { padding: 6px 0; border-top: 1px solid var(--line); }
+.rb-row input { min-width: 0; font-size: 13px; }
+.rb-new { background: #f8fbf3; border-radius: 10px; padding: 8px; margin-top: 6px; }
+.om-rec { background: #e3efff; }
+.oc-rec { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 2px 0 4px 88px; }
+.oc-rec audio { height: 34px; max-width: 320px; }
+@media (max-width: 800px) { .rb-head { display: none; } .rb-row { grid-template-columns: 1fr; } .oc-rec { padding-left: 0; } }
+/* 새솔 노트 Read It Yourself */
+.riy { border: 1px solid var(--line); border-radius: 14px; padding: 12px; margin-top: 10px; background: #fbfdf8; }
+.riy.bad { border-color: #f2cbc6; background: #fffafa; }
+.riy-top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.riy-top b { flex: 1; font-size: 16px; }
+.riy-lv { background: #8dc63f; color: #17300a; font-weight: 800; font-size: 12px; border-radius: 99px; padding: 2px 9px; }
+.riy-btns { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
+.riy-btn { display: flex; align-items: center; justify-content: center; min-height: 48px; border-radius: 12px; border: 1px solid #cfe7a8; background: #fff; font-size: 15px; font-weight: 700; color: #1f330a; text-decoration: none; cursor: pointer; font-family: inherit; }
+.riy-btn.rec { background: #8dc63f; border-color: #8dc63f; grid-column: 1 / -1; }
+.riy-btn:disabled { opacity: .4; }
+.riy-done { margin-top: 10px; font-size: 13px; color: #3c6b0d; font-weight: 700; display: flex; flex-direction: column; gap: 6px; }
+.riy-done audio, .rec-modal audio { width: 100%; height: 40px; }
+.rec-modal { max-width: 420px; text-align: center; }
+.rec-time { font-size: 48px; font-weight: 800; margin: 18px 0 10px; font-variant-numeric: tabular-nums; }
+.rec-ctl .btn.stop { background: #e5534b; border-color: #e5534b; color: #fff; }
+#rprev { display: flex; flex-direction: column; gap: 10px; margin-top: 14px; }
+#rLv button.on { background: var(--lime); color: var(--ink); font-weight: 700; }
