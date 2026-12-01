@@ -57,7 +57,7 @@
       catch (err) { $('.err').textContent = err.message; }
     };
   }
-  // LEEDI 숙제 한 줄 (Read It Yourself면 버튼 + 녹음하기)
+  // LEDDI 숙제 한 줄 (Read It Yourself면 버튼 + 녹음하기)
   const mmss = (n) => `${Math.floor(n / 60)}:${String(n % 60).padStart(2, '0')}`;
   function onlineItem(t, d) {
     const r = t.riy;
@@ -144,7 +144,7 @@
 
       ${(d.makeups || []).length ? `<div class="card"><h2>🔁 보강 수업</h2>${d.makeups.map((m) => `<div class="s-item ${m.date === today ? 'warn' : ''}"><div class="s-main"><b>${h(m.course_name || '보강')}</b><div class="small muted">${h(m.teacher_name || '')} 선생님</div></div><div class="s-when">${m.date === today ? '오늘' : pd(m.date)} ${h(m.start_time || '')}${m.end_time ? `~${h(m.end_time)}` : ''}</div></div>`).join('')}</div>` : ''}
 
-      ${(d.online || []).length ? `<div class="card"><h2>💻 LEEDI 숙제 <span class="${d.online.some((t) => t.overdue) ? 'red-t' : ''}">${d.online.length}</span></h2>${d.online.map((t) => onlineItem(t, d)).join('')}</div>` : ''}
+      ${(d.online || []).length ? `<div class="card"><h2>💻 LEDDI 숙제 <span class="${d.online.some((t) => t.overdue) ? 'red-t' : ''}">${d.online.length}</span></h2>${d.online.map((t) => onlineItem(t, d)).join('')}</div>` : ''}
 
       <div class="card"><h2>📕 밀린 숙제 <span class="${d.late.length ? 'red-t' : ''}">${d.late.length}</span></h2>
         ${d.late.map((x) => `<div class="s-item bad"><div class="s-main"><b>${h(x.item_text || '숙제')}</b><div class="small muted">${h(x.course_name)} · ${pd(x.src_date)} 숙제</div></div><span class="chip ${x.status === '×' ? 'red' : 'orange'}">${x.status === '×' ? '안 함' : '덜 함'}</span></div>`).join('') || '<div class="s-empty">밀린 숙제가 없어요 👏</div>'}

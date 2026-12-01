@@ -247,7 +247,7 @@
   const NAV = [
     { group: null, items: [['', '🏠', '대시보드']] },
     { group: '원장 전용', owner: true, items: [['teachers', '👥', '선생님 계정'], ['courses', '🗂️', '반 관리'], ['timetable', '📅', '선생님 시간표'], ['periods', '🗓️', '피드백 기간'], ['bills', '🧾', '청구서 보내기'], ['payimport', '💳', '결제·입금 대조'], ['finance', '💰', '매출·수익 🔒'], ['reports', '📊', '학습 보고서'], ['settings', '⚙️', '설정']] },
-    { group: '학생 관리', items: [['attendance', '✅', '출결·수업 일지'], ['makeup', '🔁', '보강 수업'], ['online', '💻', 'LEEDI 과제', 'owner'], ['word', '📝', '단어시험 채점'], ['logs', '📒', '일지 모아 보기'], ['progress', '📈', '진도표'], ['feedback', '📝', '피드백 작성'], ['risks', '🚨', '이탈 신호 관리'], ['messages', '📨', '피드백·문자 발송 기록'], ['consultations', '💬', '상담 정리']] },
+    { group: '학생 관리', items: [['attendance', '✅', '출결·수업 일지'], ['makeup', '🔁', '보강 수업'], ['online', '💻', 'LEDDI 과제', 'owner'], ['word', '📝', '단어시험 채점'], ['logs', '📒', '일지 모아 보기'], ['progress', '📈', '진도표'], ['feedback', '📝', '피드백 작성'], ['risks', '🚨', '이탈 신호 관리'], ['messages', '📨', '피드백·문자 발송 기록'], ['consultations', '💬', '상담 정리']] },
     { group: '기본 정보', items: [['students', '🎒', '학생 명부'], ['books', '📚', '교재 관리'], ['courses', '🗂️', '반 학생 넣기', 'manager']] },
   ];
 
@@ -624,7 +624,7 @@
         <a class="card stat ${s.today_alerts.length ? 'warn' : ''}" href="#/attendance" style="text-decoration:none"><div class="label">🔔 오늘 출결 알림</div><div class="num">${s.today_alerts.reduce((a, b) => a + b.n, 0)}<small>건</small></div><div class="sub">${h(alertTxt)}</div></a>
         ${MG ? '' : `<a class="card stat ${s.risk_high ? 'warn' : ''}" href="#/risks" style="text-decoration:none"><div class="label">🚨 이탈 신호</div><div class="num">${s.risk_total}<small>명</small></div><div class="sub">높음 ${s.risk_high} · 상담 후속 ${s.consult_pending}건</div></a>`}
       </div>
-      ${d.online_open ? `<div class="card mt mk-banner"><b>💻 LEEDI</b><span class="chip red">밀린 과제 ${d.online_open}건</span><span class="small muted">마감이 지났는데 체크 안 했거나 △·×인 과제</span><span class="space"></span><a class="btn sm" href="#/online">LEEDI 과제 →</a></div>` : ''}
+      ${d.online_open ? `<div class="card mt mk-banner"><b>💻 LEDDI</b><span class="chip red">밀린 과제 ${d.online_open}건</span><span class="small muted">마감이 지났는데 체크 안 했거나 △·×인 과제</span><span class="space"></span><a class="btn sm" href="#/online">LEDDI 과제 →</a></div>` : ''}
       ${d.makeups && (d.makeups.today.length || d.makeups.todo) ? `<div class="card mt mk-banner"><b>🔁 보강</b>${d.makeups.today.map((m) => `<span class="chip ${m.status === '완료' ? 'green' : ''}">${h(m.start_time || '')} ${h(m.course_name || '반 없음')} · ${m.n}명${isOwner() && m.teacher_name ? ` · ${h(m.teacher_name)}` : ''}${m.status === '완료' ? ' ✓' : ''}</span>`).join('')}${d.makeups.todo ? `<span class="chip red">일지 안 쓴 보강 ${d.makeups.todo}건</span>` : ''}<span class="space"></span><a class="btn sm" href="#/makeup">보강 수업 →</a></div>` : ''}
       ${d.course_count ? countCardHtml(d.course_count, 'ccDash') : ''}
 
@@ -2386,9 +2386,38 @@
       <div class="row mt-s mk-later" style="gap:6px;${quiet ? '' : 'display:none'}"><input type="date" name="s_date" value="${rDate}" min="${o.now.date}" style="width:auto"><select name="s_time" style="width:auto">${slotTimes().map((t) => `<option ${t === '09:00' ? 'selected' : ''}>${t}</option>`).join('')}</select><span class="small muted">에 보내요</span></div>
     </div>`;
   }
-  function mkSmsWire(form) {
+  // previewFn(formData) → { path, body } : 바뀔 때마다 실제로 나갈 문자를 아래에 보여 줘요
+  function mkSmsWire(form, previewFn) {
     const upd = () => { const v = (form.querySelector('[name=send]:checked') || {}).value; $('.mk-later', form).style.display = v === 'later' ? '' : 'none'; };
-    $$('[name=send]', form).forEach((x) => (x.onchange = upd));
+    $$('[name=send]', form).forEach((x) => x.addEventListener('change', upd));
+    if (!previewFn) return;
+    const box = document.createElement('div');
+    box.className = 'mk-pv';
+    $('.mk-sms', form).appendChild(box);
+    let tm = null, seq = 0;
+    const draw = async () => {
+      const d = Object.fromEntries(new FormData(form));
+      if (d.send === 'none' || (!d.n_owner && !d.n_student && !d.n_parent)) { box.innerHTML = '<div class="small muted">보낼 문자가 없어요</div>'; return; }
+      const req = previewFn(d);
+      if (!req) { box.innerHTML = '<div class="small muted">👀 날짜·시간·학생·사유를 넣으면 여기서 문자 내용을 미리 볼 수 있어요</div>'; return; }
+      const my = ++seq;
+      box.innerHTML = '<div class="small muted">문자 미리 보는 중…</div>';
+      try {
+        const pv = await api('POST', req.path, { ...req.body, ...mkSmsBody(d), dry_run: true });
+        if (my !== seq) return;
+        const msgs = pv.messages || [];
+        if (!msgs.length) { box.innerHTML = '<div class="small muted">보낼 수 있는 번호가 없어요</div>'; return; }
+        const groups = new Map();
+        for (const m of msgs) { const k = m.student_name ? 'stu' : 'owner'; if (!groups.has(k)) groups.set(k, { m, names: new Set(), n: 0 }); const g = groups.get(k); if (m.student_name) g.names.add(m.student_name); g.n++; }
+        const when = d.send === 'later' ? `⏰ ${d.s_date.slice(5).replace('-', '/')} ${d.s_time}에 예약` : '지금 바로';
+        box.innerHTML = `<div class="row small mt-s"><b>👀 이렇게 가요</b><span class="muted">· 모두 ${msgs.filter((m) => m.to).length}건 · ${when}</span></div>${[...groups.entries()].map(([k, g]) => `<div class="mk-pv-item"><div class="small muted">${k === 'owner' ? '원장님께' : `학생·학부모님께 (${[...g.names].slice(0, 3).join(', ')}${g.names.size > 3 ? ` 외 ${g.names.size - 3}명` : ''} · ${g.n}건)`}${k === 'stu' && g.names.size > 1 ? ' — 이름만 바뀌어요' : ''}</div><div class="sms-bubble">${h(g.m.text)}</div></div>`).join('')}`;
+      } catch (e) { if (my === seq) box.innerHTML = `<div class="small muted">👀 ${h(e.message)}</div>`; }
+    };
+    const later = () => { clearTimeout(tm); tm = setTimeout(draw, 350); };
+    form.addEventListener('change', later);
+    form.addEventListener('input', later);
+    form.addEventListener('mk-students', later);
+    draw();
   }
   function mkSmsBody(d) {
     if (d.send === 'none') return { notify: {} };
@@ -2420,13 +2449,16 @@
         <label class="field mt-s"><span>보강 사유 (선생님이 직접 적어요)</span><textarea name="reason" required placeholder="예: 11/28(금) 학교 행사로 결석해서 보충" style="min-height:70px">${h(m ? m.reason || '' : '')}</textarea></label>
         ${m ? '' : mkSmsHtml(o)}`,
       onOpen: (form) => {
-        if (!m) mkSmsWire(form);
+        if (!m) mkSmsWire(form, (d) => {
+          if (!d.date || !d.start_time || !picked.size || !String(d.reason || '').trim()) return null;
+          return { path: '/api/makeups', body: { date: d.date, start_time: d.start_time, end_time: d.end_time, reason: d.reason, student_ids: [...picked], course_id: d.course_id || null, teacher_id: d.teacher_id || null } };
+        });
         const sel = $('[name=course_id]', form);
         const draw = () => {
           const c = o.courses.find((x) => x.id === Number(sel.value));
           const ids = [...new Set([...(c ? c.student_ids : []), ...picked])];
           $('#mkRoster', form).innerHTML = ids.length ? ids.map((id) => { const x = sById.get(id) || extraNames.get(id) || { name: '?' }; return `<label class="mk-stu ${picked.has(id) ? 'on' : ''}"><input type="checkbox" value="${id}" ${picked.has(id) ? 'checked' : ''}> <b>${h(x.name)}</b> <span class="small muted">${h(x.grade || '')}</span></label>`; }).join('') : '<div class="small muted">반을 고르면 반 학생이 나와요. 다른 반 학생은 아래에서 찾아 넣어요.</div>';
-          $$('#mkRoster input', form).forEach((x) => (x.onchange = () => { const id = Number(x.value); x.checked ? picked.add(id) : picked.delete(id); x.closest('.mk-stu').classList.toggle('on', x.checked); cnt(); }));
+          $$('#mkRoster input', form).forEach((x) => (x.onchange = () => { const id = Number(x.value); x.checked ? picked.add(id) : picked.delete(id); x.closest('.mk-stu').classList.toggle('on', x.checked); cnt(); form.dispatchEvent(new Event('mk-students')); }));
           cnt();
         };
         const cnt = () => ($('#mkCnt', form).textContent = picked.size ? `${picked.size}명` : '');
@@ -2437,7 +2469,7 @@
           const list = k ? o.students.filter((x) => x.name.includes(k)).slice(0, 8) : [];
           sug.hidden = !list.length;
           sug.innerHTML = list.map((x) => `<button type="button" class="sug" data-id="${x.id}"><b>${h(x.name)}</b> <span class="small muted">${h(x.school || '')} ${h(x.grade || '')}</span></button>`).join('');
-          $$('[data-id]', sug).forEach((b) => (b.onclick = () => { picked.add(Number(b.dataset.id)); find.value = ''; sug.hidden = true; draw(); }));
+          $$('[data-id]', sug).forEach((b) => (b.onclick = () => { picked.add(Number(b.dataset.id)); find.value = ''; sug.hidden = true; draw(); form.dispatchEvent(new Event('mk-students')); }));
         };
         draw();
       },
@@ -2446,10 +2478,6 @@
         const body = { date: d.date, start_time: d.start_time, end_time: d.end_time, reason: d.reason, student_ids: [...picked] };
         if (m) { await api('PUT', `/api/makeups/${m.id}`, body); toast('고쳤어요'); return done(); }
         const full = { ...body, course_id: d.course_id || null, teacher_id: d.teacher_id || null, ...mkSmsBody(d) };
-        if (d.send !== 'none') {
-          const pv = await api('POST', '/api/makeups', { ...full, dry_run: true });
-          if (!(await smsConfirm(pv, { title: '📨 보강 안내 문자 미리 보기', okText: d.send === 'later' ? `등록하고 ${d.s_date.slice(5).replace('-', '/')} ${d.s_time}에 예약` : '등록하고 보내기' }))) return true;
-        }
         const r = await api('POST', '/api/makeups', full);
         toast(`보강을 등록했어요${mkSmsToast(r.sms)}`);
         done();
@@ -2508,8 +2536,8 @@
       const m = find(b.dataset.msms);
       const o = await api('GET', '/api/makeups/options');
       modal({ title: `📨 보강 안내 문자 · ${m.when}`, submitText: '보내기', body: `<div class="small muted">${h(m.course_name || '')} · ${m.students.map((x) => h(x.name)).join(', ')}</div>${mkSmsHtml(o, '받는 사람')}`,
-        onOpen: (form) => mkSmsWire(form),
-        onSubmit: async (dd) => { const pv = await api('POST', `/api/makeups/${m.id}/notify`, { ...mkSmsBody(dd), dry_run: true }); if (!(await smsConfirm(pv, { title: '📨 보강 안내 문자 미리 보기' }))) return true; const r = await api('POST', `/api/makeups/${m.id}/notify`, mkSmsBody(dd)); toast(mkSmsToast(r.sms).replace(/^ · /, '') || '보낼 문자가 없어요'); reload(); } });
+        onOpen: (form) => mkSmsWire(form, () => ({ path: `/api/makeups/${m.id}/notify`, body: {} })),
+        onSubmit: async (dd) => { const r = await api('POST', `/api/makeups/${m.id}/notify`, mkSmsBody(dd)); toast(mkSmsToast(r.sms).replace(/^ · /, '') || '보낼 문자가 없어요'); reload(); } });
     }));
     $$('[data-mdel]', el).forEach((b) => (b.onclick = () => {
       const m = find(b.dataset.mdel);
@@ -2519,7 +2547,7 @@
     }));
   }
 
-  // ───────── LEEDI 과제 (온라인 과제 체크) ─────────
+  // ───────── LEDDI 과제 (온라인 과제 체크) ─────────
   const OMARK = (v, extra = '') => `<span class="om om-${v === '○' ? 'o' : v === '△' ? 'p' : v === '×' ? 'x' : 'n'}" ${extra}>${v || '·'}</span>`;
   const md = (d) => (d ? `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}` : '');
   async function onlineTaskModal(d, t, done, riyMode = false) {
@@ -2528,7 +2556,7 @@
     const books = riy ? (await api('GET', '/api/riy/books')).books : [];
     const cur = t && t.riy_book_id ? books.find((b) => b.id === t.riy_book_id) : null;
     modal({
-      title: t ? (riy ? 'Read It Yourself 숙제 고치기' : 'LEEDI 과제 고치기') : riy ? '📚 Read It Yourself 주간 숙제 내기' : '💻 LEEDI 과제 내기', submitText: t ? '저장' : '숙제 내기',
+      title: t ? (riy ? 'Read It Yourself 숙제 고치기' : 'LEDDI 과제 고치기') : riy ? '📚 Read It Yourself 주간 숙제 내기' : '💻 LEDDI 과제 내기', submitText: t ? '저장' : '숙제 내기',
       body: `${riy ? `<div class="field"><span>레벨</span><div class="seg" id="rLv">${[1, 2, 3, 4].map((n) => `<button type="button" data-v="${n}" class="${(cur ? cur.level : 1) === n ? 'on' : ''}">Level ${n}</button>`).join('')}</div></div>
           <label class="field mt-s"><span>교재 ${isOwner() ? '<a class="small" href="#/riy" target="_blank">교재·링크 관리 ↗</a>' : ''}</span><select name="riy_book_id" id="rBook" required></select></label>
           <div class="row mt-s small" id="rLinks"></div>
@@ -2580,7 +2608,7 @@
       title: `✅ ${t.title}`, submitText: '체크 저장', wide: true,
       body: `<div class="row small muted">${md(t.assigned_date)} 냄${t.due_date ? ` · 마감 ${md(t.due_date)}` : ''}${t.memo ? ` · ${h(t.memo)}` : ''}<span class="space"></span><button type="button" class="btn sm" id="ocAll">모두 ○</button></div>
         <div class="mt">${who.map((x) => { const c = ck.get(x.id) || {}; return `<div class="mk-row oc-row ${focusSid === x.id ? 'focus' : ''}" data-sid="${x.id}"><b class="mk-name">${h(x.name)}</b>${mkSeg('st', ['○', '△', '×'], c.status || '')}<input type="number" class="oc-score" placeholder="점수" value="${c.score ?? ''}" min="0" max="1000"><input type="text" class="mk-note" placeholder="메모" value="${h(c.memo || '')}">${player(x)}</div>`; }).join('') || '<div class="empty">대상 학생이 없어요</div>'}</div>
-        <div class="small muted mt">○ 다 함 · △ 일부만 · × 안 함 · 점수는 LEEDI에 나온 점수가 있으면 적어요 (선택)${t.riy_book_id ? ' · 녹음은 30일 뒤 자동으로 지워져요' : ''}</div>`,
+        <div class="small muted mt">○ 다 함 · △ 일부만 · × 안 함 · 점수는 LEDDI에 나온 점수가 있으면 적어요 (선택)${t.riy_book_id ? ' · 녹음은 30일 뒤 자동으로 지워져요' : ''}</div>`,
       onOpen: (form) => {
         wireSeg(form);
         $('#ocAll', form).onclick = () => $$('[data-mseg=st]', form).forEach((g) => $$('button', g).forEach((b) => b.classList.toggle('on', b.dataset.v === '○')));
@@ -2600,7 +2628,7 @@
     const link = (o) => `#/online?${new URLSearchParams({ course: d.course ? d.course.id : '', month: d.month, ...o })}`;
     const reload = () => router();
     if (!d.course) {
-      el.innerHTML = `<div class="page-head"><div><h1>💻 LEEDI 과제</h1><p>LEEDI로 낸 과제를 건별로 체크해요.</p></div></div><div class="card empty">LEEDI 반이 없어요. <a href="#/courses">반 관리</a>에서 이름에 <b>LEEDI</b>가 들어간 반을 만들면 여기에 나와요.</div>`;
+      el.innerHTML = `<div class="page-head"><div><h1>💻 LEDDI 과제</h1><p>LEDDI로 낸 과제를 건별로 체크해요.</p></div></div><div class="card empty">LEDDI 반이 없어요. <a href="#/courses">반 관리</a>에서 이름에 <b>LEDDI</b>가 들어간 반을 만들면 여기에 나와요.</div>`;
       return;
     }
     const ck = new Map(d.checks.map((c) => [`${c.task_id}|${c.student_id}`, c]));
@@ -2616,7 +2644,7 @@
     const openBy = new Map();
     for (const o of d.open) { if (!openBy.has(o.student_id)) openBy.set(o.student_id, []); openBy.get(o.student_id).push(o); }
     el.innerHTML = `
-      <div class="page-head"><div><h1>💻 LEEDI 과제</h1><p>LEEDI로 낸 과제를 건별로 ○ 다 함 · △ 일부 · × 안 함으로 체크해요. 학생 명부·새솔 노트·월간 보고서에 그대로 나와요.</p></div>
+      <div class="page-head"><div><h1>💻 LEDDI 과제</h1><p>LEDDI로 낸 과제를 건별로 ○ 다 함 · △ 일부 · × 안 함으로 체크해요. 학생 명부·새솔 노트·월간 보고서에 그대로 나와요.</p></div>
         <div class="row"><input type="month" id="omon" value="${h(d.month)}" style="width:auto">${isOwner() ? '<a class="btn" href="#/riy">📚 RIY 교재·링크</a>' : ''}<button class="btn" id="otRiy">📚 Read It Yourself 숙제</button><button class="btn primary" id="otAdd">＋ 과제 내기</button></div></div>
       ${d.rec_ready ? '' : '<div class="banner warn">🎙 녹음 저장소(R2)가 아직 연결되지 않아서 학생이 녹음을 낼 수 없어요. 설치 안내대로 R2 버킷을 만들어 주세요.</div>'}
       ${(() => { const todo = (d.recordings || []).filter((r) => !(d.checks.find((c) => c.task_id === r.task_id && c.student_id === r.student_id))); return todo.length ? `<div class="card mk-sec"><h2>🎧 들어야 할 녹음 <span class="chip blue">${todo.length}</span></h2><div class="small muted">학생이 새솔 노트로 낸 리딩 녹음이에요. 누르면 듣고 바로 체크해요.</div><div class="row mt-s" style="gap:6px">${todo.map((r) => { const st = d.students.find((x) => x.id === r.student_id); const tk = d.tasks.find((x) => x.id === r.task_id) || d.open.find((x) => x.task_id === r.task_id); return `<button class="btn sm" data-ocheck="${r.task_id}" data-os="${r.student_id}">🎙 <b>${h(st ? st.name : '')}</b> <span class="muted">${h(tk ? (tk.riy ? tk.riy.title : tk.title) : '')}</span></button>`; }).join('')}</div></div>` : ''; })()}
@@ -2649,7 +2677,7 @@
     const reload = () => router();
     const linkIn = (name, v, ph) => `<input type="url" class="rb-${name}" value="${h(v || '')}" placeholder="${ph}">`;
     el.innerHTML = `
-      <div class="no-print"><a href="#/online" class="small muted">← LEEDI 과제</a></div>
+      <div class="no-print"><a href="#/online" class="small muted">← LEDDI 과제</a></div>
       <div class="page-head"><div><h1>📚 ${h(d.series)} 교재</h1><p>교재마다 구글 드라이브 공유 링크를 넣으면, 학생 새솔 노트에 <b>🎬 애니메이션 보기 · 🎧 음원 듣기 · 📖 어휘 보기</b> 버튼으로 나와요. 녹음은 새솔 노트에서 바로 해요.</p></div>
         <div class="row"><button class="btn" id="rbTpl">⬇ 엑셀 양식</button><label class="btn">⬆ 엑셀로 한꺼번에 올리기<input type="file" id="rbFile" accept=".xlsx,.csv" hidden></label></div></div>
       ${d.rec_ready ? '' : '<div class="banner warn">🎙 녹음 저장소(R2)가 아직 연결되지 않았어요. 교재·링크는 지금 넣어도 되고, 학생 녹음은 R2를 연결한 뒤부터 낼 수 있어요.</div>'}
@@ -2702,7 +2730,7 @@
     if (ach.상 + ach.중 + ach.하) p.push(`수업 성취도는 상 ${ach.상}번 · 중 ${ach.중}번 · 하 ${ach.하}번이었어요.`);
     if (d.hw.total) p.push(`숙제는 ${d.hw.total}건 중 ${d.hw.ok}건을 다 해 왔어요 (${d.hw.rate}%).`);
     if (d.word.tests) p.push(`영단어 시험은 ${d.word.tests}번 중 ${d.word.first_pass}번 한 번에 통과했어요 (평균 ${d.word.avg}점).`);
-    if (d.online.total) p.push(`LEEDI 과제는 ${d.online.total}개 중 ${d.online.ok}개를 다 했어요.`);
+    if (d.online.total) p.push(`LEDDI 과제는 ${d.online.total}개 중 ${d.online.ok}개를 다 했어요.`);
     p.push(`\n${nm} 학생은 ${when} `);
     return p.join(' ');
   }
@@ -2717,7 +2745,7 @@
             <div><b>${ach.상}·${ach.중}·${ach.하}</b><span>성취도 상·중·하</span></div>
             <div><b>${d.hw.rate == null ? '-' : d.hw.rate + '%'}</b><span>숙제 ${d.hw.total}건</span></div>
             <div><b>${d.word.first_rate == null ? '-' : d.word.first_rate + '%'}</b><span>단어 ${d.word.tests}번</span></div>
-            <div><b>${d.online.rate == null ? '-' : d.online.rate + '%'}</b><span>LEEDI ${d.online.total}개</span></div>
+            <div><b>${d.online.rate == null ? '-' : d.online.rate + '%'}</b><span>LEDDI ${d.online.total}개</span></div>
             <div><b>${d.makeups.length}</b><span>보강</span></div></div>
           ${d.subjects.length ? `<div class="small mt-s">📚 ${d.subjects.map((x) => `<b>${h(x.subject)}</b> ${h(x.courses)}`).join(' · ')}</div>` : ''}
           <div class="field mt"><span>보고서에 넣을 내용</span><div class="row" style="gap:10px">${Object.entries(r.sections).map(([k, l]) => `<label class="inline-check"><input type="checkbox" name="sec" value="${k}" ${on.has(k) ? 'checked' : ''}> ${h(l)}${k === 'notes' ? ' <span class="small muted">(선생님이 쓴 메모 그대로)</span>' : ''}</label>`).join('')}</div></div>
@@ -2750,11 +2778,11 @@
     const pc = (v, n) => v == null ? '<span class="muted">-</span>' : `<b class="${v >= 80 ? 'green-t' : v < 50 ? 'red-t' : ''}">${v}%</b><div class="small muted">${n}건</div>`;
     const stt = (r) => !r.report ? '<span class="chip">작성 전</span>' : r.report.status === '보냄' ? `<span class="chip green">보냄 ${h((r.report.sent_at || '').slice(5, 10).replace('-', '/'))}</span>` : r.report.status === '예약' ? `<span class="chip orange">⏰ ${h((r.report.sent_at || '').slice(5, 16).replace('-', '/'))} 예약</span>` : r.report.has_comment ? '<span class="chip blue">코멘트 씀</span>' : '<span class="chip">작성 중</span>';
     el.innerHTML = `
-      <div class="page-head"><div><h1>📊 학습 보고서</h1><p>학원에서 듣는 <b>모든 과목</b>의 출결·수업 성취도·숙제·단어시험·LEEDI·보강·피드백을 모아 학부모님께 링크로 보내요. 원장 코멘트를 더해 보내세요.</p></div>
+      <div class="page-head"><div><h1>📊 학습 보고서</h1><p>학원에서 듣는 <b>모든 과목</b>의 출결·수업 성취도·숙제·단어시험·LEDDI·보강·피드백을 모아 학부모님께 링크로 보내요. 원장 코멘트를 더해 보내세요.</p></div>
         <div class="row">${picker}<input type="search" id="rq" placeholder="이름·반 찾기" value="${h(kw)}" style="width:150px"></div></div>
       <div class="tabs" style="margin-bottom:12px">${[['month', '📅 월간'], ['sem', '📘 학기별'], ['year', '🎓 학년별']].map(([k, l]) => `<a class="btn ${kind === k ? 'primary' : ''}" href="#/reports?kind=${k}">${l}</a>`).join('')}<span class="small muted" style="align-self:center;margin-left:6px">${h(d.period.long)}</span></div>
       <div class="card">
-        <div class="table-wrap"><table class="list"><thead><tr><th><input type="checkbox" id="rAll"></th><th>학생</th><th>출결 (출·지·결)</th><th>성취도 (상·중·하)</th><th>숙제</th><th>단어 통과</th><th>LEEDI</th><th>보고서</th><th></th></tr></thead>
+        <div class="table-wrap"><table class="list"><thead><tr><th><input type="checkbox" id="rAll"></th><th>학생</th><th>출결 (출·지·결)</th><th>성취도 (상·중·하)</th><th>숙제</th><th>단어 통과</th><th>LEDDI</th><th>보고서</th><th></th></tr></thead>
           <tbody>${rows.map((r) => `<tr>
             <td><input type="checkbox" data-rp="${r.id}" ${r.has_parent ? '' : 'disabled'}></td>
             <td><a href="#/students/${r.id}"><b>${h(r.name)}</b></a> <span class="small muted">${h(r.grade || '')}</span><div class="small muted">${h(r.courses || '')}</div>${r.has_parent ? '' : '<span class="chip red">학부모 번호 없음</span>'}</td>
@@ -3195,7 +3223,7 @@
     const olOpen = olList.filter((t) => t.overdue && t.status !== '○' && !t.done_late_at).length;
     const olDue = olList.filter((t) => t.status || t.overdue);
     const olRate = olDue.length ? Math.round((olList.filter((t) => t.status === '○').length / olDue.length) * 100) : null;
-    const olHtml = olList.length ? `<div class="row small"><span>LEEDI 과제 ${olList.length}개 · ○ ${olList.filter((t) => t.status === '○').length} · △ ${olList.filter((t) => t.status === '△').length} · × ${olList.filter((t) => t.status === '×').length}${olRate != null ? ` · 이행률 <b>${olRate}%</b>` : ''}</span><span class="space"></span>${olOpen ? `<span class="chip red">지금 밀린 과제 ${olOpen}개</span>` : '<span class="chip green">밀린 과제 없음</span>'}${isOwner() ? ' <a class="btn sm no-print" href="#/online">LEEDI 과제 →</a>' : ''}</div>
+    const olHtml = olList.length ? `<div class="row small"><span>LEDDI 과제 ${olList.length}개 · ○ ${olList.filter((t) => t.status === '○').length} · △ ${olList.filter((t) => t.status === '△').length} · × ${olList.filter((t) => t.status === '×').length}${olRate != null ? ` · 이행률 <b>${olRate}%</b>` : ''}</span><span class="space"></span>${olOpen ? `<span class="chip red">지금 밀린 과제 ${olOpen}개</span>` : '<span class="chip green">밀린 과제 없음</span>'}${isOwner() ? ' <a class="btn sm no-print" href="#/online">LEDDI 과제 →</a>' : ''}</div>
         <div class="table-wrap mt"><table class="list"><thead><tr><th>낸 날</th><th>과제</th><th>마감</th><th>결과</th><th>메모</th></tr></thead><tbody>${olList.map((t) => `<tr>
           <td style="white-space:nowrap">${prettyDate(t.assigned_date)}</td><td><b>${h(t.title)}</b><div class="small muted">${h(t.course_name)}</div></td><td style="white-space:nowrap" class="small">${t.due_date ? prettyDate(t.due_date) : '-'}</td>
           <td style="white-space:nowrap">${t.status ? OMARK(t.status) : t.overdue ? '<span class="om om-q">?</span> <span class="small muted">체크 전</span>' : '<span class="small muted">진행 중</span>'}${t.score != null ? ` <span class="small">${t.score}점</span>` : ''}${t.done_late_at ? ' <span class="small green-t">✓ 늦게 함</span>' : t.overdue && t.status && t.status !== '○' ? ' <span class="small red-t">밀림</span>' : ''}</td>
@@ -3244,7 +3272,7 @@
             <button class="btn sm" data-rtab="hw">✏️ 숙제${hwcOpen.length ? ` <span class="chip red" style="padding:0 6px">밀림 ${hwcOpen.length}</span>` : ''}</button>
             <button class="btn sm" data-rtab="con">💬 상담 누적 ${d.consultations.length}</button>
             <button class="btn sm" data-rtab="mk">🔁 보강 ${(d.makeups || []).length}</button>
-            ${(d.online || []).length ? `<button class="btn sm" data-rtab="ol">💻 LEEDI ${olOpen ? `<span class="chip red" style="padding:0 6px">밀림 ${olOpen}</span>` : d.online.length}</button>` : ''}
+            ${(d.online || []).length ? `<button class="btn sm" data-rtab="ol">💻 LEDDI ${olOpen ? `<span class="chip red" style="padding:0 6px">밀림 ${olOpen}</span>` : d.online.length}</button>` : ''}
           </div></div>
         <div class="mt" data-rpane="ach">${achHtml}</div>
         <div class="mt" data-rpane="hw" style="display:none">${hwHtml}</div>

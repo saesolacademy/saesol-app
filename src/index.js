@@ -1254,12 +1254,12 @@ route('GET', '/api/finance/summary', async (ctx) => {
 
 
 // ───────── 수강 강좌 수 (초·중·고 × 국·영·수) ─────────
-// 재원생이 듣는 (학생 × 반) 개수예요. LEEDI(레디)반·몬스터매스(월수)반처럼 원장님이 뺀 반은 세지 않아요.
+// 재원생이 듣는 (학생 × 반) 개수예요. LEDDI(레디)반·몬스터매스(월수)반처럼 원장님이 뺀 반은 세지 않아요.
 const COUNT_LEVELS = ['유치', '초등', '중등', '고등'];
 const COUNT_SUBJ = ['국어', '영어', '수학'];
 function autoExcluded(c) {
   const n = String(c.name || '');
-  return /leedi|레디/i.test(n) || (/몬스터\s*(매스|math)/i.test(n) && /월\s*[·,/]?\s*수/.test(n));
+  return /le+d+i|레디|레띠/i.test(n) || (/몬스터\s*(매스|math)/i.test(n) && /월\s*[·,/]?\s*수/.test(n));
 }
 function countLevel(st, c) {
   const g = String(st.grade || '').trim(), sc = String(st.school || '').trim();
@@ -1585,9 +1585,9 @@ route('DELETE', '/api/sms-queue/:id', async ({ db, user, params }) => {
   return { ok: true };
 });
 
-// ───────── 온라인 과제 (LEEDI) ─────────
-// LEEDI로 낸 과제를 건별로 ○(다 함) △(일부) ×(안 함) 체크해요. 학생 명부·새솔 노트·월간 보고서에 나와요.
-const ONLINE_RE = /leedi|레디|리디/i;
+// ───────── 온라인 과제 (LEDDI) ─────────
+// LEDDI로 낸 과제를 건별로 ○(다 함) △(일부) ×(안 함) 체크해요. 학생 명부·새솔 노트·월간 보고서에 나와요.
+const ONLINE_RE = /le+d+i|레디|레띠|리디/i;
 const OK3 = ['○', '△', '×'];
 function taskFor(t, sid) {
   if (!t.student_ids) return true;
@@ -1849,7 +1849,7 @@ async function runRecCleanup(env) {
 }
 
 // ───────── 월간 학습 보고서 (원장 전용) ─────────
-// 한 달 동안 쌓인 기록(출결·수업 성취도·숙제·단어시험·LEEDI·보강·피드백)을 모아 학부모님께 링크로 보내요.
+// 한 달 동안 쌓인 기록(출결·수업 성취도·숙제·단어시험·LEDDI·보강·피드백)을 모아 학부모님께 링크로 보내요.
 // 보고서 기간: 'YYYY-MM' 월간 · 'YYYY-S1' 1학기(3~8월) · 'YYYY-S2' 2학기(9~다음 해 2월) · 'YYYY-Y' 학년도(3월~다음 해 2월)
 function periodInfo(key) {
   key = String(key || '');
@@ -1862,7 +1862,7 @@ function periodInfo(key) {
 }
 const addMonth = (ym, n) => { const d = new Date(Date.UTC(Number(ym.slice(0, 4)), Number(ym.slice(5, 7)) - 1 + n, 1)); return d.toISOString().slice(0, 7); };
 const mustPeriod = (k) => periodInfo(k) || fail(400, '기간을 골라 주세요');
-const REPORT_SECTIONS = { subj: '과목별 한눈에', trend: '달마다 변화 (학기·학년)', att: '출결', class: '수업 · 성취도', notes: '선생님 수업 메모', hw: '숙제', word: '영단어 시험', online: 'LEEDI 과제', makeup: '보강 수업', feedback: '선생님 피드백' };
+const REPORT_SECTIONS = { subj: '과목별 한눈에', trend: '달마다 변화 (학기·학년)', att: '출결', class: '수업 · 성취도', notes: '선생님 수업 메모', hw: '숙제', word: '영단어 시험', online: 'LEDDI 과제', makeup: '보강 수업', feedback: '선생님 피드백' };
 const REPORT_DEFAULT = ['subj', 'trend', 'att', 'class', 'hw', 'word', 'online', 'makeup', 'feedback'];
 function reportSections(r) { try { const a = JSON.parse(r && r.sections); if (Array.isArray(a)) return a.filter((k) => k in REPORT_SECTIONS); } catch {} return REPORT_DEFAULT; }
 const pct = (a, b) => (b ? Math.round((a / b) * 100) : null);
@@ -1959,7 +1959,7 @@ route('GET', '/api/reports', async ({ db, query }) => {
   const hw = await grp(`SELECT student_id, status AS k, COUNT(*) AS n FROM hw_checks WHERE check_date BETWEEN ? AND ? GROUP BY student_id, status`, from, to);
   const wd = await grp(`SELECT student_id, CASE WHEN passed = 1 THEN 'p' ELSE 'f' END AS k, COUNT(*) AS n FROM word_tests WHERE date BETWEEN ? AND ? AND attempt <= 1 GROUP BY student_id, k`, from, to);
   const reps = new Map((await q.all(db, 'SELECT student_id, status, sent_at, updated_at, IFNULL(comment, \'\') != \'\' AS has_comment FROM monthly_reports WHERE month = ?', month)).map((r) => [r.student_id, r]));
-  // LEEDI
+  // LEDDI
   const tasks = await q.all(db, 'SELECT * FROM online_tasks WHERE assigned_date BETWEEN ? AND ?', from, to);
   const ochk = tasks.length ? await q.all(db, `SELECT task_id, student_id, status FROM online_checks WHERE task_id IN (${tasks.map(() => '?').join(',')})`, ...tasks.map((t) => t.id)) : [];
   const ock = new Map(ochk.map((c) => [`${c.task_id}|${c.student_id}`, c.status]));
@@ -2056,12 +2056,12 @@ async function reportPage(db, token) {
   if (on.has('att') && d.att.total) tiles.push(`<div class="t"><b>${pct(d.att.출석 + d.att.지각, d.att.total)}%</b><span>출석률</span></div>`);
   if (on.has('hw') && d.hw.total) tiles.push(`<div class="t"><b>${d.hw.rate == null ? '-' : d.hw.rate + '%'}</b><span>숙제 이행</span></div>`);
   if (on.has('word') && d.word.tests) tiles.push(`<div class="t"><b>${d.word.first_rate}%</b><span>단어 한 번에 통과</span></div>`);
-  if (on.has('online') && d.online.total) tiles.push(`<div class="t"><b>${d.online.rate == null ? '-' : d.online.rate + '%'}</b><span>LEEDI 과제</span></div>`);
+  if (on.has('online') && d.online.total) tiles.push(`<div class="t"><b>${d.online.rate == null ? '-' : d.online.rate + '%'}</b><span>LEDDI 과제</span></div>`);
   if (tiles.length) parts.push(`<div class="tiles">${tiles.join('')}</div>`);
   if (r.comment) parts.push(`<div class="c note"><h2>💌 원장 코멘트</h2><p>${esc(r.comment).replace(/\n/g, '<br>')}</p></div>`);
   if (on.has('subj') && d.subjects.length) parts.push(`<div class="c"><h2>📚 과목별 한눈에</h2><table><tr><th>과목</th><th>수업</th><th>출석</th><th>성취도 상·중·하</th><th>숙제</th></tr>${d.subjects.map((x) => `<tr><td><b>${esc(x.subject)}</b><br><small>${esc(x.courses)}${x.teachers ? ` · ${esc(x.teachers)} 선생님` : ''}</small></td><td>${x.classes}회</td><td>${x.att_rate == null ? '-' : x.att_rate + '%'}</td><td>${x.ach.상 + x.ach.중 + x.ach.하 ? `${x.ach.상} · ${x.ach.중} · ${x.ach.하}` : '-'}</td><td>${x.hw_rate == null ? '-' : x.hw_rate + '%'}</td></tr>`).join('')}</table></div>`);
   const trendRows = d.trend.filter((t) => t.att || t.hw_rate != null || t.word_rate != null || t.online_rate != null || t.ach.상 + t.ach.중 + t.ach.하);
-  if (on.has('trend') && trendRows.length > 1) parts.push(`<div class="c"><h2>📈 달마다 변화</h2><table><tr><th>달</th><th>출석</th><th>숙제</th><th>단어</th><th>LEEDI</th><th>성취도 상·중·하</th></tr>${trendRows.map((t) => `<tr><td><b>${Number(t.month.slice(5))}월</b></td>${[t.att_rate, t.hw_rate, t.word_rate, t.online_rate].map((v) => `<td>${v == null ? '<small>-</small>' : `<div class="tb"><i style="width:${v}%"></i></div>${v}%`}</td>`).join('')}<td>${t.ach.상 + t.ach.중 + t.ach.하 ? `${t.ach.상} · ${t.ach.중} · ${t.ach.하}` : '<small>-</small>'}</td></tr>`).join('')}</table></div>`);
+  if (on.has('trend') && trendRows.length > 1) parts.push(`<div class="c"><h2>📈 달마다 변화</h2><table><tr><th>달</th><th>출석</th><th>숙제</th><th>단어</th><th>LEDDI</th><th>성취도 상·중·하</th></tr>${trendRows.map((t) => `<tr><td><b>${Number(t.month.slice(5))}월</b></td>${[t.att_rate, t.hw_rate, t.word_rate, t.online_rate].map((v) => `<td>${v == null ? '<small>-</small>' : `<div class="tb"><i style="width:${v}%"></i></div>${v}%`}</td>`).join('')}<td>${t.ach.상 + t.ach.중 + t.ach.하 ? `${t.ach.상} · ${t.ach.중} · ${t.ach.하}` : '<small>-</small>'}</td></tr>`).join('')}</table></div>`);
   if (on.has('att')) parts.push(`<div class="c"><h2>📅 출결</h2><div class="row4"><div><b>${d.att.출석}</b>출석</div><div><b>${d.att.지각}</b>지각</div><div><b>${d.att.결석}</b>결석</div><div><b>${d.att.조퇴}</b>조퇴</div></div>${d.att.list.filter((a) => a.status !== '출석').length ? `<div class="small">${d.att.list.filter((a) => a.status !== '출석').map((a) => `${md(a.date)} ${esc(a.course_name)} ${a.status}`).join(' · ')}</div>` : ''}</div>`);
   if (on.has('class') && d.classes.length) parts.push(`<div class="c"><h2>📘 수업 · 성취도</h2>${d.classes.map((c) => { const t = c.ach.상 + c.ach.중 + c.ach.하; return `<div class="crs"><div class="ch"><b>${esc(c.course_name)}</b><span>${esc(c.teacher_name || '')} 선생님 · 수업 ${c.classes}회</span></div>
     ${t ? `<div class="ach"><span class="a1" style="flex:${c.ach.상 || 0.001}">상 ${c.ach.상}</span><span class="a2" style="flex:${c.ach.중 || 0.001}">중 ${c.ach.중}</span><span class="a3" style="flex:${c.ach.하 || 0.001}">하 ${c.ach.하}</span></div>` : ''}
@@ -2070,7 +2070,7 @@ async function reportPage(db, token) {
   if (on.has('hw') && d.hw.total) parts.push(`<div class="c"><h2>✏️ 숙제</h2>${bar('다 해 옴', d.hw.rate, `○ ${d.hw.ok} · △ ${d.hw.part} · × ${d.hw.no}${d.hw.late ? ` · 늦게 해 옴 ${d.hw.late}` : ''} (총 ${d.hw.total}건)`)}</div>`);
   if (on.has('word') && d.word.list.length) parts.push(`<div class="c"><h2>🔤 영단어 시험</h2>${bar('한 번에 통과', d.word.first_rate, `시험 ${d.word.tests}번 · 평균 ${d.word.avg}점${d.word.retests ? ` · 재시험 ${d.word.retests}번` : ''}`)}
     <table><tr><th>날짜</th><th>범위</th><th>점수</th><th></th></tr>${d.word.list.map((w) => `<tr><td>${md(w.date)}</td><td>${esc(w.book || '')} ${esc(w.range || '')}${w.attempt > 1 ? ' <small>(재시험)</small>' : ''}</td><td>${w.score}/${w.total}</td><td>${w.passed ? '<span class="ok">통과</span>' : '<span class="no">재시험</span>'}</td></tr>`).join('')}</table></div>`);
-  if (on.has('online') && d.online.total) parts.push(`<div class="c"><h2>💻 LEEDI 과제</h2>${bar('다 함', d.online.rate, `○ ${d.online.ok} · △ ${d.online.part} · × ${d.online.no}${d.online.late ? ` · 늦게 함 ${d.online.late}` : ''} (총 ${d.online.total}개)`)}
+  if (on.has('online') && d.online.total) parts.push(`<div class="c"><h2>💻 LEDDI 과제</h2>${bar('다 함', d.online.rate, `○ ${d.online.ok} · △ ${d.online.part} · × ${d.online.no}${d.online.late ? ` · 늦게 함 ${d.online.late}` : ''} (총 ${d.online.total}개)`)}
     <table><tr><th>낸 날</th><th>과제</th><th>결과</th></tr>${d.online.list.map((t) => `<tr><td>${md(t.assigned_date)}</td><td>${esc(t.title)}${t.score != null ? ` <small>${t.score}점</small>` : ''}</td><td>${mark(t.status)}${t.done_late_at ? ' <small>늦게 함</small>' : ''}</td></tr>`).join('')}</table></div>`);
   if (on.has('makeup') && d.makeups.length) parts.push(`<div class="c"><h2>🔁 보강 수업</h2>${d.makeups.map((x) => `<div class="mk2"><b>${md(x.date)} ${esc(x.start_time || '')}</b> ${esc(x.course_name || '')}${x.attend ? ` · ${esc(x.attend)}` : ''}<div class="small">사유: ${esc(x.reason || '')}${x.content ? `<br>내용: ${esc(x.content)}` : ''}</div></div>`).join('')}</div>`);
   if (on.has('feedback') && d.feedbacks.length) parts.push(`<div class="c"><h2>📝 선생님 피드백</h2>${d.feedbacks.map((f) => `<div class="fb"><div class="small"><b>${esc(f.course_name)}</b> · ${esc(f.teacher_name || '')} 선생님</div><p>${esc(f.content).replace(/\n/g, '<br>')}</p></div>`).join('')}</div>`);
