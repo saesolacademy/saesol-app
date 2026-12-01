@@ -1,3 +1,33 @@
+// 비밀번호 보기: 모든 비밀번호 칸 옆에 👁 버튼 (누르면 보이고, 다시 누르면 숨겨요)
+(() => {
+  const wrap = (inp) => {
+    if (inp.dataset.pwEye) return;
+    inp.dataset.pwEye = '1';
+    const box = document.createElement('span');
+    box.className = 'pw-wrap';
+    inp.parentNode.insertBefore(box, inp);
+    box.appendChild(inp);
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'pw-eye'; b.tabIndex = -1;
+    b.title = '비밀번호 보기'; b.setAttribute('aria-label', '비밀번호 보기'); b.textContent = '👁';
+    b.onmousedown = (e) => e.preventDefault();
+    b.onclick = () => {
+      const show = inp.type === 'password';
+      inp.type = show ? 'text' : 'password';
+      b.classList.toggle('on', show);
+      b.title = show ? '비밀번호 숨기기' : '비밀번호 보기';
+      b.textContent = show ? '🙈' : '👁';
+      inp.focus();
+    };
+    box.appendChild(b);
+  };
+  const scan = (root) => { if (root.querySelectorAll) root.querySelectorAll('input[type=password]').forEach(wrap); };
+  const start = () => {
+    scan(document);
+    new MutationObserver((ms) => ms.forEach((m) => m.addedNodes.forEach((n) => n.nodeType === 1 && (n.matches && n.matches('input[type=password]') ? wrap(n) : scan(n))))).observe(document.body, { childList: true, subtree: true });
+  };
+  if (document.body) start(); else document.addEventListener('DOMContentLoaded', start);
+})();
 // 새솔 학생 숙제 앱 — 안 끝난 숙제와 재시험 일정을 한 화면에서 봐요.
 (() => {
   const $ = (s, el = document) => el.querySelector(s);
