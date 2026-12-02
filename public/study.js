@@ -166,6 +166,32 @@
     </div>`;
     $('#menu').onclick = menu;
     document.querySelectorAll('[data-rec]').forEach((b) => (b.onclick = () => recorder(d.online.find((t) => t.id === Number(b.dataset.rec)))));
+    if (window.SaesolPush) SaesolPush.state().then((st) => {
+      let later = false; try { later = localStorage.getItem('pushAskLater') > String(Date.now()); } catch {}
+      if (!['off', 'need-install'].includes(st) || later || !$('.study-sum')) return;
+      const c = document.createElement('div'); c.className = 'card push-ask';
+      c.innerHTML = `<span style="font-size:22px">🔔</span><div style="flex:1"><b>알림 켜기</b><div class="small muted">새 숙제·재시험·보강을 "띵" 하고 알려 줘요</div></div><button class="btn primary sm" id="pa">켜기</button><button class="btn sm" id="pl">나중에</button>`;
+      $('.study-sum').after(c);
+      c.querySelector('#pa').onclick = () => menu();
+      c.querySelector('#pl').onclick = () => { try { localStorage.setItem('pushAskLater', String(Date.now() + 7 * 864e5)); } catch {} c.remove(); };
+    }).catch(() => {});
+  }
+  // 🔔 숙제·재시험·보강이 생기면 휴대폰으로 "띵"
+  async function pushBox(box) {
+    if (!box || !window.SaesolPush) return;
+    const P = window.SaesolPush;
+    const st = await P.state().catch(() => 'unsupported');
+    const msg = {
+      on: '✅ 이 휴대폰으로 알림을 받고 있어요',
+      off: '새 숙제·재시험·보강이 생기면 "띵" 하고 알려 줘요',
+      'need-install': '아이폰은 <b>홈 화면에 추가한 앱</b>에서만 알림을 켤 수 있어요. 사파리 아래 <b>공유(□↑) → 홈 화면에 추가</b> 후, 그 앱에서 다시 켜 주세요',
+      denied: '알림이 꺼져 있어요. 휴대폰 <b>설정 → 알림</b>에서 이 앱의 알림을 허용해 주세요',
+      unsupported: '이 브라우저는 알림이 안 돼요. 크롬이나 사파리(홈 화면 앱)로 열어 주세요',
+    }[st];
+    box.innerHTML = `<div class="push-line">${msg}</div>${st === 'off' ? '<button class="btn primary big mt-s" id="pOn">🔔 알림 켜기</button>' : st === 'on' ? '<button class="btn big mt-s" id="pTest">시험 알림 보내기</button>' : ''}`;
+    const on = box.querySelector('#pOn'), t = box.querySelector('#pTest');
+    if (on) on.onclick = async () => { try { await P.enable(); await P.test(); toast('알림을 켰어요! 곧 "띵" 하고 와요'); pushBox(box); } catch (e) { toast(e.message); } };
+    if (t) t.onclick = async () => { await P.test(); toast('시험 알림을 보냈어요'); };
   }
   function menu() {
     const back = document.createElement('div');
@@ -176,6 +202,7 @@
         <label class="field"><span>새 비밀번호 (4자 이상)</span><input type="password" name="new_password" required autocomplete="new-password"></label>
         <label class="field"><span>새 비밀번호 한 번 더</span><input type="password" name="new2" required autocomplete="new-password"></label>
         <div class="err"></div><button class="btn primary big">비밀번호 바꾸기</button></form>
+      <div class="form-sec mt">🔔 알림</div><div id="pushBox" class="small muted">확인 중…</div>
       <button class="btn big mt" id="lo" style="margin-bottom:16px">로그아웃</button></div></div>`;
     document.body.appendChild(back);
     const close = () => back.remove();
@@ -190,7 +217,8 @@
         close(); toast('비밀번호를 바꿨어요');
       } catch (err) { $('.err', back).textContent = err.message; }
     };
-    $('#lo', back).onclick = async () => { await fetch('/api/logout', { method: 'POST', credentials: 'same-origin' }).catch(() => {}); close(); login(); };
+    $('#lo', back).onclick = async () => { if (window.SaesolPush) await SaesolPush.disable().catch(() => {}); await fetch('/api/logout', { method: 'POST', credentials: 'same-origin' }).catch(() => {}); close(); login(); };
+    pushBox($('#pushBox', back));
   }
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && $('.study-top')) home(); });
   home().catch(() => login());

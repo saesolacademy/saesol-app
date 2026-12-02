@@ -246,7 +246,7 @@
   // ───────── 메뉴 ─────────
   const NAV = [
     { group: null, items: [['', '🏠', '대시보드']] },
-    { group: '원장 전용', owner: true, items: [['teachers', '👥', '선생님 계정'], ['courses', '🗂️', '반 관리'], ['timetable', '📅', '선생님 시간표'], ['periods', '🗓️', '피드백 기간'], ['bills', '🧾', '청구서 보내기'], ['payimport', '💳', '결제·입금 대조'], ['finance', '💰', '매출·수익 🔒'], ['reports', '📊', '학습 보고서'], ['settings', '⚙️', '설정']] },
+    { group: '원장 전용', owner: true, items: [['teachers', '👥', '선생님 계정'], ['work', '🏫', '학원 접속 기록'], ['courses', '🗂️', '반 관리'], ['timetable', '📅', '선생님 시간표'], ['periods', '🗓️', '피드백 기간'], ['bills', '🧾', '청구서 보내기'], ['payimport', '💳', '결제·입금 대조'], ['finance', '💰', '매출·수익 🔒'], ['reports', '📊', '학습 보고서'], ['settings', '⚙️', '설정']] },
     { group: '학생 관리', items: [['attendance', '✅', '출결·수업 일지'], ['makeup', '🔁', '보강 수업'], ['online', '💻', 'LEDDI 과제', 'owner'], ['word', '📝', '단어시험 채점'], ['logs', '📒', '일지 모아 보기'], ['progress', '📈', '진도표'], ['feedback', '📝', '피드백 작성'], ['risks', '🚨', '이탈 신호 관리'], ['messages', '📨', '피드백·문자 발송 기록'], ['consultations', '💬', '상담 정리']] },
     { group: '기본 정보', items: [['students', '🎒', '학생 명부'], ['books', '📚', '교재 관리'], ['courses', '🗂️', '반 학생 넣기', 'manager']] },
   ];
@@ -260,10 +260,11 @@
     $('#app').innerHTML = `
       <div class="score-shell" id="shell">
         <div class="score-top"><div class="brand-mark">채</div><div style="flex:1"><b>${h(state.academy)} 채점</b><div class="small">${h(me.name)} ${roleLabel(me)}</div></div>
-          <button class="btn sm" id="logout">로그아웃</button></div>
+          <button class="btn sm" id="pushBtn" title="알림 설정">🔔</button><button class="btn sm" id="logout">로그아웃</button></div>
         <main class="main" id="main"></main>
       </div>`;
-    $('#logout').onclick = async () => { await api('POST', '/api/logout').catch(() => {}); state.me = null; location.hash = '#/'; showLogin(); };
+    $('#pushBtn').onclick = (e) => { e.preventDefault(); pushModal(); };
+    $('#logout').onclick = async () => { if (window.SaesolPush) await SaesolPush.disable().catch(() => {}); await api('POST', '/api/logout').catch(() => {}); state.me = null; location.hash = '#/'; showLogin(); };
   }
   function renderShell() {
     if (SCORE) return renderScoreShell();
@@ -282,14 +283,16 @@
           </nav>
           <div class="side-foot">
             <div class="who">${avatar(me.id, me.photo_v, me.name, 36)}<div>${h(me.name)} <small>${roleLabel(me)} · ${h(me.login_id)}</small></div></div>
-            <nav class="nav"><a href="#/me"><span class="ico">🔑</span>내 정보·비밀번호</a><a href="#" id="logout"><span class="ico">🚪</span>로그아웃</a></nav>
+            <nav class="nav"><a href="#" id="pushBtn"><span class="ico">🔔</span>알림 설정</a><a href="#/me"><span class="ico">🔑</span>내 정보·비밀번호</a><a href="#" id="logout"><span class="ico">🚪</span>로그아웃</a></nav>
           </div>
         </aside>
         <main class="main" id="main"></main>
       </div>`;
     $('#menuBtn').onclick = () => $('#shell').classList.toggle('menu-open');
+    $('#pushBtn').onclick = (e) => { e.preventDefault(); $('#shell').classList.remove('menu-open'); pushModal(); };
     $('#logout').onclick = async (e) => {
       e.preventDefault();
+      if (window.SaesolPush) await SaesolPush.disable().catch(() => {});
       await api('POST', '/api/logout').catch(() => {});
       state.me = null;
       location.hash = '#/';
@@ -331,7 +334,7 @@
   // 표가 있는 화면에는 언제나 [⬇ 엑셀] 버튼을 달아요 (학생 명부·매출은 따로 있어요)
   const XLS_TITLES = { attendance: '출결', logs: '일지모아보기', progress: '진도표', messages: '문자발송기록', consultations: '상담', books: '교재', bills: '청구서', courses: '반', teachers: '선생님', risks: '이탈신호', payimport: '입금대조', feedback: '피드백' };
   function addXlsButton(main, key) {
-    if (SCORE || key === 'students' || key === 'finance' || key === 'timetable' || key === 'makeup' || key === 'online' || key === 'riy' || key === 'reports' || key === '' || $('#xlsBtn', main)) return;
+    if (SCORE || key === 'students' || key === 'finance' || key === 'timetable' || key === 'makeup' || key === 'online' || key === 'riy' || key === 'reports' || key === 'work' || key === '' || $('#xlsBtn', main)) return;
     const head = $('.page-head', main);
     if (!head) return;
     const btn = document.createElement('button');
@@ -624,6 +627,7 @@
         <a class="card stat ${s.today_alerts.length ? 'warn' : ''}" href="#/attendance" style="text-decoration:none"><div class="label">🔔 오늘 출결 알림</div><div class="num">${s.today_alerts.reduce((a, b) => a + b.n, 0)}<small>건</small></div><div class="sub">${h(alertTxt)}</div></a>
         ${MG ? '' : `<a class="card stat ${s.risk_high ? 'warn' : ''}" href="#/risks" style="text-decoration:none"><div class="label">🚨 이탈 신호</div><div class="num">${s.risk_total}<small>명</small></div><div class="sub">높음 ${s.risk_high} · 상담 후속 ${s.consult_pending}건</div></a>`}
       </div>
+      <div id="workCard"></div>
       ${d.online_open ? `<div class="card mt mk-banner"><b>💻 LEDDI</b><span class="chip red">밀린 과제 ${d.online_open}건</span><span class="small muted">마감이 지났는데 체크 안 했거나 △·×인 과제</span><span class="space"></span><a class="btn sm" href="#/online">LEDDI 과제 →</a></div>` : ''}
       ${d.makeups && (d.makeups.today.length || d.makeups.todo) ? `<div class="card mt mk-banner"><b>🔁 보강</b>${d.makeups.today.map((m) => `<span class="chip ${m.status === '완료' ? 'green' : ''}">${h(m.start_time || '')} ${h(m.course_name || '반 없음')} · ${m.n}명${isOwner() && m.teacher_name ? ` · ${h(m.teacher_name)}` : ''}${m.status === '완료' ? ' ✓' : ''}</span>`).join('')}${d.makeups.todo ? `<span class="chip red">일지 안 쓴 보강 ${d.makeups.todo}건</span>` : ''}<span class="space"></span><a class="btn sm" href="#/makeup">보강 수업 →</a></div>` : ''}
       ${d.course_count ? countCardHtml(d.course_count, 'ccDash') : ''}
@@ -647,6 +651,8 @@
         </div>
       </div>`;
     $$('[data-go]', el).forEach((tr) => (tr.onclick = () => (location.hash = tr.dataset.go)));
+    { const pb = document.createElement('div'); pb.id = 'pushBanner'; const hero = $('.hero', el) || el.firstElementChild; hero.after(pb); renderPushBanner(pb); }
+    renderWorkCard($('#workCard', el), d);
     if (d.course_count) {
       wireCountCard($('#ccDash', el), d.course_count, (ids) => api('PUT', '/api/course-count/exclude', { ids }), () => router());
     }
@@ -667,11 +673,14 @@
         <h2>${prettyDate(date)} 수업</h2>
         ${todayData.courses.length ? `<div class="course-pick">${todayData.courses.map((c) => `
           <button data-course="${c.id}" class="${c.id === courseId ? 'on' : ''}"><b>${h(c.name)}</b>
-          <span class="small muted row" style="gap:6px;margin:3px 0">${h(c.start_time || '')} ${withAvatar(c.teacher_id, c.teacher_photo_v, c.teacher_name, 18)}</span>
+          <span class="small muted row" style="gap:6px;margin:3px 0">${h(c.start_time || '')}${c.end_time ? `~${h(c.end_time)}` : ''} ${withAvatar(c.teacher_id, c.teacher_photo_v, c.teacher_name, 18)}</span>
+          ${c.change ? `<span class="chip orange" title="${h(c.change.reason || '')}">🔁 ${c.change.orig_date === c.change.new_date ? '시간 변경' : `${prettyDate(c.change.orig_date)} 수업 옮김`}</span>` : ''}
           ${c.checked_count ? `<span class="chip green">완료 ${c.checked_count}/${c.student_count}</span>` : `<span class="chip">${c.student_count}명 · 아직</span>`}</button>`).join('')}</div>`
           : '<div class="muted">이 날짜에 잡힌 수업이 없어요.</div>'}
+        ${(todayData.moved_away || []).map((x) => `<div class="banner mt-s">📅 <b>${h(x.course_name)}</b> 수업은 <a href="#/attendance?date=${x.new_date}&course=${x.course_id}"><b>${prettyDate(x.new_date)} ${h(x.start_time || '')}</b></a>로 옮겼어요 · 사유: ${h(x.reason || '')}</div>`).join('')}
         ${others.length ? `<div class="row mt"><span class="small muted">다른 반 고르기</span><select id="other" style="width:auto"><option value="">선택</option>${others.map((c) => `<option value="${c.id}" ${c.id === courseId ? 'selected' : ''}>${h(c.name)}</option>`).join('')}</select></div>` : ''}
       </div>
+      <div id="chgbox"></div>
       <div id="sheet"></div>
       <div id="logbox"></div>`;
 
@@ -680,11 +689,36 @@
     $$('[data-course]', el).forEach((b) => (b.onclick = () => go(b.dataset.course)));
     if ($('#other')) $('#other').onchange = (e) => e.target.value && go(e.target.value);
     if (courseId) {
+      if (!isManager()) renderChanges($('#chgbox'), courseId, date, todayData.courses.find((c) => c.id === courseId), all.courses.find((c) => c.id === courseId));
       await renderSheet($('#sheet'), courseId, date);
       if (!isManager()) await renderLog($('#logbox'), courseId, date); // 감독은 출결만 (수업 일지는 안 보여요)
     }
   }
 
+
+  // 고등부: 학생 결석 등으로 수업 날짜·시간이 바뀔 때 (원래 수업 → 바뀐 날짜·시간·사유)
+  async function renderChanges(box, courseId, date, today_, course) {
+    const d = await api('GET', `/api/courses/${courseId}/changes`);
+    if (!d.high && !d.changes.length) { box.innerHTML = ''; return; }
+    const ch = today_ && today_.change;
+    box.innerHTML = `<div class="card chg-card">
+      <div class="row"><b>📅 수업 날짜·시간 변경</b> <span class="small muted">고등부 수업</span><span class="space"></span><button class="btn sm primary" id="chgAdd">＋ 이 수업 바꾸기</button></div>
+      ${ch ? `<div class="banner mt-s">🔁 이 날 수업은 ${ch.orig_date === ch.new_date ? '<b>시간을 바꾼</b> 수업이에요' : `<b>${prettyDate(ch.orig_date)}</b> 수업을 옮겨 온 거예요`} · 사유: ${h(ch.reason || '')}</div>` : ''}
+      ${d.changes.length ? `<div class="chg-list mt-s">${d.changes.map((x) => `<div class="chg-row"><span>${prettyDate(x.orig_date)}</span><span>→</span><b>${prettyDate(x.new_date)} ${h(x.start_time || '')}${x.end_time ? `~${h(x.end_time)}` : ''}</b><span class="small muted">${h(x.reason || '')} · ${h(x.created_by_name || '')}</span><span class="space"></span><a class="btn sm" href="#/attendance?date=${x.new_date}&course=${courseId}">그날 출결·일지</a><button class="btn sm danger-ghost" data-chdel="${x.id}">취소</button></div>`).join('')}</div>`
+        : '<div class="small muted mt-s">학생 결석 등으로 수업을 다른 날·시간으로 옮기면, 옮긴 날 수업 목록에 나와서 그날 출결과 일지를 쓸 수 있어요.</div>'}
+    </div>`;
+    $('#chgAdd', box).onclick = () => modal({
+      title: `📅 ${course ? course.name : ''} 수업 바꾸기`, submitText: '바꾸기',
+      body: `<div class="grid g2"><label class="field"><span>원래 수업 날짜</span><input type="date" name="orig_date" value="${h(ch ? ch.orig_date : date)}" required></label>
+          <label class="field"><span>바뀐 수업 날짜</span><input type="date" name="new_date" value="${h(date)}" required></label></div>
+        <div class="grid g2 mt-s"><label class="field"><span>바뀐 시작 시간</span><input type="time" name="start_time" step="600" value="${h(today_ ? today_.start_time || '' : course && course.start_time || '')}" required></label>
+          <label class="field"><span>바뀐 끝 시간</span><input type="time" name="end_time" step="600" value="${h(today_ ? today_.end_time || '' : course && course.end_time || '')}"></label></div>
+        <label class="field mt-s"><span>바꾼 사유</span><textarea name="reason" required placeholder="예: 학생 2명 수행평가로 결석 → 금요일로 옮김" style="min-height:70px"></textarea></label>
+        <div class="small muted mt-s">시간만 바꿀 땐 두 날짜를 똑같이 두세요. 원래 날짜에는 이 수업이 빠지고, 바뀐 날짜 수업 목록에 나와요. 바꾼 걸 학부모님께 알리려면 [학생 명부 → 문자 보내기]를 써 주세요.</div>`,
+      onSubmit: async (v) => { await api('POST', `/api/courses/${courseId}/changes`, v); toast('수업을 바꿨어요'); location.hash = `#/attendance?date=${v.new_date}&course=${courseId}`; router(); },
+    });
+    $$('[data-chdel]', box).forEach((b) => (b.onclick = async () => { if (!confirm('이 변경을 취소하고 원래 날짜·시간으로 되돌릴까요?\n(옮긴 날에 쓴 출결·일지는 그대로 남아요)')) return; await api('DELETE', `/api/course-changes/${b.dataset.chdel}`); toast('되돌렸어요'); router(); }));
+  }
   // ───────── 수업 일지 ─────────
   // 목차 수업 한 줄 요약: "개념원리 공통수학1 · Ⅰ. 다항식 › 1. 다항식의 연산 › 01 … · p.10~13"
   function tocText(raw) {
@@ -2359,6 +2393,105 @@
       });
     });
   }
+
+  // ───────── 푸시 알림 ("띵") ─────────
+  const PUSH_WHAT = () => isOwner()
+    ? ['🏫 선생님이 학원 인터넷으로 올인원에 처음 들어왔을 때 (하루 한 번)', '📮 선생님 요청사항·회신', '🔁 선생님이 보강 등록', '🎙 LEDDI 리딩 녹음 도착', '🚨 보안 알림 (등록 안 된 기기 접속 등)']
+    : ['📮 원장님 요청사항·회신', '📒 수업 일지 안 쓴 반 알림', '🎙 내 반 학생 리딩 녹음 도착'];
+  async function pushModal() {
+    if (!window.SaesolPush) return toast('알림 기능을 불러오지 못했어요. 새로고침해 주세요');
+    const P = window.SaesolPush;
+    const st = await P.state();
+    const how = {
+      'need-install': `<div class="banner warn">📱 <b>아이폰·아이패드</b>는 <b>홈 화면에 추가한 앱</b>에서만 알림을 받을 수 있어요.</div>
+        <ol class="small" style="line-height:1.9;padding-left:20px;margin:8px 0 0"><li>사파리로 이 주소를 열어요</li><li>아래 <b>공유 버튼(□↑)</b> → <b>홈 화면에 추가</b></li><li>홈 화면에 생긴 앱 아이콘으로 열고 로그인</li><li>다시 여기 <b>🔔 알림 설정</b>에서 [알림 켜기]</li></ol>`,
+      unsupported: '<div class="banner warn">이 브라우저는 알림을 지원하지 않아요. <b>크롬</b>(안드로이드·PC)이나 <b>사파리</b>(아이폰, 홈 화면 앱)에서 열어 주세요.</div>',
+      denied: `<div class="banner warn">이 기기에서 알림이 <b>차단</b>돼 있어요. 아래처럼 허용으로 바꾼 뒤 새로고침해 주세요.</div>
+        <ul class="small" style="line-height:1.9;padding-left:20px;margin:8px 0 0"><li><b>PC 크롬</b>: 주소창 왼쪽 자물쇠(🔒) → 알림 → 허용</li><li><b>안드로이드</b>: 휴대폰 설정 → 애플리케이션 → 크롬(또는 이 앱) → 알림 → 허용</li><li><b>아이폰</b>: 설정 → 알림 → 이 앱 이름 → 알림 허용</li></ul>`,
+      off: '<div class="small muted">이 기기(휴대폰·태블릿·PC)마다 한 번씩 켜 주세요. 켜 둔 모든 기기에 알림이 함께 와요.</div>',
+      on: '<div class="banner" style="background:#eef6e3">✅ 이 기기로 알림을 받고 있어요</div>',
+    }[st];
+    modal({
+      title: '🔔 알림 설정 (휴대폰 "띵" 알림)', submitText: st === 'on' ? '시험 알림 보내기' : '알림 켜기',
+      body: `${how}<div class="mt"><b class="small">이런 알림이 와요</b><ul class="small" style="line-height:1.8;padding-left:20px;margin:4px 0 0">${PUSH_WHAT().map((x) => `<li>${x}</li>`).join('')}</ul></div>
+        <div class="small muted mt">문자는 나가지 않아요 · 로그아웃하면 이 기기 알림도 꺼져요</div>`,
+      foot: st === 'on' ? '<button type="button" class="btn danger-ghost" id="pushOff">이 기기 알림 끄기</button>' : '',
+      onOpen: (form, close) => { const off = $('#pushOff', form.closest('.modal')); if (off) off.onclick = async () => { await P.disable(); toast('이 기기 알림을 껐어요'); close(); renderPushBanner($('#pushBanner')); }; },
+      onSubmit: async () => {
+        if (st === 'need-install' || st === 'unsupported' || st === 'denied') return true;
+        if (st !== 'on') { await P.enable(); toast('알림을 켰어요! 시험 알림을 보낼게요'); }
+        await P.test(); toast('시험 알림을 보냈어요. 잠시 뒤 "띵" 하고 와요');
+        renderPushBanner($('#pushBanner'));
+      },
+    });
+  }
+  async function renderPushBanner(box) {
+    if (!box || !window.SaesolPush) return;
+    let st; try { st = await SaesolPush.state(); } catch { return; }
+    const skip = (() => { try { return localStorage.getItem('pushAskLater') > String(Date.now()); } catch { return false; } })();
+    if (st === 'on' || st === 'unsupported' || st === 'denied' || skip) { box.innerHTML = ''; return; }
+    box.innerHTML = `<div class="card mt push-ask"><span style="font-size:24px">🔔</span><div style="flex:1"><b>휴대폰 알림을 켜 주세요</b><div class="small muted">${isOwner() ? '선생님 학원 접속, 요청사항, 녹음 도착 등을' : '원장님 요청, 일지 안 쓴 반 등을'} 앱을 안 열어도 바로 "띵" 하고 받아요${st === 'need-install' ? ' · 아이폰은 홈 화면 앱에서 켜요' : ''}</div></div>
+      <button class="btn primary" id="pushOn">${st === 'need-install' ? '켜는 방법' : '알림 켜기'}</button><button class="btn sm" id="pushLater">나중에</button></div>`;
+    $('#pushOn', box).onclick = () => pushModal();
+    $('#pushLater', box).onclick = () => { try { localStorage.setItem('pushAskLater', String(Date.now() + 7 * 864e5)); } catch {} box.innerHTML = ''; };
+  }
+  // ───────── 근태 (출근·퇴근) ─────────
+  const hm = (t) => (t ? t.slice(0, 5) : '');
+  async function renderWorkCard(box, d) {
+    if (!box) return;
+    if (isOwner()) {
+      const st = d.staff_today || [];
+      if (!st.length) { box.innerHTML = ''; return; }
+      box.innerHTML = `<div class="card mt work-card"><div class="row"><h2 style="margin:0">🏫 오늘 학원 접속</h2><span class="small muted">학원 인터넷으로 올인원을 처음 연 시각 · 원장님만 보여요</span><span class="space"></span><a class="btn sm" href="#/work">기록 보기 →</a></div>
+        <div class="work-list mt-s">${st.map((x) => `<div class="work-item ${x.first_seen ? 'ok' : ''}">
+          ${withAvatar(x.id, x.photo_v, x.name, 26)}
+          <span class="small muted">첫 수업 ${h(x.std || '-')}</span>
+          ${x.first_seen ? `<b>${hm(x.first_seen)} 접속</b>` : '<span class="chip">아직 접속 전</span>'}</div>`).join('')}</div></div>`;
+      return;
+    }
+    let w;
+    try { w = await api('GET', '/api/work/me'); } catch { box.innerHTML = ''; return; }
+    if (!w.ips_set || !w.button) { box.innerHTML = ''; return; } // 지금은 선생님 화면에 출근 버튼을 안 보여요
+    const r = w.record || {};
+    box.innerHTML = `<div class="card mt work-card me"><div class="row" style="gap:10px">
+        <div><h2 style="margin:0">🕘 출근 체크</h2><div class="small muted">오늘 기준 ${h(w.std.time || '-')} (${h(w.std.from)}) · 이번 달 출근 ${w.month.days || 0}일${w.month.late ? ` · 지각 ${w.month.late}번` : ''}</div></div><span class="space"></span>
+        ${r.in_at ? `<span class="chip ${r.late_min > 0 ? 'red' : 'green'}">${hm(r.in_at)} 출근${r.late_min > 0 ? ` · ${r.late_min}분 늦음` : ''}</span>${r.out_at ? `<span class="chip">${hm(r.out_at)} 퇴근</span>` : ''}` : ''}
+        ${!r.in_at ? `<button class="btn primary big" id="wIn" ${w.at_academy ? '' : 'disabled'}>출근하기</button>` : `<button class="btn" id="wOut" ${w.at_academy ? '' : 'disabled'}>${r.out_at ? '퇴근 다시 찍기' : '퇴근하기'}</button>`}
+      </div>${w.at_academy ? `<div class="small green-t mt-s">✓ ${h(w.place)} 인터넷에 연결돼 있어요</div>` : '<div class="small red-t mt-s">학원 와이파이(인터넷)에 연결된 PC·휴대폰에서만 누를 수 있어요</div>'}</div>`;
+    const punch = async (kind) => { try { const x = await api('POST', `/api/work/${kind}`); toast(kind === 'in' ? `${hm(x.in_at)} 출근했어요${x.late_min > 0 ? ` (${x.late_min}분 늦음)` : ''}` : `${hm(x.out_at)} 퇴근했어요`); renderWorkCard(box, d); } catch (e) { toast(e.message); } };
+    if ($('#wIn', box)) $('#wIn', box).onclick = () => punch('in');
+    if ($('#wOut', box)) $('#wOut', box).onclick = () => punch('out');
+  }
+  async function pageWork(el, _p, query) {
+    const month = /^\d{4}-\d{2}$/.test(query.month || '') ? query.month : todayStr().slice(0, 7);
+    const [d, ipd] = await Promise.all([api('GET', `/api/work?month=${month}`), api('GET', '/api/work/ips')]);
+    const reload = () => router();
+    const byU = new Map(d.staff.map((u) => [u.id, d.records.filter((r) => r.user_id === u.id)]));
+    const sum = (list) => ({ days: list.filter((r) => r.in_at).length, late: list.filter((r) => r.late_min > 0).length, lateMin: list.reduce((a, r) => a + (r.late_min > 0 ? r.late_min : 0), 0), miss: list.filter((r) => !r.in_at && r.first_seen).length });
+    const registered = ipd.ips.some((x) => x.ip === ipd.my_ip);
+    el.innerHTML = `
+      <div class="page-head"><div><h1>🏫 학원 접속 기록</h1><p>선생님이 <b>학원 인터넷으로 올인원을 처음 연 시각</b>이 날마다 남아요. 원장님만 볼 수 있어요. (출근 버튼은 지금 선생님 화면에 보이지 않아요)</p></div>
+        <div class="row"><input type="month" id="wmon" value="${h(month)}" style="width:auto"></div></div>
+      <div class="card ${ipd.ips.length ? '' : 'mk-sec todo'}">
+        <h2>🌐 학원 인터넷 등록 ${ipd.ips.length ? '' : '<span class="chip red">먼저 해 주세요</span>'}</h2>
+        <div class="small muted">학원에 있는 PC에서 이 화면을 열고 <b>[지금 이 인터넷 등록]</b>을 누르세요. 교실마다 인터넷(공유기)이 다르면 교실마다 한 번씩 등록해요.</div>
+        <div class="row mt-s" style="gap:8px"><span>지금 이 기기의 인터넷 주소: <b>${h(ipd.my_ip || '알 수 없음')}</b></span>${registered ? '<span class="chip green">등록됨 ✓</span>' : `<input type="text" id="ipLabel" placeholder="이름 (예: 1관 교실)" style="width:160px"><button class="btn primary" id="ipAdd">지금 이 인터넷 등록</button>`}</div>
+        ${ipd.ips.length ? `<div class="chips mt-s">${ipd.ips.map((x, i) => `<span class="chip">${h(x.label || '학원')} · ${h(x.ip)} <button class="btn sm danger-ghost" data-ipdel="${i}" style="padding:0 6px">✕</button></span>`).join('')}</div>` : ''}
+      </div>
+      ${d.staff.map((u) => { const list = byU.get(u.id); const S = sum(list); return `<div class="card mt">
+        <div class="row"><h2 style="margin:0">${withAvatar(u.id, u.photo_v, u.name, 26)}</h2><span class="space"></span><span class="chip">학원 접속 ${list.filter((r) => r.first_seen).length}일</span></div>
+        ${list.length ? `<div class="table-wrap mt-s"><table class="list"><thead><tr><th>날짜</th><th>학원 첫 접속</th><th>참고 메모</th></tr></thead><tbody>${list.map((r) => `<tr>
+          <td style="white-space:nowrap">${prettyDate(r.date)}</td><td><b>${hm(r.first_seen) || '-'}</b></td>
+          <td><input type="text" value="${h(r.memo || '')}" data-wmemo="${r.id}" placeholder="예: 병원 들렀다 옴 (원장 확인)" style="min-width:180px"></td></tr>`).join('')}</tbody></table></div>` : '<div class="small muted mt-s">이 달 기록이 없어요</div>'}
+      </div>`; }).join('')}`;
+    $('#wmon').onchange = (e) => (location.hash = `#/work?month=${e.target.value}`);
+    const saveIps = async (ips) => { await api('PUT', '/api/work/ips', { ips }); toast('저장했어요'); reload(); };
+    if ($('#ipAdd')) $('#ipAdd').onclick = () => saveIps([...ipd.ips, { ip: ipd.my_ip, label: $('#ipLabel').value.trim() || `교실 ${ipd.ips.length + 1}` }]);
+    $$('[data-ipdel]', el).forEach((b) => (b.onclick = () => { if (confirm('이 인터넷 등록을 지울까요?')) saveIps(ipd.ips.filter((_, i) => i !== Number(b.dataset.ipdel))); }));
+    $$('[data-wstd]', el).forEach((inp) => (inp.onchange = async () => { await api('PUT', `/api/users/${inp.dataset.wstd}/work-start`, { work_start: inp.value }); toast('기준 시각을 저장했어요'); }));
+    $$('[data-wmemo]', el).forEach((inp) => (inp.onchange = async () => { await api('PATCH', `/api/work/${inp.dataset.wmemo}`, { memo: inp.value }); toast('메모를 저장했어요'); }));
+  }
+
   // ───────── 보강 수업 ─────────
   const mkSeg = (name, opts, val) => `<div class="seg sm" data-mseg="${name}">${opts.map((v) => `<button type="button" data-v="${v}" class="${val === v ? 'on' : ''}">${v}</button>`).join('')}</div>`;
   function wireSeg(root) {
@@ -4437,6 +4570,7 @@
     online: { render: pageOnline, allow: () => !isManager() },
     riy: { render: pageRiy, owner: true },
     reports: { render: pageReports, owner: true },
+    work: { render: pageWork, owner: true },
     books: { render: pageBooks },
     logs: { render: pageLogs },
     word: { render: pageWord },

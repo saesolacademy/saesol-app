@@ -501,6 +501,53 @@ export const SCHEMA = [
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     deleted_at TEXT
   )`,
+  `CREATE TABLE IF NOT EXISTS staff_attendance (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    date TEXT NOT NULL,
+    in_at TEXT,
+    in_ip TEXT,
+    out_at TEXT,
+    out_ip TEXT,
+    first_seen TEXT,
+    first_seen_ip TEXT,
+    std_time TEXT,
+    late_min INTEGER,
+    memo TEXT,
+    UNIQUE (user_id, date)
+  )`,
+  `CREATE TABLE IF NOT EXISTS course_changes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    course_id INTEGER NOT NULL,
+    orig_date TEXT NOT NULL,
+    new_date TEXT NOT NULL,
+    start_time TEXT,
+    end_time TEXT,
+    reason TEXT,
+    created_by INTEGER,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE (course_id, orig_date)
+  )`,
+  `CREATE TABLE IF NOT EXISTS push_subs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    endpoint TEXT NOT NULL UNIQUE,
+    device TEXT,
+    last_id INTEGER NOT NULL DEFAULT 0,
+    fails INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  )`,
+  `CREATE TABLE IF NOT EXISTS notifications (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    title TEXT NOT NULL,
+    body TEXT,
+    url TEXT,
+    dedupe TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    read_at TEXT,
+    UNIQUE (user_id, dedupe)
+  )`,
   `CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY,
     value TEXT
@@ -535,6 +582,10 @@ export const SCHEMA = [
   `CREATE INDEX IF NOT EXISTS idx_report_tok ON monthly_reports (token)`,
   `CREATE INDEX IF NOT EXISTS idx_rec_task ON recordings (task_id, student_id)`,
   `CREATE INDEX IF NOT EXISTS idx_riy_level ON riy_books (level, seq)`,
+  `CREATE INDEX IF NOT EXISTS idx_cchg_new ON course_changes (new_date)`,
+  `CREATE INDEX IF NOT EXISTS idx_staff_att ON staff_attendance (date)`,
+  `CREATE INDEX IF NOT EXISTS idx_noti_user ON notifications (user_id, id)`,
+  `CREATE INDEX IF NOT EXISTS idx_push_user ON push_subs (user_id)`,
 ];
 
 export const DEFAULT_SETTINGS = {
@@ -629,6 +680,7 @@ const MIGRATIONS = [
   'ALTER TABLE online_tasks ADD COLUMN riy_book_id INTEGER',
   'ALTER TABLE riy_books ADD COLUMN cover TEXT',
   'ALTER TABLE riy_books ADD COLUMN cover_v INTEGER',
+  'ALTER TABLE users ADD COLUMN work_start TEXT',
   'ALTER TABLE users ADD COLUMN photo TEXT',
   'ALTER TABLE users ADD COLUMN photo_v INTEGER',
   'ALTER TABLE users ADD COLUMN staff_role TEXT',

@@ -1,14 +1,25 @@
 {
+  "id": "/study",
   "name": "새솔 노트",
   "short_name": "새솔 노트",
-  "description": "새솔학원 학생 앱 · 숙제와 재시험 일정",
+  "description": "새솔학원 학생 앱 · 숙제·재시험·보강·리딩 녹음",
   "start_url": "/study",
-  "scope": "/",
+  "scope": "/study",
   "display": "standalone",
   "background_color": "#f7f9f2",
   "theme_color": "#8dc63f",
   "icons": [
-    { "src": "/icons/study-192.png?v=2", "sizes": "192x192", "type": "image/png", "purpose": "any maskable" },
-    { "src": "/icons/study-512.png?v=2", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+    {
+      "src": "/icons/study-192.png?v=2",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icons/study-512.png?v=2",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
   ]
 }

@@ -5,6 +5,7 @@ import { BUILTIN_TOC } from './toc.js';
 import { ensureSchema, DEFAULT_SETTINGS, TEACHER_VIEW_LABELS } from './schema.js';
 import { hashPassword, verifyPassword, createSession, sessionCookie, currentUser, newToken } from './auth.js';
 import { sendMessages, fillTemplate, solapiReady } from './sms.js';
+import { vapidKeys, pushPing } from './push.js';
 
 // ───────── 공통 도구 ─────────
 
@@ -124,7 +125,7 @@ const publicUser = (u) => ({ id: u.id, login_id: u.login_id, name: u.name, role:
 
 const routes = [];
 // 감독이 쓸 수 없는 기능 (수업 일지·상담·피드백 작성·진도·이탈 신호·숙제 검사·요청 외)
-const MANAGER_BLOCK = [/^\/api\/riy/, /^\/api\/recordings/, /^\/api\/online/, /^\/api\/reports/, /^\/api\/makeups/, /^\/api\/sms-queue/, /^\/api\/classlog/, /^\/api\/logs/, /^\/api\/progress/, /^\/api\/consultations/, /^\/api\/feedback/, /^\/api\/risks/, /^\/api\/hwchecks/, /^\/api\/courses\/\d+\/(units|tracks|indiv|toc|log-fields|copy-setup)/];
+const MANAGER_BLOCK = [/^\/api\/work\/(ips|\d+)/, /^\/api\/course-changes/, /^\/api\/courses\/\d+\/changes/, /^\/api\/riy/, /^\/api\/recordings/, /^\/api\/online/, /^\/api\/reports/, /^\/api\/makeups/, /^\/api\/sms-queue/, /^\/api\/classlog/, /^\/api\/logs/, /^\/api\/progress/, /^\/api\/consultations/, /^\/api\/feedback/, /^\/api\/risks/, /^\/api\/hwchecks/, /^\/api\/courses\/\d+\/(units|tracks|indiv|toc|log-fields|copy-setup)/];
 function route(method, path, handler, opts = {}) {
   const keys = [];
   const re = new RegExp('^' + path.replace(/:(\w+)/g, (_, k) => (keys.push(k), '([^/]+)')) + '$');
@@ -1023,6 +1024,7 @@ async function securityAlert(db, env, request, user, kind, detail, devTok) {
   const recent = await q.first(db, `SELECT id FROM security_events WHERE kind = ? AND device_hint = ? AND created_at > datetime('now', '-1 hour')`, kind, hint);
   await q.run(db, 'INSERT INTO security_events (kind, detail, ip, user_agent, device_hint, user_id) VALUES (?, ?, ?, ?, ?, ?)', kind, detail, ip, ua, hint, user ? user.id : null);
   if (recent) return;
+  await notifySafe(env, db, await ownerIds(db), { title: `🚨 보안 알림: ${kind}`, body: `${deviceName(ua)}${ip ? ` · IP ${ip}` : ''} · 본인이 아니면 비밀번호를 바꿔 주세요`, url: '/#/', dedupe: `sec|${Date.now()}` });
   const phone = await secGet(db, 'alert_phone');
   if (!phone) return;
   const settings = await getSettings(db);
@@ -1515,6 +1517,10 @@ route('POST', '/api/makeups', async ({ env, db, user, body }) => {
   try { await mkSaveStudents(db, user, id, body.student_ids); } catch (e) { await q.run(db, 'DELETE FROM makeups WHERE id = ?', id); throw e; }
   const m = await q.first(db, 'SELECT * FROM makeups WHERE id = ?', id);
   const sms = await mkSend(env, db, user, await getSettings(db), m, body);
+  const cn = courseId ? (await q.first(db, 'SELECT name FROM courses WHERE id = ?', courseId) || {}).name : '';
+  const when = mkWhen(m);
+  if (user.role !== 'owner') await notifySafe(env, db, await ownerIds(db), { title: `🔁 보강 등록 · ${user.name} 선생님`, body: `${cn || '보강'} ${when} · ${body.student_ids.length}명 · ${f.reason}`, url: '/#/makeup', dedupe: `mk|${id}` });
+  await notifySafe(env, db, await studentUserIds(db, body.student_ids.map(Number)), { title: '🔁 보강 수업 안내', body: `${when} ${cn}`.trim(), url: '/study', dedupe: `mks|${id}` });
   return { ok: true, id, sms };
 }, { roles: ['owner', 'teacher'] });
 
@@ -1659,13 +1665,15 @@ route('GET', '/api/online', async ({ env, db, user, query }) => {
   const recs = (await recLatest(db, [...new Set([...tasks.map((t) => t.id), ...open.map((o) => o.task_id)])])).map(recPublic);
   return { today: today(), courses, course, month, students, tasks: tasks.map((t) => ({ ...t, student_ids: t.student_ids ? JSON.parse(t.student_ids) : null, riy: t.riy_book_id ? books.get(t.riy_book_id) || null : null })), checks, open, recordings: recs, rec_ready: !!env.REC };
 });
-route('POST', '/api/online/tasks', async ({ db, user, body }) => {
+route('POST', '/api/online/tasks', async ({ env, db, user, body }) => {
   const c = await mustSeeCourse(db, user, Number(body.course_id));
   let book = null;
   if (Number(body.riy_book_id)) { book = await q.first(db, `SELECT ${RIY_COLS} FROM riy_books WHERE id = ?`, Number(body.riy_book_id)); if (!book) fail(404, 'Read It Yourself 교재를 찾을 수 없어요'); }
   const v = onlineFields({ assigned_date: today(), ...body, ...(book && !clean(body.title) ? { title: riyTitle(book) } : {}) });
   if (!v.title) fail(400, '과제 이름을 적어 주세요');
   const r = await q.run(db, 'INSERT INTO online_tasks (course_id, title, assigned_date, due_date, memo, student_ids, created_by, riy_book_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)', c.id, v.title, v.assigned_date, v.due_date || null, v.memo || null, v.student_ids || null, user.id, book ? book.id : null);
+  const sids = v.student_ids ? JSON.parse(v.student_ids) : (await q.all(db, `SELECT e.student_id FROM enrollments e JOIN students s ON s.id = e.student_id WHERE e.course_id = ? AND s.status = '재원'`, c.id)).map((x) => x.student_id);
+  await notifySafe(env, db, await studentUserIds(db, sids), { title: book ? '📚 새 리딩 숙제' : '💻 새 LEDDI 숙제', body: `${v.title}${v.due_date ? ` · 마감 ${prettyDate(v.due_date)}` : ''}`, url: '/study', dedupe: `ot|${r.meta.last_row_id}` });
   return { ok: true, id: r.meta.last_row_id };
 });
 route('PUT', '/api/online/tasks/:id', async ({ db, user, body, params }) => {
@@ -1849,6 +1857,9 @@ route('POST', '/api/student/recordings', async ({ env, db, user, request, query 
   const old = await q.all(db, 'SELECT id, r2_key FROM recordings WHERE task_id = ? AND student_id = ? AND deleted_at IS NULL', t.id, sid);
   if (old.length) { await env.REC.delete(old.map((o) => o.r2_key)); await db.batch(old.map((o) => db.prepare(`UPDATE recordings SET deleted_at = datetime('now') WHERE id = ?`).bind(o.id))); }
   const r = await q.run(db, 'INSERT INTO recordings (task_id, student_id, r2_key, mime, size, seconds) VALUES (?, ?, ?, ?, ?, ?)', t.id, sid, key, mime.startsWith('video/') ? mime.replace('video/', 'audio/') : mime, buf.byteLength, seconds);
+  const c = await q.first(db, 'SELECT teacher_id FROM courses WHERE id = ?', t.course_id);
+  const st = await q.first(db, 'SELECT name FROM students WHERE id = ?', sid);
+  await notifySafe(env, db, [c && c.teacher_id, ...(await ownerIds(db))], { title: `🎙 ${st ? st.name : ''} 리딩 녹음 도착`, body: t.title, url: `/#/online?course=${t.course_id}`, dedupe: `rec|${r.meta.last_row_id}` });
   return { ok: true, id: r.meta.last_row_id };
 }, { roles: ['student'] });
 route('GET', '/api/student/recordings/:id/audio', async ({ env, db, user, request, params }) => {
@@ -2120,6 +2131,183 @@ table{width:100%;border-collapse:collapse;margin-top:10px;font-size:14px}th{text
 @media print{body{background:#fff}.foot button{display:none}.c,.t{box-shadow:none;border:1px solid #e5e9df}.c{break-inside:avoid}}
 </style>`;
 
+// ───────── 선생님 근태 (출근·퇴근) ─────────
+// 원장님이 학원 인터넷 주소(IP)를 등록해 두면, 그 인터넷에 연결된 기기에서만 [출근하기]가 눌려요.
+// [출근하기]를 안 눌러도 학원 인터넷으로 앱을 처음 연 시각(첫 접속)이 참고로 남아요.
+function clientIp(request) { return (request.headers.get('cf-connecting-ip') || request.headers.get('x-forwarded-for') || '').split(',')[0].trim(); }
+function academyIps(settings) { try { const a = JSON.parse(settings.academy_ips || '[]'); return Array.isArray(a) ? a.filter((x) => x && x.ip) : []; } catch { return []; } }
+function ipMatch(ip, list) {
+  if (!ip) return null;
+  const v6 = (x) => x.includes(':') ? x.toLowerCase().split(':').slice(0, 4).join(':') : null; // IPv6는 앞 4칸(같은 공유기)이 같으면 같은 곳
+  return list.find((x) => x.ip === ip || (v6(ip) && v6(ip) === v6(x.ip))) || null;
+}
+const nowHMS = () => new Date(Date.now() + 9 * 3600e3).toISOString().slice(11, 19);
+const minOf = (hm) => (hm ? Number(hm.slice(0, 2)) * 60 + Number(hm.slice(3, 5)) : null);
+// 출근 기준 시각: 선생님마다 정한 시각, 없으면 그날 첫 수업 시작 시각
+async function workStd(db, uid, date) {
+  const u = await q.first(db, 'SELECT work_start FROM users WHERE id = ?', uid);
+  if (u && u.work_start) return { time: u.work_start, from: '정한 출근 시각' };
+  const cs = await coursesOnDate(db, await q.all(db, 'SELECT * FROM courses WHERE active = 1 AND teacher_id = ?', uid), date);
+  const first = cs.map((c) => c.start_time).filter(Boolean).sort()[0];
+  return first ? { time: first, from: '첫 수업 시작' } : { time: null, from: '오늘 수업 없음' };
+}
+const seenToday = new Set(); // 같은 날 같은 선생님은 한 번만 기록 (요청마다 DB를 덜 건드려요)
+async function noteFirstSeen(env, db, user, request) {
+  if (!user || user.role !== 'teacher') return;
+  const date = today();
+  const k = `${user.id}|${date}`;
+  if (seenToday.has(k)) return;
+  const settings = await getSettings(db);
+  const ip = clientIp(request);
+  if (!ipMatch(ip, academyIps(settings))) return;
+  seenToday.add(k);
+  const before = await q.first(db, 'SELECT first_seen FROM staff_attendance WHERE user_id = ? AND date = ?', user.id, date);
+  if (before && before.first_seen) return;
+  const t = nowHMS();
+  await q.run(db, `INSERT INTO staff_attendance (user_id, date, first_seen, first_seen_ip) VALUES (?, ?, ?, ?) ON CONFLICT (user_id, date) DO UPDATE SET first_seen = COALESCE(staff_attendance.first_seen, excluded.first_seen), first_seen_ip = COALESCE(staff_attendance.first_seen_ip, excluded.first_seen_ip)`, user.id, date, t, ip);
+  // 원장님께만 알림 (문자 아님) — 하루에 한 번
+  const place = (ipMatch(ip, academyIps(settings)) || {}).label || '학원';
+  await notifySafe(env, db, await ownerIds(db), { title: `🏫 ${user.name} 선생님 학원 접속`, body: `${t.slice(0, 5)} · ${place} 인터넷으로 올인원에 들어왔어요`, url: '/#/work', dedupe: `seen|${user.id}|${date}` });
+}
+route('GET', '/api/work/me', async ({ db, user, request }) => {
+  const settings = await getSettings(db);
+  const ip = clientIp(request);
+  const at = ipMatch(ip, academyIps(settings));
+  const date = today();
+  const rec = await q.first(db, 'SELECT * FROM staff_attendance WHERE user_id = ? AND date = ?', user.id, date);
+  const std = await workStd(db, user.id, date);
+  const month = await q.first(db, `SELECT COUNT(in_at) AS days, SUM(CASE WHEN late_min > 0 THEN 1 ELSE 0 END) AS late FROM staff_attendance WHERE user_id = ? AND substr(date, 1, 7) = ?`, user.id, date.slice(0, 7));
+  return { date, ip, at_academy: !!at, place: at ? at.label || '학원' : null, ips_set: academyIps(settings).length > 0, button: WORK_BUTTON, record: rec, std, month };
+});
+async function workPunch(env, db, user, request, kind) {
+  const settings = await getSettings(db);
+  const ip = clientIp(request);
+  const list = academyIps(settings);
+  if (!list.length) fail(400, '원장님이 아직 학원 인터넷을 등록하지 않았어요');
+  if (!ipMatch(ip, list)) fail(403, '학원 와이파이(인터넷)에 연결된 기기에서만 누를 수 있어요');
+  const date = today(), t = nowHMS();
+  if (kind === 'in') {
+    const cur = await q.first(db, 'SELECT in_at FROM staff_attendance WHERE user_id = ? AND date = ?', user.id, date);
+    if (cur && cur.in_at) fail(400, `오늘은 이미 ${cur.in_at.slice(0, 5)}에 출근했어요`);
+    const std = await workStd(db, user.id, date);
+    const late = std.time ? Math.max(0, minOf(t.slice(0, 5)) - minOf(std.time)) : null;
+    await q.run(db, `INSERT INTO staff_attendance (user_id, date, in_at, in_ip, std_time, late_min, first_seen, first_seen_ip) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT (user_id, date) DO UPDATE SET in_at = excluded.in_at, in_ip = excluded.in_ip, std_time = excluded.std_time, late_min = excluded.late_min, first_seen = COALESCE(staff_attendance.first_seen, excluded.first_seen), first_seen_ip = COALESCE(staff_attendance.first_seen_ip, excluded.first_seen_ip)`,
+      user.id, date, t, ip, std.time, late, t, ip);
+    await notifySafe(env, db, await ownerIds(db), { title: `🕘 ${user.name} 선생님 출근`, body: `${t.slice(0, 5)} 출근${late > 0 ? ` · ${late}분 지각 (기준 ${std.time})` : std.time ? ' · 정시' : ''}`, url: '/#/work', dedupe: `in|${user.id}|${date}` });
+    return { ok: true, in_at: t, std: std.time, late_min: late };
+  }
+  const cur = await q.first(db, 'SELECT in_at FROM staff_attendance WHERE user_id = ? AND date = ?', user.id, date);
+  if (!cur || !cur.in_at) fail(400, '출근을 먼저 눌러 주세요');
+  await q.run(db, 'UPDATE staff_attendance SET out_at = ?, out_ip = ? WHERE user_id = ? AND date = ?', t, ip, user.id, date);
+  return { ok: true, out_at: t };
+}
+const WORK_BUTTON = false; // 출근하기·퇴근하기 버튼: 나중에 선생님들과 이야기한 뒤 true 로
+route('POST', '/api/work/in', ({ env, db, user, request }) => (WORK_BUTTON ? workPunch(env, db, user, request, 'in') : fail(403, '지금은 출근 버튼을 쓰지 않아요')), { roles: ['teacher'] });
+route('POST', '/api/work/out', ({ env, db, user, request }) => (WORK_BUTTON ? workPunch(env, db, user, request, 'out') : fail(403, '지금은 퇴근 버튼을 쓰지 않아요')), { roles: ['teacher'] });
+route('GET', '/api/work', async ({ db, user, query }) => {
+  const month = isMonth(query.month) ? query.month : today().slice(0, 7);
+  const own = user.role === 'owner';
+  const staff = await q.all(db, `SELECT id, name, photo_v, work_start, employ_type, staff_role FROM users WHERE role = 'teacher' AND active = 1 ${own ? '' : 'AND id = ?'} ORDER BY name`, ...(own ? [] : [user.id]));
+  const recs = await q.all(db, `SELECT * FROM staff_attendance WHERE substr(date, 1, 7) = ? ${own ? '' : 'AND user_id = ?'} ORDER BY date`, month, ...(own ? [] : [user.id]));
+  return { month, staff, records: recs };
+});
+route('PATCH', '/api/work/:id', async ({ db, body, params }) => {
+  await q.run(db, 'UPDATE staff_attendance SET memo = ? WHERE id = ?', (clean(body.memo) || '').slice(0, 300) || null, Number(params.id));
+  return { ok: true };
+}, OWNER);
+route('GET', '/api/work/ips', async ({ db, request }) => ({ ips: academyIps(await getSettings(db)), my_ip: clientIp(request) }), OWNER);
+route('PUT', '/api/work/ips', async ({ db, body }) => {
+  const ips = (Array.isArray(body.ips) ? body.ips : []).map((x) => ({ ip: clean(x.ip), label: (clean(x.label) || '').slice(0, 30) })).filter((x) => x.ip && /^[0-9a-f.:]+$/i.test(x.ip)).slice(0, 10);
+  await q.run(db, `INSERT OR REPLACE INTO settings (key, value) VALUES ('academy_ips', ?)`, JSON.stringify(ips));
+  return { ok: true, ips };
+}, OWNER);
+route('PUT', '/api/users/:id/work-start', async ({ db, body, params }) => {
+  const v = isTime(body.work_start) ? body.work_start : null;
+  await q.run(db, 'UPDATE users SET work_start = ? WHERE id = ?', v, Number(params.id));
+  return { ok: true };
+}, OWNER);
+// 기준 시각이 10분 넘게 지났는데 출근을 안 누른 선생님 → 원장님께 알림 (30분마다 확인)
+async function runStaffLate(env) {
+  const db = env.DB;
+  await ensureSchema(db);
+  if (!academyIps(await getSettings(db)).length) return;
+  const list = await staffToday(db);
+  const owners = await ownerIds(db);
+  for (const x of list) if (!x.in_at && x.waiting_late >= 10) await notifySafe(env, db, owners, { title: `⏰ ${x.name} 선생님 아직 출근 전`, body: `기준 ${x.std} · ${x.waiting_late}분 지났어요${x.first_seen ? ` (학원 첫 접속 ${x.first_seen.slice(0, 5)})` : ''}`, url: '/#/work', dedupe: `late|${x.id}|${today()}` });
+}
+// 원장 대시보드: 오늘 선생님 출근 현황
+async function staffToday(db) {
+  const date = today();
+  const staff = await q.all(db, `SELECT id, name, photo_v, work_start, staff_role FROM users WHERE role = 'teacher' AND active = 1 ORDER BY name`);
+  const recs = new Map((await q.all(db, 'SELECT * FROM staff_attendance WHERE date = ?', date)).map((r) => [r.user_id, r]));
+  const now = nowKST().time;
+  const out = [];
+  for (const u of staff) {
+    const std = await workStd(db, u.id, date);
+    const r = recs.get(u.id);
+    if (!std.time && !r) continue; // 오늘 수업도 기록도 없는 선생님은 빼요
+    const lateNow = !r?.in_at && std.time && now > std.time ? minOf(now) - minOf(std.time) : null;
+    out.push({ id: u.id, name: u.name, photo_v: u.photo_v, std: std.time, std_from: std.from, in_at: r?.in_at || null, out_at: r?.out_at || null, late_min: r?.late_min ?? null, first_seen: r?.first_seen || null, waiting_late: lateNow });
+  }
+  return out;
+}
+
+// ───────── 푸시 알림 (휴대폰·태블릿·PC "띵") ─────────
+// notify(): 알림을 저장하고 그 사람이 알림을 켠 모든 기기에 신호를 보내요.
+const PUSH_SUBJECT = 'mailto:admin@saesol.academy';
+async function notify(env, db, userIds, { title, body = '', url = '/', dedupe = null }) {
+  const ids = [...new Set((userIds || []).map(Number).filter(Boolean))];
+  if (!ids.length) return 0;
+  const stmts = ids.map((uid) => db.prepare('INSERT OR IGNORE INTO notifications (user_id, title, body, url, dedupe) VALUES (?, ?, ?, ?, ?)').bind(uid, String(title).slice(0, 80), String(body || '').slice(0, 300), url, dedupe));
+  const res = await db.batch(stmts);
+  const fresh = ids.filter((_, i) => res[i] && res[i].meta && res[i].meta.changes);
+  if (!fresh.length) return 0;
+  const subs = await q.all(db, `SELECT * FROM push_subs WHERE user_id IN (${fresh.map(() => '?').join(',')})`, ...fresh);
+  if (!subs.length) return 0;
+  const keys = await vapidKeys(db);
+  const out = await Promise.all(subs.map((sb) => pushPing(keys, sb.endpoint, PUSH_SUBJECT)));
+  const gone = subs.filter((_, i) => out[i].gone);
+  const bad = subs.filter((_, i) => !out[i].ok && !out[i].gone);
+  const upd = [...gone.map((sb) => db.prepare('DELETE FROM push_subs WHERE id = ?').bind(sb.id)), ...bad.map((sb) => db.prepare('UPDATE push_subs SET fails = fails + 1 WHERE id = ?').bind(sb.id))];
+  if (upd.length) await db.batch(upd);
+  return out.filter((x) => x.ok).length;
+}
+const notifySafe = (...a) => notify(...a).catch((e) => console.error('푸시 오류', e));
+const ownerIds = async (db) => (await q.all(db, `SELECT id FROM users WHERE role = 'owner' AND active = 1`)).map((x) => x.id);
+const studentUserIds = async (db, sids) => (sids.length ? (await q.all(db, `SELECT id FROM users WHERE role = 'student' AND active = 1 AND student_id IN (${sids.map(() => '?').join(',')})`, ...sids)).map((x) => x.id) : []);
+const ALL_ROLES = { roles: ['owner', 'teacher', 'student'] };
+route('GET', '/api/push/key', async ({ db }) => ({ pub: (await vapidKeys(db)).pub }), ALL_ROLES);
+route('POST', '/api/push/subscribe', async ({ db, user, body, request }) => {
+  const ep = clean(body.endpoint);
+  if (!ep || !/^https:\/\//.test(ep)) fail(400, '알림 주소가 올바르지 않아요');
+  const last = (await q.first(db, 'SELECT IFNULL(MAX(id), 0) AS n FROM notifications WHERE user_id = ?', user.id)).n;
+  await q.run(db, `INSERT INTO push_subs (user_id, endpoint, device, last_id) VALUES (?, ?, ?, ?) ON CONFLICT (endpoint) DO UPDATE SET user_id = excluded.user_id, device = excluded.device, last_id = excluded.last_id, fails = 0`,
+    user.id, ep.slice(0, 600), deviceName(request.headers.get('user-agent') || ''), last);
+  return { ok: true };
+}, ALL_ROLES);
+route('POST', '/api/push/unsubscribe', async ({ db, user, body }) => {
+  await q.run(db, 'DELETE FROM push_subs WHERE endpoint = ? AND user_id = ?', clean(body.endpoint) || '', user.id);
+  return { ok: true };
+}, ALL_ROLES);
+route('GET', '/api/push/status', async ({ db, user, query }) => {
+  const sb = query.ep ? await q.first(db, 'SELECT id FROM push_subs WHERE endpoint = ? AND user_id = ?', query.ep, user.id) : null;
+  const n = await q.first(db, 'SELECT COUNT(*) AS n FROM push_subs WHERE user_id = ?', user.id);
+  return { on: !!sb, devices: n.n };
+}, ALL_ROLES);
+// 신호를 받은 휴대폰이 가져가는 알림 내용 (그 기기가 아직 안 받은 것만)
+route('GET', '/api/push/pending', async ({ db, user, query }) => {
+  const sb = query.ep ? await q.first(db, 'SELECT * FROM push_subs WHERE endpoint = ? AND user_id = ?', query.ep, user.id) : null;
+  const since = sb ? sb.last_id : 0;
+  const items = await q.all(db, `SELECT id, title, body, url FROM notifications WHERE user_id = ? AND id > ? AND created_at > datetime('now', '-2 days') ORDER BY id DESC LIMIT 4`, user.id, since);
+  if (sb && items.length) await q.run(db, 'UPDATE push_subs SET last_id = ? WHERE id = ?', items[0].id, sb.id);
+  return { items: items.reverse() };
+}, ALL_ROLES);
+route('POST', '/api/push/test', async ({ env, db, user }) => {
+  const n = await notify(env, db, [user.id], { title: '🔔 알림이 잘 와요!', body: `${user.name}님, 이제 새솔 알림을 이 기기로 받아요.`, url: user.role === 'student' ? '/study' : '/', dedupe: `test|${Date.now()}` });
+  return { ok: true, sent: n };
+}, ALL_ROLES);
+
 // ───────── 요청사항 (원장 ↔ 선생님) ─────────
 const REQ_STATUS = ['미완료', '확인 중', '답변 중', '완료'];
 async function reqFor(db, user, id) {
@@ -2141,7 +2329,7 @@ route('GET', '/api/requests', async ({ db, user }) => {
     : await q.all(db, `SELECT id, name FROM users WHERE role = 'owner' AND active = 1 ORDER BY id`);
   return { received, sent, people, statuses: REQ_STATUS };
 });
-route('POST', '/api/requests', async ({ db, user, body }) => {
+route('POST', '/api/requests', async ({ env, db, user, body }) => {
   const content = clean(body.content);
   if (!content) fail(400, '요청 내용을 적어 주세요');
   let to = Number(body.to_id) || null;
@@ -2152,6 +2340,7 @@ route('POST', '/api/requests', async ({ db, user, body }) => {
       const ok = await q.all(db, `SELECT id FROM users WHERE role = 'teacher' AND active = 1 AND id IN (${ids.map(() => '?').join(',')})`, ...ids);
       if (ok.length !== ids.length) fail(400, '받을 선생님을 다시 골라 주세요');
       await db.batch(ok.map((u) => db.prepare('INSERT INTO requests (from_id, to_id, content) VALUES (?, ?, ?)').bind(user.id, u.id, content.slice(0, 2000))));
+      await notifySafe(env, db, ok.map((u) => u.id), { title: `📮 ${user.name} 원장님 요청`, body: content.slice(0, 120), url: '/#/', dedupe: `req|${Date.now()}` });
       return { ok: true, count: ok.length };
     }
     if (to && !(await q.first(db, `SELECT id FROM users WHERE id = ? AND role = 'teacher'`, to))) fail(400, '받을 선생님을 골라 주세요');
@@ -2161,16 +2350,21 @@ route('POST', '/api/requests', async ({ db, user, body }) => {
     to = owner.id;
   }
   const r = await q.run(db, 'INSERT INTO requests (from_id, to_id, content) VALUES (?, ?, ?)', user.id, to, content.slice(0, 2000));
+  await notifySafe(env, db, [to], { title: `📮 ${user.name}${user.role === 'owner' ? ' 원장님' : ' 선생님'} 요청`, body: content.slice(0, 120), url: '/#/', dedupe: `req|${r.meta.last_row_id}` });
   return { ok: true, id: r.meta.last_row_id };
 });
 // 상태·회신 메모 바꾸기 (보낸 사람·받은 사람 모두)
-route('PATCH', '/api/requests/:id', async ({ db, user, body, params }) => {
+route('PATCH', '/api/requests/:id', async ({ env, db, user, body, params }) => {
   const r = await reqFor(db, user, params.id);
   const status = REQ_STATUS.includes(body.status) ? body.status : r.status;
   const replyChanged = 'reply' in body && clean(body.reply) !== (r.reply || null);
   const reply = 'reply' in body ? clean(body.reply) : r.reply;
   await q.run(db, `UPDATE requests SET status = ?, reply = ?, reply_by = ?, replied_at = ?, updated_at = datetime('now') WHERE id = ?`,
     status, reply, replyChanged ? user.id : r.reply_by, replyChanged ? new Date().toISOString().slice(0, 19).replace('T', ' ') : r.replied_at, r.id);
+  if (replyChanged || status !== r.status) {
+    const other = user.id === r.from_id ? r.to_id : r.from_id;
+    await notifySafe(env, db, [other], { title: `📮 요청 ${status}${replyChanged ? ' · 회신' : ''}`, body: `${user.name}: ${(replyChanged ? reply : r.content || '').slice(0, 110)}`, url: '/#/', dedupe: `reqr|${r.id}|${Date.now()}` });
+  }
   return { ok: true };
 });
 route('DELETE', '/api/requests/:id', async ({ db, user, params }) => {
@@ -2546,6 +2740,77 @@ route(
   OM
 );
 
+// ───────── 수업 날짜·시간 변경 (고등부) ─────────
+// 원래 수업(orig_date)을 다른 날·시간(new_date)으로 옮겨요. 같은 날이면 시간만 바뀌어요.
+// 옮긴 날에는 수업 목록·출결·일지에 나오고, 원래 날에는 빠져요 (일지 안 쓴 수업으로도 안 세요).
+async function changesBetween(db, from, to) {
+  return q.all(db, `SELECT * FROM course_changes WHERE (orig_date BETWEEN ? AND ?) OR (new_date BETWEEN ? AND ?)`, from, to, from, to);
+}
+function sessionOn(c, date, changes) {
+  const moved = changes.find((x) => x.course_id === c.id && x.new_date === date);
+  if (moved) {
+    const base = timeOn(c, weekdayOf(moved.orig_date));
+    return { meets: true, start: moved.start_time || base.start, end: moved.end_time || base.end, change: moved };
+  }
+  if (changes.some((x) => x.course_id === c.id && x.orig_date === date && x.new_date !== date)) return { meets: false, movedTo: changes.find((x) => x.course_id === c.id && x.orig_date === date) };
+  const wd = weekdayOf(date);
+  if (!(',' + (c.days || '') + ',').includes(',' + wd + ',')) return { meets: false };
+  const t = timeOn(c, wd);
+  return { meets: true, start: t.start, end: t.end, change: null };
+}
+// 그날 열리는 수업만 골라서 시간을 맞춰 줘요
+async function coursesOnDate(db, list, date) {
+  const ch = await changesBetween(db, date, date);
+  const out = [];
+  for (const c of list) {
+    const ss = sessionOn(c, date, ch);
+    if (!ss.meets) continue;
+    c.start_time = ss.start; c.end_time = ss.end;
+    if (ss.change) c.change = { id: ss.change.id, orig_date: ss.change.orig_date, new_date: ss.change.new_date, reason: ss.change.reason };
+    out.push(c);
+  }
+  return out.sort((a, b) => (a.start_time || '99').localeCompare(b.start_time || '99') || a.name.localeCompare(b.name));
+}
+function isHighCourse(c, grades = []) {
+  const n = String(c.name || '');
+  if (/고등|^H|고\s?[1-3]|여고|고교|고_|고-/.test(n)) return true;
+  if (/초등|중등|^M|^E|유치/.test(n)) return false;
+  return grades.length > 0 && grades.filter((g) => /^고|고\s?[1-3]/.test(String(g || ''))).length * 2 >= grades.length;
+}
+route('GET', '/api/courses/:id/changes', async ({ db, user, params }) => {
+  const c = await mustSeeCourse(db, user, Number(params.id));
+  const grades = (await q.all(db, `SELECT s.grade FROM enrollments e JOIN students s ON s.id = e.student_id WHERE e.course_id = ? AND s.status = '재원'`, c.id)).map((x) => x.grade);
+  const list = await q.all(db, `SELECT k.*, u.name AS created_by_name FROM course_changes k LEFT JOIN users u ON u.id = k.created_by WHERE k.course_id = ? AND (k.orig_date >= ? OR k.new_date >= ?) ORDER BY k.orig_date`, c.id, addDays(today(), -60), addDays(today(), -60));
+  return { high: isHighCourse(c, grades), changes: list };
+});
+route('POST', '/api/courses/:id/changes', async ({ db, user, body, params }) => {
+  const c = await mustSeeCourse(db, user, Number(params.id));
+  if (!isDate(body.orig_date)) fail(400, '원래 수업 날짜를 골라 주세요');
+  if (!isDate(body.new_date)) fail(400, '바뀐 수업 날짜를 골라 주세요');
+  const reason = clean(body.reason);
+  if (!reason) fail(400, '바꾼 사유를 적어 주세요');
+  const st = isTime(body.start_time) ? body.start_time : null, en = isTime(body.end_time) ? body.end_time : null;
+  if (!st) fail(400, '바뀐 시작 시간을 골라 주세요');
+  if (en && en <= st) fail(400, '끝 시간이 시작 시간보다 빨라요');
+  const orig = sessionOn(c, body.orig_date, (await changesBetween(db, body.orig_date, body.orig_date)).filter((x) => x.orig_date !== body.orig_date));
+  if (!orig.meets) fail(400, `${prettyDate(body.orig_date)}에는 이 반 수업이 없어요`);
+  if (body.new_date !== body.orig_date) {
+    const clash = await q.first(db, 'SELECT id FROM course_changes WHERE course_id = ? AND new_date = ? AND orig_date != ?', c.id, body.new_date, body.orig_date);
+    if (clash) fail(400, `${prettyDate(body.new_date)}로 옮긴 수업이 이미 있어요`);
+  }
+  await q.run(db, `INSERT INTO course_changes (course_id, orig_date, new_date, start_time, end_time, reason, created_by) VALUES (?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT (course_id, orig_date) DO UPDATE SET new_date = excluded.new_date, start_time = excluded.start_time, end_time = excluded.end_time, reason = excluded.reason, created_by = excluded.created_by, created_at = datetime('now')`,
+    c.id, body.orig_date, body.new_date, st, en, reason.slice(0, 300), user.id);
+  return { ok: true };
+});
+route('DELETE', '/api/course-changes/:id', async ({ db, user, params }) => {
+  const k = await q.first(db, 'SELECT * FROM course_changes WHERE id = ?', Number(params.id));
+  if (!k) fail(404, '변경 기록을 찾을 수 없어요');
+  await mustSeeCourse(db, user, k.course_id);
+  await q.run(db, 'DELETE FROM course_changes WHERE id = ?', k.id);
+  return { ok: true };
+});
+
 // ───────── 출결 알림 ─────────
 
 route('GET', '/api/attendance/today', async ({ db, user, query }) => {
@@ -2556,15 +2821,18 @@ route('GET', '/api/attendance/today', async ({ db, user, query }) => {
   if (!seesAll(user)) (mine = 'AND c.teacher_id = ?'), params.push(user.id);
   const courses = await q.all(
     db,
-    `SELECT c.id, c.name, c.subject, c.start_time, c.end_time, c.times, c.room, c.teacher_id, u.name AS teacher_name, u.photo_v AS teacher_photo_v,
+    `SELECT c.id, c.name, c.subject, c.days, c.start_time, c.end_time, c.times, c.room, c.teacher_id, u.name AS teacher_name, u.photo_v AS teacher_photo_v,
       (SELECT COUNT(*) FROM enrollments e JOIN students s ON s.id = e.student_id WHERE e.course_id = c.id AND s.status = '재원') AS student_count,
       (SELECT COUNT(*) FROM attendance a WHERE a.course_id = c.id AND a.date = ?) AS checked_count
      FROM courses c LEFT JOIN users u ON u.id = c.teacher_id
-     WHERE c.active = 1 AND instr(',' || IFNULL(c.days,'') || ',', ',' || ? || ',') > 0 ${mine}
+     WHERE c.active = 1 ${mine}
      ORDER BY c.start_time, c.name`,
-    ...params
+    ...params.filter((x) => x !== wd)
   );
-  return { date, weekday: wd, courses: withTodayTime(courses, wd) };
+  const moved = (await changesBetween(db, date, date)).filter((x) => x.orig_date === date && x.new_date !== date);
+  const ids = new Set(courses.map((c) => c.id));
+  return { date, weekday: wd, courses: await coursesOnDate(db, courses, date),
+    moved_away: moved.filter((x) => ids.has(x.course_id)).map((x) => ({ ...x, course_name: courses.find((c) => c.id === x.course_id).name })) };
 });
 
 route('GET', '/api/attendance', async ({ db, user, query }) => {
@@ -2601,7 +2869,9 @@ async function smsPreview(db, user, settings, msgs) {
 // 앞 수업을 결석으로 바꾸면 자동으로 넣었던 출석은 지워요 (뒤 수업 선생님이 고친 기록은 그대로).
 async function linkLaterAttendance(db, user, course, date, records) {
   const wd = weekdayOf(date);
-  const myStart = timeOn(course, wd).start;
+  const chg = await changesBetween(db, date, date);
+  const mySs = sessionOn(course, date, chg);
+  const myStart = mySs.meets ? mySs.start : timeOn(course, wd).start;
   if (!myStart) return [];
   const came = records.filter((r) => r.status === '출석' || r.status === '지각').map((r) => Number(r.student_id));
   const gone = records.filter((r) => r.status === '결석').map((r) => Number(r.student_id));
@@ -2610,10 +2880,12 @@ async function linkLaterAttendance(db, user, course, date, records) {
   const out = [];
   if (came.length) {
     const later = await q.all(db, `SELECT c.*, e.student_id FROM enrollments e JOIN courses c ON c.id = e.course_id
-      WHERE c.active = 1 AND c.id != ? AND instr(',' || IFNULL(c.days, '') || ',', ',' || ? || ',') > 0 AND e.student_id IN (${came.map(() => '?').join(',')})`, course.id, wd, ...came);
+      WHERE c.active = 1 AND c.id != ? AND e.student_id IN (${came.map(() => '?').join(',')})`, course.id, ...came);
     const have = new Set((await q.all(db, `SELECT course_id, student_id FROM attendance WHERE date = ? AND student_id IN (${came.map(() => '?').join(',')})`, date, ...came)).map((x) => `${x.course_id}|${x.student_id}`));
     for (const c of later) {
-      const st = timeOn(c, wd).start;
+      const ss = sessionOn(c, date, chg);
+      if (!ss.meets) continue;
+      const st = ss.start;
       if (!st || st <= myStart || have.has(`${c.id}|${c.student_id}`)) continue;
       stmts.push(db.prepare(`INSERT OR IGNORE INTO attendance (course_id, student_id, date, status, memo, checked_by, notified_status, auto_from, updated_at) VALUES (?, ?, ?, '출석', NULL, ?, '출석', ?, datetime('now'))`).bind(c.id, c.student_id, date, user.id, course.id));
       out.push({ student_id: c.student_id, course_id: c.id, course_name: c.name, start: st });
@@ -3186,7 +3458,15 @@ route('GET', '/api/classlog', async ({ db, user, query }) => {
   return { log, notes, recent, units, hw_miss: hwMiss, fields: parseFields(course.log_fields), words, tracks: courseTracks(course), moods: MOODS, hw_src: hwSrc, hw_checks: hwChecks, hw_open: hwOpen, toc: await courseToc(db, course), indiv, indiv_src: indivSrc, indiv_checks: indivChecks, last_book: lastBook, prev_lessons: prevL ? prevL.lessons : null, last_hw_books: lastHwBook };
 });
 
-route('PUT', '/api/classlog', async ({ db, user, body }) => {
+// 숙제가 올라가면 그 반 학생 새솔 노트로 알림 (일지 하나에 한 번만)
+async function hwNotify(env, db, course, logId) {
+  const L = await q.first(db, 'SELECT homework FROM class_logs WHERE id = ?', logId);
+  const indiv = await q.all(db, `SELECT student_id FROM class_log_notes WHERE log_id = ? AND IFNULL(hw_items, '') != ''`, logId);
+  const sids = L && L.homework ? (await q.all(db, `SELECT e.student_id FROM enrollments e JOIN students s ON s.id = e.student_id WHERE e.course_id = ? AND s.status = '재원'`, course.id)).map((x) => x.student_id) : indiv.map((x) => x.student_id);
+  if (!sids.length) return;
+  await notifySafe(env, db, await studentUserIds(db, sids), { title: `✏️ ${course.name} 새 숙제`, body: L && L.homework ? L.homework.slice(0, 120) : '선생님이 숙제를 올렸어요', url: '/study', dedupe: `hw|${logId}` });
+}
+route('PUT', '/api/classlog', async ({ env, db, user, body }) => {
   const course = await mustSeeCourse(db, user, Number(body.course_id));
   const date = isDate(body.date) ? body.date : today();
   // 숙제만 먼저 저장: 숙제 칸만 저장하고 나머지는 그대로 둬요. 일지는 "아직 안 씀"으로 남아서 알림이 계속 가요.
@@ -3206,6 +3486,7 @@ route('PUT', '/api/classlog', async ({ db, user, body }) => {
     const enrolled = new Set((await q.all(db, 'SELECT student_id FROM enrollments WHERE course_id = ?', course.id)).map((r) => r.student_id));
     const st = indivHw.filter((n) => enrolled.has(n.sid)).map((n) => db.prepare(`INSERT INTO class_log_notes (log_id, student_id, hw_items) VALUES (?, ?, ?) ON CONFLICT (log_id, student_id) DO UPDATE SET hw_items = excluded.hw_items`).bind(log.id, n.sid, n.items.length ? JSON.stringify(n.items) : null));
     if (st.length) await db.batch(st);
+    await hwNotify(env, db, course, log.id);
     return { ok: true, id: log.id, hw_only: true, draft: !!log.draft };
   }
   const content = clean(body.content);
@@ -3258,6 +3539,7 @@ route('PUT', '/api/classlog', async ({ db, user, body }) => {
   }
   if (stmts.length) await db.batch(stmts);
   await deriveHw(db, course.id, date);
+  await hwNotify(env, db, course, log.id);
   return { ok: true, id: log.id };
 });
 
@@ -3533,6 +3815,7 @@ route('PUT', '/api/word/tests/:id/retest', async ({ db, env, user, body, params 
     at = slot === 'etc' ? day : `${day} ${slot}`; saveMemo = slot === 'etc' ? memo : null;
   }
   await q.run(db, 'UPDATE word_tests SET retest_at = ?, retest_memo = ?, retest_by = ? WHERE id = ?', at, saveMemo, user.id, t.id);
+  await notifySafe(env, db, await studentUserIds(db, [t.student_id]), { title: '🔤 영어 재시험 일정', body: `${at.slice(5, 16).replace('-', '/').replace('T', ' ')}${saveMemo ? ` · ${saveMemo}` : ''}`, url: '/study', dedupe: `rt|${t.id}|${at}` });
   let sent = null;
   if (body.notify) {
     const s = await q.first(db, 'SELECT name, student_phone FROM students WHERE id = ?', t.student_id);
@@ -3756,14 +4039,15 @@ async function missingLogs(db, { from, to, teacherId = null, courseId = null, af
     FROM courses c LEFT JOIN users u ON u.id = c.teacher_id WHERE c.active = 1 ${teacherId ? 'AND c.teacher_id = ?' : ''} ${courseId ? 'AND c.id = ?' : ''}`, ...[teacherId, courseId].filter(Boolean));
   if (!courses.length) return [];
   const have = new Set((await q.all(db, 'SELECT course_id, date FROM class_logs WHERE date BETWEEN ? AND ? AND IFNULL(draft, 0) = 0', from, to)).map((r) => `${r.course_id}|${r.date}`));
+  const chg = await changesBetween(db, from, to);
   const out = [];
   for (let d = from; d <= to; d = addDays(d, 1)) {
-    const wd = weekdayOf(d);
     for (const c of courses) {
-      if (!(',' + (c.days || '') + ',').includes(',' + wd + ',')) continue;
-      if (d < kstDate(c.created_at)) continue; // 반을 만들기 전 수업은 세지 않아요
+      const ss = sessionOn(c, d, chg);
+      if (!ss.meets) continue;
+      if (d < kstDate(c.created_at) && !ss.change) continue; // 반을 만들기 전 수업은 세지 않아요
       if (have.has(`${c.id}|${d}`)) continue;
-      const t = timeOn(c, wd);
+      const t = { start: ss.start, end: ss.end };
       if (d === now.date) {
         const endAt = t.end || t.start;
         if (!endAt || plusMin(endAt, afterMin) > now.time) continue;
@@ -3812,13 +4096,15 @@ async function runLogReminders(env) {
   await ensureSchema(db);
   const settings = await getSettings(db);
   const rs = remindSettings(settings);
-  if (!rs.on || !rs.sms) return { sent: 0 };
+  if (!rs.on) return { sent: 0 };
   const now = nowKST();
   const list = await missingLogs(db, { from: now.date, to: now.date, startDate: rs.start_date, afterMin: Number(rs.after_min) || 0 });
   if (!list.length) return { sent: 0 };
   const done = new Set((await q.all(db, 'SELECT course_id FROM log_reminders WHERE date = ?', now.date)).map((r) => r.course_id));
   const todo = list.filter((m) => !done.has(m.course_id) && m.teacher_id);
   if (!todo.length) return { sent: 0 };
+  for (const m of todo) await notifySafe(env, db, [m.teacher_id], { title: '📒 수업 일지를 써 주세요', body: `${m.course_name} ${[m.start, m.end].filter(Boolean).join('~')} 수업 일지가 아직이에요`, url: `/#/attendance?date=${m.date}&course=${m.course_id}`, dedupe: `log|${m.course_id}|${m.date}` });
+  if (!rs.sms) { await db.batch(todo.map((m) => db.prepare('INSERT OR IGNORE INTO log_reminders (course_id, date) VALUES (?, ?)').bind(m.course_id, m.date))); return { sent: 0 }; }
   const msgs = todo.map((m) => ({
     kind: '일지 알림', student_id: null, to: phone(m.teacher_phone), ref_type: 'course', ref_id: m.course_id,
     text: fillTemplate(settings.tpl_log_remind, { 학원: settings.academy_name, 선생님: m.teacher_name || '', 반: m.course_name, 시간: [m.start, m.end].filter(Boolean).join('~'), 날짜: prettyDate(m.date) }),
@@ -4177,14 +4463,13 @@ route('GET', '/api/dashboard', async ({ db, user }) => {
   const wd = weekdayOf(now);
   const todayCourses = await q.all(
     db,
-    `SELECT c.id, c.name, c.subject, c.start_time, c.end_time, c.times, c.room, c.teacher_id, u.name AS teacher_name, u.photo_v AS teacher_photo_v,
+    `SELECT c.id, c.name, c.subject, c.days, c.start_time, c.end_time, c.times, c.room, c.teacher_id, u.name AS teacher_name, u.photo_v AS teacher_photo_v,
       (SELECT COUNT(*) FROM attendance a WHERE a.course_id = c.id AND a.date = ?) AS checked_count,
       (SELECT COUNT(*) FROM enrollments e JOIN students s ON s.id = e.student_id WHERE e.course_id = c.id AND s.status = '재원') AS student_count
      FROM courses c LEFT JOIN users u ON u.id = c.teacher_id
-     WHERE c.active = 1 AND instr(',' || IFNULL(c.days,'') || ',', ',' || ? || ',') > 0 ${courseWhere}
+     WHERE c.active = 1 ${courseWhere}
      ORDER BY c.start_time, c.name`,
     now,
-    wd,
     ...courseParams
   );
 
@@ -4214,7 +4499,7 @@ route('GET', '/api/dashboard', async ({ db, user }) => {
       new_this_month: hideCount ? null : newThisMonth.n,
       count_hidden: hideCount,
       courses_by_subject: bySubject,
-      today_courses: withTodayTime(todayCourses, wd),
+      today_courses: await coursesOnDate(db, todayCourses, now),
       today_alerts: alerts,
       consult_month: consultMonth.n,
       consult_pending: consultPending.n,
@@ -4223,6 +4508,7 @@ route('GET', '/api/dashboard', async ({ db, user }) => {
     },
     risks: risks.slice(0, 5),
     course_count: user.role === 'owner' ? await courseCounts(db, settings) : null,
+    staff_today: user.role === 'owner' ? await staffToday(db) : null,
     online_open: isManager(user) ? 0 : await (async () => { const cs = await onlineCourses(db, user); return cs.length ? (await onlineOpen(db, { courseIds: cs.map((c) => c.id) })).length : 0; })(),
     makeups: isManager(user) ? null : await (async () => {
       const own = user.role === 'owner', now = nowKST();
@@ -4300,6 +4586,7 @@ export default {
     ctx.waitUntil(runLogReminders(env).catch((e) => console.error('일지 알림 오류', e)));
     ctx.waitUntil(runSmsQueue(env).catch((e) => console.error('예약 문자 오류', e)));
     ctx.waitUntil(runRecCleanup(env).catch((e) => console.error('녹음 정리 오류', e)));
+    // ctx.waitUntil(runStaffLate(env)…) — '아직 출근 전' 알림은 원장님이 선생님들과 이야기한 뒤 켜요
   },
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -4339,6 +4626,7 @@ export default {
           if (!r.roles.includes(ctx.user.role)) fail(403, '이 메뉴를 쓸 권한이 없어요');
           if (r.om && !seesAll(ctx.user)) fail(403, '원장님이나 감독님만 할 수 있어요');
           if (isManager(ctx.user) && MANAGER_BLOCK.some((re) => re.test(url.pathname))) fail(403, '감독 계정은 이 기능을 쓸 수 없어요');
+          if (ctx.user.role === 'teacher') await noteFirstSeen(env, env.DB, ctx.user, request).catch(() => {});
         }
         if (request.method !== 'GET') ctx.body = /^(audio|video)\//i.test(request.headers.get('content-type') || '') ? {} : await request.json().catch(() => ({}));
         const res = await r.handler(ctx);
