@@ -4660,7 +4660,9 @@ route('GET', '/api/dashboard', async ({ db, user }) => {
       const sp = own ? [] : [user.id, user.id];
       const today_ = await q.all(db, `SELECT m.id, m.date, m.start_time, m.end_time, m.status, c.name AS course_name, u.name AS teacher_name, (SELECT COUNT(*) FROM makeup_students x WHERE x.makeup_id = m.id) AS n FROM makeups m LEFT JOIN courses c ON c.id = m.course_id LEFT JOIN users u ON u.id = m.teacher_id WHERE m.date = ? ${sc} ORDER BY m.start_time`, now.date, ...sp);
       const todo = await q.first(db, `SELECT COUNT(*) AS n FROM makeups m WHERE m.status = '예정' AND (m.date < ? OR (m.date = ? AND IFNULL(m.end_time, m.start_time) <= ?)) ${sc}`, now.date, now.date, now.time, ...sp);
-      return { today: today_, todo: todo.n };
+      // 앞으로 7일 안 보강 (등록하면 바로 보여요)
+      const soon = await q.all(db, `SELECT m.id, m.date, m.start_time, m.end_time, m.status, c.name AS course_name, u.name AS teacher_name, (SELECT COUNT(*) FROM makeup_students x WHERE x.makeup_id = m.id) AS n FROM makeups m LEFT JOIN courses c ON c.id = m.course_id LEFT JOIN users u ON u.id = m.teacher_id WHERE m.date > ? AND m.date <= ? AND m.status = '예정' ${sc} ORDER BY m.date, m.start_time LIMIT 12`, now.date, addDays(now.date, 7), ...sp);
+      return { today: today_, todo: todo.n, soon };
     })(),
   };
 });
