@@ -3758,6 +3758,12 @@ function wordBooks(s) {
     const have = new Set(a.map((b) => b.name));
     a.push(...ELEM_VOCA4.filter((name) => !have.has(name)).map((name) => ({ name, days: 16, unit: 'UNIT' })));
   }
+  // 직접 넣었던 "초등) …" 교재도 지워요 (초등 교재는 위 4권만)
+  if (s.word_books_clean2 !== '1') {
+    a = a.filter((b) => !/^\s*초등\s*\)/.test(b.name));
+    const have = new Set(a.map((b) => b.name));
+    a.push(...ELEM_VOCA4.filter((name) => !have.has(name)).map((name) => ({ name, days: 16, unit: 'UNIT' })));
+  }
   return a;
 }
 const attemptLabel = (n) => (n <= 1 ? '본시험' : `재시험${n > 2 ? ' ' + (n - 1) + '차' : ''}`);
@@ -4675,7 +4681,7 @@ route('PUT', '/api/settings', async ({ db, env, body }) => {
   }
   if ('tpl_log_remind' in body) set.push(['tpl_log_remind', need(body.tpl_log_remind, '일지 알림 문구')]);
   if ('word_pass_pct' in body) set.push(['word_pass_pct', String(Math.max(1, Math.min(100, Math.trunc(Number(body.word_pass_pct) || 90))))]);
-  if ('word_books' in body) { set.push(['word_books', JSON.stringify((body.word_books || []).filter((b) => b && clean(b.name)).map(wordBook))]); set.push(['word_books_elem', '1'], ['word_books_elem4', '1']); }
+  if ('word_books' in body) { set.push(['word_books', JSON.stringify((body.word_books || []).filter((b) => b && clean(b.name)).map(wordBook))]); set.push(['word_books_elem', '1'], ['word_books_elem4', '1'], ['word_books_clean2', '1']); }
   if ('tpl_word' in body) set.push(['tpl_word', need(body.tpl_word, '단어시험 문자 문구')]);
   if ('tpl_word_retest' in body) set.push(['tpl_word_retest', need(body.tpl_word_retest, '재시험 안내 문자 문구')]);
   if ('word_hw_text' in body) set.push(['word_hw_text', clean(body.word_hw_text) || WORD_HW_DEFAULT]);

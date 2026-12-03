@@ -1450,7 +1450,7 @@
               const other = books.filter((b) => !unitB.has(b) && !vb.has(b)), uni = books.filter((b) => unitB.has(b) && !vb.has(b));
               const g = (label, list) => list.length ? `<optgroup label="${label}">${list.map(opt).join('')}</optgroup>` : '';
               const elem = /초등/.test(d.course.name || '');
-              const vg = g('이 반 Voca 교재 (UNIT 01~16)', [...vb]);
+              const vg = g('초등 보카 교재 (UNIT 01~16)', [...vb]);
               return elem ? vg + g('초등 영어 (UNIT 01~16)', uni) + g('Day 교재', other) : g('Day 교재', other) + g('초등 영어 (UNIT 01~16)', uni);
             })()}${st.book && !books.includes(st.book) ? `<option selected>${h(st.book)}</option>` : ''}<option value="__">직접 적기…</option></select></label>
             <label class="field"><span>시험 범위</span>${ro.length ? `<div class="row" style="flex-wrap:nowrap"><select id="wfrom">${ro.map((x) => `<option>${h(x)}</option>`).join('')}</select><span class="muted">~</span><select id="wto"><option value="">(한 단원)</option>${ro.map((x) => `<option>${h(x)}</option>`).join('')}</select></div>` : `<input type="text" id="wrange" value="${h(st.range)}" placeholder="예: Day 1~2">`}</label>
@@ -3978,22 +3978,66 @@
   }
 
   // ───────── 반 관리 (원장) ─────────
-  async function pageCourses(el) {
+  // 반 분류: 반 이름으로 유치·초등·중등·고등을 알아봐요
+  const COURSE_LEVELS = ['유치', '초등', '중등', '고등', '기타'];
+  function courseLevel(c) {
+    const n = String(c.name || '');
+    if (/유치|키즈|kids|[567]\s*세/i.test(n)) return '유치';
+    if (/초등|(^|[^가-힣])초\s?[1-6]/.test(n)) return '초등';
+    if (/중등|(^|[^가-힣])중\s?[1-3]|MM|몬스터/i.test(n)) return '중등';
+    if (/고등|(^|[^가-힣])고\s?[1-3]|HM|수능/i.test(n)) return '고등';
+    return '기타';
+  }
+  const dayIdx = (c) => { const t = courseTimes(c); const i = DAYS.findIndex((d) => t[d]); const f = DAYS.find((d) => t[d]); return [i < 0 ? 9 : i, f && t[f].start ? t[f].start : '99:99']; };
+  async function pageCourses(el, _p, query = {}) {
     const own = isOwner();
-    const [{ courses }, { teachers }] = await Promise.all([api('GET', '/api/courses?active=all'), own ? api('GET', '/api/teachers') : Promise.resolve({ teachers: [] })]);
+    let pref = {};
+    try { pref = JSON.parse(localStorage.getItem('saesol_course_sort') || '{}'); } catch {}
+    const G = ['level', 'subject', 'teacher', 'day', 'none'].includes(query.g) ? query.g : pref.g || 'level';
+    const S = ['name', 'time', 'count'].includes(query.s) ? query.s : pref.s || 'name';
+    const SHOW = ['on', 'all', 'off'].includes(query.show) ? query.show : pref.show || 'on';
+    const Q = String(query.q || '');
+    try { localStorage.setItem('saesol_course_sort', JSON.stringify({ g: G, s: S, show: SHOW })); } catch {}
+    const [{ courses: allCourses }, { teachers }] = await Promise.all([api('GET', '/api/courses?active=all'), own ? api('GET', '/api/teachers') : Promise.resolve({ teachers: [] })]);
+    const ql = Q.toLowerCase();
+    const courses = allCourses.filter((c) => (SHOW === 'all' || (SHOW === 'on' ? c.active : !c.active)) && (!ql || `${c.name} ${c.teacher_name || ''} ${c.subject || ''}`.toLowerCase().includes(ql)));
+    const cmp = (a, b) => {
+      if (S === 'count') return (b.student_count || 0) - (a.student_count || 0) || a.name.localeCompare(b.name, 'ko', { numeric: true });
+      if (S === 'time') { const [ai, at] = dayIdx(a), [bi, bt] = dayIdx(b); return ai - bi || at.localeCompare(bt) || a.name.localeCompare(b.name, 'ko', { numeric: true }); }
+      return a.name.localeCompare(b.name, 'ko', { numeric: true });
+    };
+    const keyOf = (c) => G === 'level' ? courseLevel(c) : G === 'subject' ? c.subject || '과목 없음' : G === 'teacher' ? c.teacher_name || '담당 없음' : G === 'day' ? (DAYS.find((d) => courseTimes(c)[d]) ? `${DAYS.find((d) => courseTimes(c)[d])}요일 시작` : '요일 없음') : '';
+    const order = G === 'level' ? COURSE_LEVELS : G === 'day' ? [...DAYS.map((d) => `${d}요일 시작`), '요일 없음'] : null;
+    const gm = new Map();
+    for (const c of [...courses].sort(cmp)) { const k = keyOf(c); if (!gm.has(k)) gm.set(k, []); gm.get(k).push(c); }
+    const groups = [...gm.entries()].sort((a, b) => (order ? order.indexOf(a[0]) - order.indexOf(b[0]) : a[0].localeCompare(b[0], 'ko')));
     el.innerHTML = `
       <div class="page-head"><div><h1>${own ? '반 관리' : '반 학생 넣기'}</h1><p>${own ? '반을 만들고 담당 선생님과 학생을 넣어 주세요. 선생님은 자기 반 학생만 볼 수 있어요.' : '반마다 [학생 넣기]를 눌러 학생을 배정해 주세요. 반 만들기·수강료는 원장님이 정해요.'}</p></div>
         ${own ? '<button class="btn primary" id="add">＋ 반 만들기</button>' : ''}</div>
-      <div class="card"><div class="table-wrap"><table class="list">
+      <div class="card csort">
+        <div class="row"><span class="small muted">묶어 보기</span><div class="seg sm">${[['level', '학년별'], ['subject', '과목별'], ['teacher', '선생님별'], ['day', '요일별'], ['none', '묶지 않기']].map(([v, t]) => `<button type="button" data-cg="${v}" class="${G === v ? 'on' : ''}">${t}</button>`).join('')}</div>
+          <span class="small muted">정렬</span><div class="seg sm">${[['name', '이름순'], ['time', '요일·시간순'], ['count', '학생 많은 순']].map(([v, t]) => `<button type="button" data-cs="${v}" class="${S === v ? 'on' : ''}">${t}</button>`).join('')}</div>
+          <div class="seg sm">${[['on', `운영 중 ${allCourses.filter((c) => c.active).length}`], ['off', `종료 ${allCourses.filter((c) => !c.active).length}`], ['all', '전체']].map(([v, t]) => `<button type="button" data-cshow="${v}" class="${SHOW === v ? 'on' : ''}">${t}</button>`).join('')}</div>
+          <span class="space"></span><input type="search" id="cq" value="${h(Q)}" placeholder="🔍 반 이름·선생님 찾기" style="width:200px"></div>
+      </div>
+      <div class="card mt"><div class="table-wrap"><table class="list">
         <thead><tr><th>반 이름</th><th>과목</th><th>담당</th><th>요일·시간</th>${own ? '<th>월 수강료</th>' : ''}<th>학생</th><th></th></tr></thead>
-        <tbody>${courses.map((c) => `<tr style="${c.active ? '' : 'opacity:.5'}">
+        <tbody>${groups.map(([gname, list]) => `${G === 'none' ? '' : `<tr class="cgrp"><td colspan="${own ? 7 : 6}"><b>${h(gname)}</b> <span class="small muted">${list.length}반 · 학생 ${list.reduce((a, c) => a + (c.student_count || 0), 0)}명</span></td></tr>`}${list.map((c) => `<tr style="${c.active ? '' : 'opacity:.5'}">
           <td><b>${h(c.name)}</b>${c.active ? '' : ' <span class="chip">종료</span>'}${c.room ? `<div class="small muted">${h(c.room)}</div>` : ''}</td>
           <td>${h(c.subject)}</td><td>${c.teacher_name ? withAvatar(c.teacher_id, c.teacher_photo_v, c.teacher_name) : '-'}</td>
           <td class="small">${h(scheduleText(c))}</td>
           ${own ? `<td>${c.fee != null ? Number(c.fee).toLocaleString('ko-KR') + '원' : '-'}</td>` : ''}
           <td>${c.student_count}명</td>
-          <td style="text-align:right;white-space:nowrap">${isManager() ? '' : `<button class="btn sm" data-setup="${c.id}">📚 교재·일지</button> `}<button class="btn sm" data-stu="${c.id}">학생 넣기·빼기</button>${own ? ` <button class="btn sm" data-edit="${c.id}">고치기</button>` : ''}${own && !c.active ? ` <button class="btn sm danger" data-cdel="${c.id}">🗑 삭제</button>` : ''}</td></tr>`).join('')}</tbody>
-      </table></div>${courses.length ? '' : '<div class="empty">아직 반이 없어요</div>'}</div>`;
+          <td style="text-align:right;white-space:nowrap">${isManager() ? '' : `<button class="btn sm" data-setup="${c.id}">📚 교재·일지</button> `}<button class="btn sm" data-stu="${c.id}">학생 넣기·빼기</button>${own ? ` <button class="btn sm" data-edit="${c.id}">고치기</button>` : ''}${own && !c.active ? ` <button class="btn sm danger" data-cdel="${c.id}">🗑 삭제</button>` : ''}</td></tr>`).join('')}`).join('')}</tbody>
+      </table></div>${courses.length ? '' : `<div class="empty">${allCourses.length ? '조건에 맞는 반이 없어요' : '아직 반이 없어요'}</div>`}</div>`;
+    const go = (o) => { const p2 = new URLSearchParams({ g: G, s: S, show: SHOW, ...(Q ? { q: Q } : {}), ...o }); if (!p2.get('q')) p2.delete('q'); location.hash = `#/courses?${p2}`; };
+    $$('[data-cg]', el).forEach((b) => (b.onclick = () => go({ g: b.dataset.cg })));
+    $$('[data-cs]', el).forEach((b) => (b.onclick = () => go({ s: b.dataset.cs })));
+    $$('[data-cshow]', el).forEach((b) => (b.onclick = () => go({ show: b.dataset.cshow })));
+    const qi = $('#cq', el);
+    let qt;
+    qi.oninput = () => { clearTimeout(qt); qt = setTimeout(() => go({ q: qi.value.trim() }), 400); };
+    if (Q) { qi.focus(); qi.setSelectionRange(Q.length, Q.length); }
     const byId = new Map(courses.map((c) => [c.id, c]));
     const form = (c = {}) => {
       const times = courseTimes(c);

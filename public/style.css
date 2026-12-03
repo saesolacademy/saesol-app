@@ -676,3 +676,7 @@ table.match select, table.match input[type=month], table.match input[type=text] 
 #wtag button.on { background: #ffe0b3; color: #8a4b00; font-weight: 700; }
 .hw-pickbox { margin: 6px 0 0 26px; padding: 8px 10px; background: #f7f9f3; border-radius: 10px; }
 .hw-pickbox .chips { flex-wrap: wrap; }
+/* 반 관리 분류 */
+.csort .row { gap: 10px; flex-wrap: wrap; }
+.csort .seg button.on { background: var(--lime, #b6e05a); color: var(--ink, #223); font-weight: 700; }
+tr.cgrp td { background: #f3f8ea; border-top: 2px solid #d9ecb8; padding: 8px 10px; }
