@@ -247,7 +247,7 @@
   const NAV = [
     { group: null, items: [['', '🏠', '대시보드']] },
     { group: '원장 전용', owner: true, items: [['teachers', '👥', '선생님 계정'], ['work', '🏫', '학원 접속 기록'], ['courses', '🗂️', '반 관리'], ['timetable', '📅', '선생님 시간표'], ['periods', '🗓️', '피드백 기간'], ['bills', '🧾', '청구서 보내기'], ['payimport', '💳', '결제·입금 대조'], ['finance', '💰', '매출·수익 🔒'], ['reports', '📊', '학습 보고서'], ['settings', '⚙️', '설정']] },
-    { group: '학생 관리', items: [['attendance', '✅', '출결·수업 일지'], ['makeup', '🔁', '보강 수업'], ['online', '💻', 'LEDDI 과제', 'owner'], ['word', '📝', '단어시험 채점'], ['logs', '📒', '일지 모아 보기'], ['progress', '📈', '진도표'], ['feedback', '📝', '피드백 작성'], ['risks', '🚨', '이탈 신호 관리'], ['messages', '📨', '피드백·문자 발송 기록'], ['consultations', '💬', '상담 정리']] },
+    { group: '학생 관리', items: [['attendance', '✅', '출결·수업 일지'], ['makeup', '🔁', '보강 수업'], ['online', '💻', 'LEDDI 과제', 'owner'], ['word', '📝', '단어시험 채점'], ['hwphotos', '📸', '숙제 사진'], ['logs', '📒', '일지 모아 보기'], ['progress', '📈', '진도표'], ['feedback', '📝', '피드백 작성'], ['risks', '🚨', '이탈 신호 관리'], ['messages', '📨', '피드백·문자 발송 기록'], ['consultations', '💬', '상담 정리']] },
     { group: '기본 정보', items: [['students', '🎒', '학생 명부'], ['schools', '🏫', '영주 학교 정보'], ['books', '📚', '교재 관리'], ['courses', '🗂️', '반 학생 넣기', 'manager']] },
   ];
 
@@ -1326,16 +1326,17 @@
           </div>
           <div class="small muted">학생 이름을 누르면 채점 화면이 열려요. ✗는 불통이에요. 결과 칸을 누르면 시험지를 볼 수 있어요.</div>
         </div>
+        ${(d.word_hw || []).length ? `<div class="card mt"><h2>✏️ 단어 숙제 확인 <span class="small muted">만점이 아니었던 학생 · 틀린 단어 스펠링·뜻 10번씩</span></h2>${d.word_hw.map((t) => `<div class="row wrow"><b>${h((d.students.find((x) => x.id === t.student_id) || {}).name || '')}</b><span class="small muted">${prettyDate(t.date)} · ${h(t.book || '')} ${h(t.range || '')} · 틀린 ${t.total - t.score}개</span>${t.hw_status === '×' ? '<span class="chip red">안 해 옴</span>' : ''}<span class="space"></span><button class="btn sm primary" data-whw="${t.id}" data-v="○">○ 해 옴</button>${t.hw_status === '×' ? '' : `<button class="btn sm" data-whw="${t.id}" data-v="×">× 안 해 옴</button>`}</div>`).join('')}</div>` : ''}
         ${d.pending.length ? `<div class="card mt missbox"><h2>🔁 재시험 대기 (지난 수업)</h2>${d.pending.map((t) => `<div class="row wrow"><b>${h((d.students.find((x) => x.id === t.student_id) || {}).name || '')}</b><span class="small muted">${prettyDate(t.date)} · ${h(t.book || '')} ${h(t.range || '')}</span>${chip(t)}${retestChip(t)}<span class="space"></span>${canBookRetest() ? `<button class="btn sm" data-rt="${t.id}">${t.retest_at ? '📅 바꾸기' : '📅 예약'}</button>` : ''}<button class="btn sm primary" data-re="${t.id}" data-sid="${t.student_id}">재시험</button></div>`).join('')}</div>` : ''}
         <div class="card mt"><div class="wlist">${d.students.map((s) => {
           const ts = byStu.get(s.id) || [];
           const last = ts[ts.length - 1];
-          const need = last && !last.passed;
+          const need = last && !last.passed && hasRetest(last.book, s.grade);
           return `<div class="wrow">
             <button class="wname" data-stu="${s.id}">${sAvatar(s, 34)}<span><b>${h(s.name)}</b><span class="small muted"> ${h(s.grade || '')}</span>${s.has_phone ? '' : '<span class="small red-t"> · 학생 번호 없음</span>'}</span></button>
             <div class="chips">${ts.map(chip).join('')}</div>
             <span class="space"></span>
-            ${!ts.length ? `<button class="btn sm primary" data-stu="${s.id}">채점</button>` : need ? `${retestChip(last)}${canBookRetest() ? `<button class="btn sm" data-rt="${last.id}">${last.retest_at ? '📅' : '📅 예약'}</button>` : ''}<button class="btn sm" style="border-color:var(--red);color:var(--red)" data-re="${last.id}" data-sid="${s.id}">재시험</button>` : '<span class="chip green">통과</span>'}
+            ${!ts.length ? `<button class="btn sm primary" data-stu="${s.id}">채점</button>` : need ? `${retestChip(last)}${canBookRetest() ? `<button class="btn sm" data-rt="${last.id}">${last.retest_at ? '📅' : '📅 예약'}</button>` : ''}<button class="btn sm" style="border-color:var(--red);color:var(--red)" data-re="${last.id}" data-sid="${s.id}">재시험</button>` : last.passed ? '<span class="chip green">통과</span>' : '<span class="chip">불통 · 재시험 없음</span>'}
           </div>`;
         }).join('') || '<div class="empty">이 반에 학생이 없어요</div>'}</div></div>`;
       const sync = () => {
@@ -1359,6 +1360,7 @@
         const prev = [...d.tests, ...d.pending].find((t) => t.id === Number(b.dataset.re));
         gradeModal(d, Number(b.dataset.sid), { book: prev.book, range: prev.range, total: prev.total }, prev, refresh);
       }));
+      $$('[data-whw]', box).forEach((b) => (b.onclick = async () => { b.disabled = true; try { await api('PUT', `/api/word/tests/${b.dataset.whw}/hw`, { status: b.dataset.v }); toast(b.dataset.v === '○' ? '해 왔어요 ✓' : '안 해 옴 · 학생 앱 밀린 숙제로 갔어요'); refresh(); } catch (e) { toast(e.message); b.disabled = false; } }));
       $$('[data-rt]', box).forEach((b) => (b.onclick = () => {
         const t = [...d.tests, ...d.pending].find((x) => x.id === Number(b.dataset.rt));
         retestModal(t, (d.students.find((x) => x.id === t.student_id) || {}).name || '', refresh);
@@ -1373,7 +1375,9 @@
     }
   }
 
-  // ── 재시험 예약
+  // ── 재시험 예약 (워드마스터 시리즈만 재시험이 있어요)
+  // 초등(유치 포함)은 재시험이 아예 없어요
+  const hasRetest = (book, grade) => /워드\s*마스터|word\s*master/i.test(String(book || '')) && !/^\s*(초|유)/.test(String(grade || ''));
   const retestLabel = (at) => { if (!at) return ''; const [d, t] = at.split(' '); if (!t) return `${prettyDate(d)} 기타`; const [hh, mm] = t.split(':').map(Number); return `${prettyDate(d)} ${hh < 12 ? '오전' : '오후'} ${hh % 12 || 12}시${mm ? ` ${mm}분` : ''}`; };
   const retestChip = (t) => (t.retest_at ? `<span class="chip ${t.retest_at.slice(0, 10) < todayStr() ? 'red' : t.retest_at.slice(0, 10) === todayStr() ? 'orange' : 'blue'}">📅 ${h(retestLabel(t.retest_at))}${t.retest_at.slice(0, 10) < todayStr() ? ' · 지남' : ''}</span>` : '');
   // 재시험 일정은 선생님만 정해요 (원장·감독은 보기만)
@@ -1495,9 +1499,9 @@
           total: fd.total, score, pass_score: fd.pass_score, memo: fd.memo, photo, send: !!fd.send, retest_of: retestOf ? retestOf.id : null,
         });
         const sent = r.sent.length ? ` · 보냄: ${r.sent.map((x) => `${x.to} ${x.status}`).join(', ')}` : '';
-        toast(`${s.name} ${r.passed ? '통과 ✓' : '불통 ✗ (재시험 필요)'}${sent}`);
+        toast(`${s.name} ${r.passed ? '통과 ✓' : hasRetest(st.book, s.grade) ? '불통 ✗ (재시험 필요)' : '불통 ✗'}${sent}`);
         done && done();
-        if (!r.passed && canBookRetest()) setTimeout(() => retestModal({ id: r.id, book: st.book, range: st.range, score, total: Number(fd.total), date: d.date, attempt: r.attempt }, s.name, done), 300);
+        if (!r.passed && hasRetest(st.book, s.grade) && canBookRetest()) setTimeout(() => retestModal({ id: r.id, book: st.book, range: st.range, score, total: Number(fd.total), date: d.date, attempt: r.attempt }, s.name, done), 300);
       },
     });
   }
@@ -2986,6 +2990,52 @@
     };
   }
   // ───────── 선생님 시간표 (원장 전용) ─────────
+  // ───────── 📸 숙제 사진 채점 ─────────
+  const kstTs = (t) => (t ? new Date(String(t).replace(' ', 'T') + 'Z').toLocaleString('ko-KR', { timeZone: 'Asia/Seoul', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '');
+  const HWP_LBL = { '○': '○ 다 함', '△': '△ 덜 함', '×': '× 안 함' };
+  async function pageHwPhotos(el, _p, query) {
+    const state = ['todo', 'done', 'all'].includes(query.state) ? query.state : 'todo';
+    const cid = query.course || '';
+    const d = await api('GET', `/api/hw-subs?state=${state}${cid ? `&course_id=${cid}` : ''}`);
+    const go = (o) => { const p = new URLSearchParams({ state, ...(cid ? { course: cid } : {}), ...o }); [...p.keys()].forEach((k) => !p.get(k) && p.delete(k)); location.hash = `#/hwphotos?${p}`; };
+    el.innerHTML = `
+      <div class="page-head"><div><h1>📸 숙제 사진</h1><p>학생이 새솔 노트에서 찍어 올린 숙제 사진을 보고 채점해요. 채점하면 학생 앱에 결과가 가고, <b>숙제 검사 기록(○△×)</b>에도 같이 들어가요.</p></div></div>
+      <div class="row">
+        <div class="seg">${[['todo', `채점 전 ${d.todo}`], ['done', '채점함'], ['all', '전체']].map(([v, t]) => `<button type="button" data-st="${v}" class="${v === state ? 'on' : ''}">${t}</button>`).join('')}</div>
+        <select id="hwpCourse" style="width:auto"><option value="">모든 반</option>${d.courses.map((c) => `<option value="${c.id}" ${String(c.id) === String(cid) ? 'selected' : ''}>${h(c.name)}</option>`).join('')}</select>
+        <span class="space"></span><span class="small muted">사진은 ${d.keep_days}일 뒤 저절로 지워져요 (채점 결과는 남아요)</span>
+      </div>
+      <div class="hwp-list mt">${d.subs.map((s) => `
+        <div class="card hwp-card ${s.status ? 'done' : ''}" id="hwp-${s.id}">
+          <div class="row"><b>${h(s.student_name)}</b><span class="small muted">${h(s.grade || '')}</span><span class="chip">${h(s.course_name)}</span><span class="small muted">${prettyDate(s.log_date)} 숙제 · 낸 때 ${h(kstTs(s.submitted_at))}</span><span class="space"></span>
+            ${s.status ? `<span class="chip ${s.status === '○' ? 'green' : s.status === '△' ? 'orange' : 'red'}">${HWP_LBL[s.status]}${s.score ? ` · ${h(s.score)}` : ''}</span>` : '<span class="chip orange">채점 전</span>'}</div>
+          <ol class="small hwp-items">${s.items.map((t) => `<li>${h(t)}</li>`).join('')}</ol>
+          <div class="hwp-photos">${s.photos.length ? s.photos.map((id) => `<img src="/api/hw-photos/${id}" data-big="${id}" loading="lazy" alt="숙제 사진">`).join('') : '<div class="muted small">사진이 지워졌어요</div>'}</div>
+          <div class="hwp-grade">
+            <div class="seg" data-mark>${['○', '△', '×'].map((m) => `<button type="button" data-m="${m}" class="${s.status === m ? 'on' : ''}">${HWP_LBL[m]}</button>`).join('')}</div>
+            <input type="text" data-score placeholder="점수 (예: 18/20)" value="${h(s.score || '')}" style="width:130px">
+            <input type="text" data-cmt placeholder="학생에게 한마디 (없어도 돼요)" value="${h(s.comment || '')}" style="flex:1;min-width:160px">
+            <button class="btn primary sm" data-save="${s.id}">${s.status ? '다시 저장' : '채점 저장'}</button>
+          </div>
+          ${s.status ? `<div class="small muted">${h(s.checker_name || '')} · ${h(kstTs(s.checked_at))}${s.comment ? ` · 💬 ${h(s.comment)}` : ''}</div>` : ''}
+        </div>`).join('') || `<div class="card empty">${state === 'todo' ? '채점할 숙제 사진이 없어요 👍' : '아직 없어요'}</div>`}</div>`;
+    $$('[data-st]', el).forEach((b) => (b.onclick = () => go({ state: b.dataset.st })));
+    $('#hwpCourse', el).onchange = (e) => go({ course: e.target.value });
+    $$('[data-mark]', el).forEach((seg) => $$('button', seg).forEach((b) => (b.onclick = () => { $$('button', seg).forEach((x) => x.classList.remove('on')); b.classList.add('on'); })));
+    $$('[data-big]', el).forEach((im) => (im.onclick = () => modal({ title: '숙제 사진', wide: true, body: `<img src="${im.src}" style="width:100%;height:auto;border-radius:10px">`, submitText: '닫기', onSubmit: () => {} })));
+    $$('[data-save]', el).forEach((b) => (b.onclick = async () => {
+      const card = $(`#hwp-${b.dataset.save}`, el);
+      const on = $('[data-mark] button.on', card);
+      if (!on) return toast('○ / △ / × 중에서 골라 주세요');
+      b.disabled = true;
+      try {
+        await api('PUT', `/api/hw-subs/${b.dataset.save}`, { status: on.dataset.m, score: $('[data-score]', card).value, comment: $('[data-cmt]', card).value });
+        toast('채점했어요 · 학생 앱에 알렸어요');
+        router();
+      } catch (e) { toast(e.message); b.disabled = false; }
+    }));
+    if (query.sub) { const c = $(`#hwp-${query.sub}`, el); if (c) { c.scrollIntoView({ block: 'center' }); c.classList.add('flash'); } }
+  }
   // ───────── 🏫 영주 학교 정보 ─────────
   const SC_KIND_ICON = { 시험: '📝', 방학: '🏖️', 개학: '🎒', 휴업: '💤', 졸업: '🎓', 입학: '🌱', 수행: '📋', 공휴일: '🇰🇷', 기타: '•' };
   const scMD = (d) => { const [, m, dd] = d.split('-'); return `${Number(m)}/${Number(dd)}`; };
@@ -3485,7 +3535,7 @@
     ].filter(Boolean).filter((t) => !LIM || /최근 30일 출석|단어시험/.test(t));
 
     // 감독용: 출결 기록 · 영단어 결과 · 재시험 일정
-    const openRe = (d.words || []).filter((w) => !w.passed && !(d.words || []).some((x) => (x.parent_id || x.id) === (w.parent_id || w.id) && x.attempt > w.attempt));
+    const openRe = (d.words || []).filter((w) => !w.passed && hasRetest(w.book, s.grade) && !(d.words || []).some((x) => (x.parent_id || x.id) === (w.parent_id || w.id) && x.attempt > w.attempt));
     const reLabel = (at) => { if (!at) return '날짜 정하는 중'; const [dd, t] = at.split(' '); if (!t) return `${prettyDate(dd)} 기타`; const [hh, mn] = t.split(':').map(Number); return `${prettyDate(dd)} ${hh < 12 ? '오전' : '오후'} ${hh % 12 || 12}시${mn ? ` ${mn}분` : ''}`; };
     const limHtml = !LIM ? '' : `
       <div class="grid g2 mt">
@@ -4053,6 +4103,7 @@
         <div id="wbooks">${s.word_books.map((b) => wbRowHtml(b)).join('')}</div>
         <button type="button" class="btn sm" id="wbAdd">＋ 단어 교재 추가</button>
         <label class="field mt"><span>단어시험 결과 문자 — 쓸 수 있는 칸: {학원} {학생} {차수} {교재} {범위} {점수} {결과} {링크}</span><textarea name="tpl_word" style="min-height:110px">${h(s.tpl_word)}</textarea></label>
+        <label class="field mt"><span>단어 숙제 (만점이 아니면 새솔 노트에 자동으로 나가요)</span><input type="text" name="word_hw_text" value="${h(s.word_hw_text || '틀린 단어 스펠링·뜻(한글) 10번씩 쓰기')}"></label>
         <label class="field mt"><span>재시험 안내 문자 — 쓸 수 있는 칸: {학원} {학생} {일시} {교재} {범위} {메모}</span><textarea name="tpl_word_retest" style="min-height:100px">${h(s.tpl_word_retest || '')}</textarea></label>
         <label class="field mt"><span>🔁 보강 안내 문자 — 쓸 수 있는 칸: {학원} {학생} {일시} {반} {선생님} {사유}</span><textarea name="tpl_makeup" style="min-height:110px">${h(s.tpl_makeup || '')}</textarea></label>
         <label class="field mt"><span>📊 학습 보고서 문자 — 쓸 수 있는 칸: {학원} {학생} {기간} {링크} ({기간}은 '11월', '2026년 1학기', '2026학년도'처럼 들어가요)</span><textarea name="tpl_report" style="min-height:110px">${h(s.tpl_report || '')}</textarea></label>
@@ -4105,7 +4156,7 @@
         const discount_items = $$('.disc-row', e.target).map((r) => ({ id: $('[data-did]', r).value, name: $('[data-dname]', r).value, amount: $('[data-damt]', r).value })).filter((x) => x.name.trim());
         const extra_items = $$('.extra-row', e.target).map((r) => ({ id: $('[data-did]', r).value, name: $('[data-dname]', r).value, amount: $('[data-damt]', r).value })).filter((x) => x.name.trim());
         const book_suppliers = String(d.suppliers || '').split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
-        await api('PUT', '/api/settings', { academy_name: d.academy_name, mottos: [d.motto0, d.motto1, d.motto2], tpl_attendance: d.tpl_attendance, tpl_feedback: d.tpl_feedback, send_mode: d.send_mode, teacher_view, discount_items, extra_items, book_suppliers, bank_account: d.bank_account, bank_account_book: d.bank_account_book, tpl_bill: d.tpl_bill, tpl_bill_tuition: d.tpl_bill_tuition, tpl_bill_book: d.tpl_bill_book, word_pass_pct: d.word_pass_pct, tpl_word: d.tpl_word, tpl_word_retest: d.tpl_word_retest, tpl_makeup: d.tpl_makeup, tpl_report: d.tpl_report, word_books: $$('.wb-row', e.target).map((r) => ({ name: $('.wb-name', r).value, days: $('.wb-days', r).value, unit: $('.wb-unit', r).value })), log_remind: { on: !!d.lr_on, after_min: d.lr_after, sms: !!d.lr_sms, start_date: d.lr_start }, tpl_log_remind: d.tpl_log_remind });
+        await api('PUT', '/api/settings', { academy_name: d.academy_name, mottos: [d.motto0, d.motto1, d.motto2], tpl_attendance: d.tpl_attendance, tpl_feedback: d.tpl_feedback, send_mode: d.send_mode, teacher_view, discount_items, extra_items, book_suppliers, bank_account: d.bank_account, bank_account_book: d.bank_account_book, tpl_bill: d.tpl_bill, tpl_bill_tuition: d.tpl_bill_tuition, tpl_bill_book: d.tpl_bill_book, word_pass_pct: d.word_pass_pct, tpl_word: d.tpl_word, tpl_word_retest: d.tpl_word_retest, word_hw_text: d.word_hw_text, tpl_makeup: d.tpl_makeup, tpl_report: d.tpl_report, word_books: $$('.wb-row', e.target).map((r) => ({ name: $('.wb-name', r).value, days: $('.wb-days', r).value, unit: $('.wb-unit', r).value })), log_remind: { on: !!d.lr_on, after_min: d.lr_after, sms: !!d.lr_sms, start_date: d.lr_start }, tpl_log_remind: d.tpl_log_remind });
         state.academy = d.academy_name;
         toast('저장했어요');
         renderShell();
@@ -4718,6 +4769,7 @@
     schools: { render: pageSchools },
     makeup: { render: pageMakeup, allow: () => !isManager() },
     online: { render: pageOnline, allow: () => !isManager() },
+    hwphotos: { render: pageHwPhotos, allow: () => !isManager() },
     riy: { render: pageRiy, owner: true },
     reports: { render: pageReports, owner: true },
     work: { render: pageWork, owner: true },

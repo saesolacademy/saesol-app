@@ -441,7 +441,7 @@ table.match select, table.match input[type=month], table.match input[type=text] 
 .btn.big { width: 100%; justify-content: center; padding: 13px; font-size: 16px; margin-top: 6px; }
 .study-top { display: flex; justify-content: space-between; align-items: center; margin: 4px 2px 12px; }
 .study-top h1 { margin: 0; font-size: 22px; }
-.study-sum { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 12px; }
+.study-sum { display: grid; grid-template-columns: repeat(auto-fit, minmax(0, 1fr)); gap: 8px; margin-bottom: 12px; }
 .sum-box { background: #fff; border-radius: 14px; padding: 12px 6px; text-align: center; border: 1px solid var(--line); font-size: 13px; }
 .sum-n { font-size: 26px; font-weight: 800; }
 .sum-box.ok .sum-n { color: #3f7d12; } .sum-box.warn .sum-n { color: #c77700; } .sum-box.bad .sum-n { color: #c62f2f; }
@@ -644,3 +644,17 @@ table.match select, table.match input[type=month], table.match input[type=text] 
 .sc-row.k-시험 .sc-k { background: #ffe3dc; color: #b23b1e; font-weight: 700; } .sc-row.k-방학 .sc-k { background: #dff0ff; color: #1d5f99; } .sc-row.k-개학 .sc-k { background: #e9f7d4; color: #3b6b10; } .sc-row.k-휴업 .sc-k { background: #f1ecff; color: #5b3fa8; }
 .sc-note-body { white-space: pre-wrap; font-size: 14px; margin: 4px 0; }
 @media (max-width: 640px) { .sc-row .sc-date { min-width: 0; width: 100%; } .sc-grid { grid-template-columns: 1fr; } }
+/* 숙제 사진 */
+.hwp-box { margin: 6px 0 4px; display: flex; flex-direction: column; gap: 6px; }
+.hwp-thumbs { display: flex; gap: 6px; flex-wrap: wrap; }
+.hwp-th { position: relative; }
+.hwp-th img { width: 72px; height: 72px; object-fit: cover; border-radius: 10px; border: 1px solid var(--line); display: block; }
+.hwp-th button { position: absolute; top: -6px; right: -6px; width: 22px; height: 22px; border-radius: 50%; border: 0; background: #333; color: #fff; font-size: 12px; line-height: 22px; padding: 0; }
+.hwp-btn { align-self: flex-start; cursor: pointer; }
+.hwp-list { display: flex; flex-direction: column; gap: 12px; }
+.hwp-card.done { opacity: .85; }
+.hwp-card.flash { box-shadow: 0 0 0 3px var(--lime, #b6e05a); }
+.hwp-items { margin: 6px 0; padding-left: 20px; white-space: pre-wrap; }
+.hwp-photos { display: flex; gap: 8px; overflow-x: auto; padding: 4px 0; }
+.hwp-photos img { height: 180px; width: auto; border-radius: 10px; border: 1px solid var(--line); cursor: zoom-in; }
+.hwp-grade { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 8px 0 4px; }

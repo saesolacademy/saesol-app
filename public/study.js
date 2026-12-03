@@ -120,6 +120,50 @@
       timer = setInterval(() => { secs++; $('#rt', back).textContent = mmss(secs); if (secs >= 900) stop(); }, 1000);
     };
   }
+  // 📸 숙제 사진: 폰 사진을 1600px 정도로 줄여서 보내요 (데이터 아끼기)
+  function shrinkPhoto(file) {
+    return new Promise((res, rej) => {
+      const img = new Image();
+      const url = URL.createObjectURL(file);
+      img.onload = () => {
+        const max = 1600, k = Math.min(1, max / Math.max(img.width, img.height));
+        const c = document.createElement('canvas');
+        c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+        c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+        URL.revokeObjectURL(url);
+        c.toBlob((b) => (b ? res(b) : rej(new Error('사진을 읽지 못했어요'))), 'image/jpeg', 0.82);
+      };
+      img.onerror = () => { URL.revokeObjectURL(url); rej(new Error('사진 파일이 아니에요')); };
+      img.src = url;
+    });
+  }
+  async function sendPhotos(logId, files, btn) {
+    const list = [...files].slice(0, 8);
+    if (!list.length) return;
+    btn.disabled = true;
+    let ok = 0;
+    try {
+      for (const f of list) {
+        btn.textContent = `보내는 중 ${ok + 1}/${list.length}…`;
+        const blob = await shrinkPhoto(f);
+        const res = await fetch(`/api/student/hw-photos?log_id=${logId}`, { method: 'POST', headers: { 'content-type': 'image/jpeg' }, body: blob, credentials: 'same-origin' });
+        const j = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(j.error || '보내지 못했어요');
+        ok++;
+      }
+      toast(`사진 ${ok}장을 냈어요! 선생님이 확인해 줄 거예요 👏`);
+    } catch (e) { toast(ok ? `${ok}장 보냈어요 · ${e.message}` : e.message); }
+    home();
+  }
+  const HW_MARK = { '○': ['다 했어요', 'ok'], '△': ['조금 덜 했어요', 'warn'], '×': ['안 했어요', 'bad'] };
+  const hwPhotoBox = (c) => {
+    const sub = c.sub;
+    const ph = sub ? sub.photos : [];
+    return `<div class="hwp-box">${ph.length ? `<div class="hwp-thumbs">${ph.map((id) => `<span class="hwp-th"><img src="/api/student/hw-photos/${id}" data-zoom="${id}" alt="숙제 사진" loading="lazy"><button type="button" data-hwpdel="${id}" aria-label="사진 지우기">✕</button></span>`).join('')}</div>
+      <div class="small muted">📮 ${ph.length}장 냈어요 · 선생님 확인을 기다리는 중</div>` : ''}
+      <label class="btn sm hwp-btn">📸 ${ph.length ? '사진 더 내기' : '숙제 사진 내기'}<input type="file" accept="image/*" multiple hidden data-hwplog="${c.log_id}"></label></div>`;
+  };
+
   async function home() {
     let d;
     try {
@@ -132,15 +176,18 @@
     const rPast = d.retests.filter((r) => r.retest_at && r.retest_at.slice(0, 10) < today);
     const rNext = d.retests.filter((r) => r.retest_at && r.retest_at.slice(0, 10) > today);
     const rNone = d.retests.filter((r) => !r.retest_at);
-    const todo = d.late.length + d.current.reduce((a, c) => a + c.items.length, 0) + (d.online || []).length;
+    const whNow = (d.word_hw || []).filter((w) => !w.status), whLate = (d.word_hw || []).filter((w) => w.status === '×');
+    const lateN = d.late.length + whLate.length;
+    const todo = lateN + d.current.reduce((a, c) => a + c.items.length, 0) + (d.online || []).length + whNow.length;
+    const whRow = (w, cls) => `<div class="s-item ${cls}"><div class="s-main"><b>🔤 ${h(w.text)}</b><div class="small muted">${h(w.course_name || '')} · ${pd(w.date)} 단어시험</div></div>${cls === 'bad' ? '<span class="chip red">안 해 옴</span>' : ''}</div>`;
     const retestRow = (r, cls) => `<div class="s-item ${cls || ''}"><div class="s-main"><b>${h(r.book || '영단어')} ${h(r.range || '')}</b><div class="small muted">${h(r.course_name || '')} · 지난 점수 ${r.score}/${r.total}${r.retest_memo ? ` · ${h(r.retest_memo)}` : ''}</div></div>
       <div class="s-when">${r.retest_at ? h(rt(r.retest_at)) : '날짜 정하는 중'}</div></div>`;
     app.innerHTML = `<div class="study-wrap">
       <div class="study-top"><div><div class="small">${h(d.academy)}</div><h1>${h(d.student.name)} 학생</h1></div><button class="btn sm" id="menu">⚙️</button></div>
       <div class="study-sum">
         <div class="sum-box ${todo ? 'warn' : 'ok'}"><div class="sum-n">${todo}</div><div>할 숙제</div></div>
-        <div class="sum-box ${d.late.length ? 'bad' : 'ok'}"><div class="sum-n">${d.late.length}</div><div>밀린 숙제</div></div>
-        <div class="sum-box ${d.retests.length ? 'warn' : 'ok'}"><div class="sum-n">${d.retests.length}</div><div>재시험</div></div>
+        <div class="sum-box ${lateN ? 'bad' : 'ok'}"><div class="sum-n">${lateN}</div><div>밀린 숙제</div></div>
+        ${d.retests.length ? `<div class="sum-box warn"><div class="sum-n">${d.retests.length}</div><div>재시험</div></div>` : ''}
       </div>
 
       ${rToday.length ? `<div class="card s-alert">🔔 <b>오늘 재시험 ${rToday.length}개</b>${rToday.map((r) => `<div class="small">${h(rt(r.retest_at).replace(/^.*\) /, ''))} · ${h(r.book || '')} ${h(r.range || '')}</div>`).join('')}</div>` : ''}
@@ -149,22 +196,28 @@
 
       ${(d.online || []).length ? `<div class="card"><h2>💻 LEDDI 숙제 <span class="${d.online.some((t) => t.overdue) ? 'red-t' : ''}">${d.online.length}</span></h2>${d.online.map((t) => onlineItem(t, d)).join('')}</div>` : ''}
 
-      <div class="card"><h2>📕 밀린 숙제 <span class="${d.late.length ? 'red-t' : ''}">${d.late.length}</span></h2>
-        ${d.late.map((x) => `<div class="s-item bad"><div class="s-main"><b>${h(x.item_text || '숙제')}</b><div class="small muted">${h(x.course_name)} · ${pd(x.src_date)} 숙제</div></div><span class="chip ${x.status === '×' ? 'red' : 'orange'}">${x.status === '×' ? '안 함' : '덜 함'}</span></div>`).join('') || '<div class="s-empty">밀린 숙제가 없어요 👏</div>'}
+      <div class="card"><h2>📕 밀린 숙제 <span class="${lateN ? 'red-t' : ''}">${lateN}</span></h2>${whLate.map((w) => whRow(w, 'bad')).join('')}
+        ${d.late.map((x) => `<div class="s-item bad"><div class="s-main"><b>${h(x.item_text || '숙제')}</b><div class="small muted">${h(x.course_name)} · ${pd(x.src_date)} 숙제</div></div><span class="chip ${x.status === '×' ? 'red' : 'orange'}">${x.status === '×' ? '안 함' : '덜 함'}</span></div>`).join('') || (whLate.length ? '' : '<div class="s-empty">밀린 숙제가 없어요 👏</div>')}
         ${d.late.length ? '<div class="small muted mt-s">다 해서 선생님께 보여 드리면 선생님이 지워 주세요.</div>' : ''}</div>
 
       <div class="card"><h2>✏️ 이번 숙제</h2>
-        ${d.current.map((c) => `<div class="s-grp"><div class="small muted"><b>${h(c.course_name)}</b> · ${pd(c.date)} 수업</div>${c.items.map((t, i) => `<div class="s-item"><div class="s-main">${i + 1}. ${h(t)}</div></div>`).join('')}</div>`).join('') || '<div class="s-empty">지금 받은 숙제가 없어요</div>'}</div>
+        ${whNow.map((w) => whRow(w, 'warn')).join('')}
+        ${d.current.map((c) => `<div class="s-grp"><div class="small muted"><b>${h(c.course_name)}</b> · ${pd(c.date)} 수업</div>${c.items.map((t, i) => `<div class="s-item"><div class="s-main">${i + 1}. ${h(t)}</div></div>`).join('')}${c.log_id ? hwPhotoBox(c) : ''}</div>`).join('') || (whNow.length ? '' : '<div class="s-empty">지금 받은 숙제가 없어요</div>')}</div>
 
-      <div class="card"><h2>🔤 재시험 일정</h2>
+      ${(d.hw_results || []).length ? `<div class="card"><h2>📸 숙제 채점 결과</h2>${d.hw_results.map((x) => `<div class="s-item ${HW_MARK[x.status][1]}"><div class="s-main"><b>${h(x.course_name)}</b> · ${pd(x.log_date)} 숙제${x.score ? ` · <b>${h(x.score)}</b>` : ''}${x.comment ? `<div class="small">💬 ${h(x.comment)}</div>` : ''}</div><span class="chip">${HW_MARK[x.status][0]}</span></div>`).join('')}</div>` : ''}
+
+      ${d.retests.length ? `<div class="card"><h2>🔤 재시험 일정</h2>
         ${rPast.length ? `<div class="small red-t mt-s"><b>날짜가 지났어요 — 선생님께 꼭 말씀드리세요</b></div>${rPast.map((r) => retestRow(r, 'bad')).join('')}` : ''}
         ${rToday.length ? `<div class="small mt-s"><b>오늘</b></div>${rToday.map((r) => retestRow(r, 'warn')).join('')}` : ''}
         ${rNext.length ? `<div class="small mt-s"><b>앞으로</b></div>${rNext.map((r) => retestRow(r)).join('')}` : ''}
         ${rNone.length ? `<div class="small mt-s muted"><b>날짜 정하는 중</b></div>${rNone.map((r) => retestRow(r)).join('')}` : ''}
-        ${d.retests.length ? '' : '<div class="s-empty">재시험이 없어요 👍</div>'}</div>
+        </div>` : ''}
       <div class="small muted" style="text-align:center;margin:10px 0 30px">아래로 당기거나 다시 열면 새로 불러와요</div>
     </div>`;
     $('#menu').onclick = menu;
+    document.querySelectorAll('[data-hwplog]').forEach((inp) => (inp.onchange = () => sendPhotos(inp.dataset.hwplog, inp.files, inp.parentElement)));
+    document.querySelectorAll('[data-hwpdel]').forEach((b) => (b.onclick = async () => { if (!confirm('이 사진을 지울까요?')) return; try { await api('DELETE', `/api/student/hw-photos/${b.dataset.hwpdel}`); toast('지웠어요'); home(); } catch (e) { toast(e.message); } }));
+    document.querySelectorAll('[data-zoom]').forEach((im) => (im.onclick = () => window.open(im.src, '_blank')));
     document.querySelectorAll('[data-rec]').forEach((b) => (b.onclick = () => recorder(d.online.find((t) => t.id === Number(b.dataset.rec)))));
     if (window.SaesolPush) SaesolPush.state().then((st) => {
       let later = false; try { later = localStorage.getItem('pushAskLater') > String(Date.now()); } catch {}

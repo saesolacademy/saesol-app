@@ -47,26 +47,8 @@ export async function createSession(db, userId, days = SESSION_DAYS) {
   return token;
 }
 
-// 로그인 쿠키는 2개로 나눠요.
-//  · sid    : 선생님·원장·감독 (새솔 ALL IN ONE, 새솔 채점)
-//  · sid_st : 학생 (새솔 노트)
-// 그래서 한 휴대폰에 학생 앱과 채점 앱을 같이 깔아도 서로 덮어쓰지 않아요.
-export function sessionCookie(token, maxAge = SESSION_DAYS * 86400, student = false) {
-  return `${student ? 'sid_st' : 'sid'}=${token}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=${maxAge}`;
-}
-
-function cookieValue(request, name) {
-  const cookie = request.headers.get('cookie') || '';
-  const m = cookie.match(new RegExp('(?:^|;\\s*)' + name + '=([a-f0-9]+)'));
-  return m ? m[1] : null;
-}
-
-// 이 요청이 학생 앱(새솔 노트)에서 온 건지
-function fromStudentApp(request) {
-  const url = new URL(request.url);
-  if (url.pathname.startsWith('/api/student')) return true;
-  const ref = request.headers.get('referer') || '';
-  try { const r = new URL(ref); return r.host === url.host && r.pathname.startsWith('/study'); } catch { return false; }
+export function sessionCookie(token, maxAge = SESSION_DAYS * 86400) {
+  return `sid=${token}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=${maxAge}`;
 }
 
 // 요청에서 로그인한 사람 찾기
@@ -74,10 +56,13 @@ function fromStudentApp(request) {
 export function readToken(request) {
   const auth = request.headers.get('authorization') || '';
   if (auth.startsWith('Bearer ')) return auth.slice(7).trim();
-  return cookieValue(request, 'sid') || cookieValue(request, 'sid_st');
+  const cookie = request.headers.get('cookie') || '';
+  const m = cookie.match(/(?:^|;\s*)sid=([a-f0-9]+)/);
+  return m ? m[1] : null;
 }
 
-async function userForToken(db, token) {
+export async function currentUser(db, request) {
+  const token = readToken(request);
   if (!token) return null;
   const row = await db
     .prepare(
@@ -93,23 +78,4 @@ async function userForToken(db, token) {
     return null;
   }
   return { ...row, token };
-}
-
-export async function currentUser(db, request) {
-  const auth = request.headers.get('authorization') || '';
-  if (auth.startsWith('Bearer ')) return userForToken(db, auth.slice(7).trim());
-  const student = fromStudentApp(request);
-  // 학생 앱에서는 학생 로그인을, 채점·관리 앱에서는 선생님 로그인을 먼저 봐요.
-  // (예전 방식의 sid 쿠키에 학생이 들어 있어도 학생 앱에서는 그대로 쓰여요)
-  const order = student ? ['sid_st', 'sid'] : ['sid', 'sid_st'];
-  let fallback = null;
-  for (const name of order) {
-    const u = await userForToken(db, cookieValue(request, name));
-    if (!u) continue;
-    if ((u.role === 'student') === student) return u;
-    if (!fallback) fallback = u;
-  }
-  // 선생님 화면에서 학생 로그인만 남아 있으면 "로그인 안 됨"으로 봐서 선생님 로그인 화면을 띄워요.
-  if (!student && fallback && fallback.role === 'student') return null;
-  return fallback;
 }

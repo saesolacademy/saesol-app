@@ -591,6 +591,29 @@ export const SCHEMA = [
     created_by INTEGER,
     updated_at TEXT NOT NULL DEFAULT (datetime('now'))
   )`,
+  `CREATE TABLE IF NOT EXISTS hw_subs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    log_id INTEGER NOT NULL,
+    course_id INTEGER NOT NULL,
+    student_id INTEGER NOT NULL,
+    submitted_at TEXT NOT NULL DEFAULT (datetime('now')),
+    status TEXT,
+    score TEXT,
+    comment TEXT,
+    checked_by INTEGER,
+    checked_at TEXT,
+    seen_at TEXT,
+    UNIQUE (log_id, student_id)
+  )`,
+  `CREATE TABLE IF NOT EXISTS hw_photos (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    sub_id INTEGER NOT NULL,
+    r2_key TEXT NOT NULL,
+    mime TEXT,
+    size INTEGER,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    deleted_at TEXT
+  )`,
   `CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY,
     value TEXT
@@ -630,6 +653,8 @@ export const SCHEMA = [
   `CREATE INDEX IF NOT EXISTS idx_noti_user ON notifications (user_id, id)`,
   `CREATE INDEX IF NOT EXISTS idx_sev_date ON school_events (school_code, date)`,
   `CREATE INDEX IF NOT EXISTS idx_snote ON school_notes (school_code)`,
+  `CREATE INDEX IF NOT EXISTS idx_hwsub_course ON hw_subs (course_id, status)`,
+  `CREATE INDEX IF NOT EXISTS idx_hwphoto_sub ON hw_photos (sub_id)`,
   `CREATE INDEX IF NOT EXISTS idx_push_user ON push_subs (user_id)`,
 ];
 
@@ -662,6 +687,7 @@ export const DEFAULT_SETTINGS = {
   tpl_log_remind: '[{학원}] {선생님}쌤, 오늘 {반} ({시간}) 수업 일지가 아직 없어요. 시간 되실 때 작성 부탁드려요 🙏',
   // 영단어 시험
   word_pass_pct: '90',
+  word_hw_text: '틀린 단어 스펠링·뜻(한글) 10번씩 쓰기',
   word_books: JSON.stringify([
     { name: '워드마스터 고등 Complete', days: 40 },
     { name: '워드마스터 하이스트', days: 50 },
@@ -721,6 +747,9 @@ const MIGRATIONS = [
   'ALTER TABLE word_tests ADD COLUMN retest_at TEXT',
   'ALTER TABLE word_tests ADD COLUMN retest_memo TEXT',
   'ALTER TABLE word_tests ADD COLUMN retest_by INTEGER',
+  'ALTER TABLE word_tests ADD COLUMN hw_status TEXT',
+  'ALTER TABLE word_tests ADD COLUMN hw_at TEXT',
+  'ALTER TABLE word_tests ADD COLUMN hw_by INTEGER',
   'ALTER TABLE attendance ADD COLUMN auto_from INTEGER',
   'ALTER TABLE online_tasks ADD COLUMN riy_book_id INTEGER',
   'ALTER TABLE riy_books ADD COLUMN cover TEXT',
