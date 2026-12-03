@@ -18,6 +18,8 @@ export const SCHEMA = [
     phone TEXT,
     photo TEXT,
     photo_v INTEGER,
+    employ_type TEXT,
+    show_count INTEGER NOT NULL DEFAULT 0,
     active INTEGER NOT NULL DEFAULT 1,
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
   )`,
@@ -132,6 +134,7 @@ export const SCHEMA = [
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     student_id INTEGER NOT NULL,
     reason TEXT NOT NULL,
+    subjects TEXT,
     created_by INTEGER,
     resolved INTEGER NOT NULL DEFAULT 0,
     resolution TEXT,
@@ -150,6 +153,8 @@ export const SCHEMA = [
     extras TEXT,
     lessons TEXT,
     homework_items TEXT,
+    toc_lessons TEXT,
+    draft INTEGER NOT NULL DEFAULT 0,
     class_mood TEXT,
     class_achieve TEXT,
     class_note TEXT,
@@ -375,6 +380,217 @@ export const SCHEMA = [
     done_memo TEXT,
     UNIQUE (src_log_id, item_idx, student_id)
   )`,
+  // 교재 목차 (엑셀로 올린 것). 앱에 미리 들어 있는 목차는 src/toc.js
+  `CREATE TABLE IF NOT EXISTS book_toc (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    book TEXT NOT NULL,
+    subject TEXT NOT NULL,
+    big TEXT NOT NULL,
+    mid TEXT,
+    small TEXT,
+    page INTEGER,
+    seq INTEGER NOT NULL
+  )`,
+  // 요청사항: 원장 ↔ 선생님. to_id 가 비어 있으면 모든 선생님에게.
+  `CREATE TABLE IF NOT EXISTS requests (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    from_id INTEGER NOT NULL,
+    to_id INTEGER,
+    content TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT '미완료',
+    reply TEXT,
+    reply_by INTEGER,
+    replied_at TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+  )`,
+  // 학생 앱 로그인 실패 잠금
+  `CREATE TABLE IF NOT EXISTS student_app_fails (
+    student_id INTEGER PRIMARY KEY,
+    fails INTEGER NOT NULL DEFAULT 0,
+    lock_until TEXT
+  )`,
+  `CREATE TABLE IF NOT EXISTS makeups (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    course_id INTEGER,
+    teacher_id INTEGER,
+    date TEXT NOT NULL,
+    start_time TEXT,
+    end_time TEXT,
+    reason TEXT,
+    content TEXT,
+    class_note TEXT,
+    status TEXT NOT NULL DEFAULT '예정',
+    logged_at TEXT,
+    created_by INTEGER,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  )`,
+  `CREATE TABLE IF NOT EXISTS makeup_students (
+    makeup_id INTEGER NOT NULL,
+    student_id INTEGER NOT NULL,
+    attend TEXT,
+    achieve TEXT,
+    note TEXT,
+    PRIMARY KEY (makeup_id, student_id)
+  )`,
+  `CREATE TABLE IF NOT EXISTS sms_queue (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    send_at TEXT NOT NULL,
+    msgs TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT '대기',
+    ref_type TEXT,
+    ref_id INTEGER,
+    created_by INTEGER,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    sent_at TEXT
+  )`,
+  `CREATE TABLE IF NOT EXISTS online_tasks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    course_id INTEGER NOT NULL,
+    title TEXT NOT NULL,
+    assigned_date TEXT NOT NULL,
+    due_date TEXT,
+    memo TEXT,
+    student_ids TEXT,
+    created_by INTEGER,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  )`,
+  `CREATE TABLE IF NOT EXISTS online_checks (
+    task_id INTEGER NOT NULL,
+    student_id INTEGER NOT NULL,
+    status TEXT NOT NULL,
+    score INTEGER,
+    memo TEXT,
+    checked_at TEXT NOT NULL DEFAULT (datetime('now')),
+    checked_by INTEGER,
+    done_late_at TEXT,
+    PRIMARY KEY (task_id, student_id)
+  )`,
+  `CREATE TABLE IF NOT EXISTS monthly_reports (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    student_id INTEGER NOT NULL,
+    month TEXT NOT NULL,
+    comment TEXT,
+    sections TEXT,
+    token TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT '작성중',
+    sent_at TEXT,
+    updated_by INTEGER,
+    updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE (student_id, month)
+  )`,
+  `CREATE TABLE IF NOT EXISTS riy_books (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    series TEXT NOT NULL DEFAULT 'Read It Yourself',
+    level INTEGER NOT NULL,
+    title TEXT NOT NULL,
+    anim_url TEXT,
+    audio_url TEXT,
+    vocab_url TEXT,
+    seq INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  )`,
+  `CREATE TABLE IF NOT EXISTS recordings (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    task_id INTEGER NOT NULL,
+    student_id INTEGER NOT NULL,
+    r2_key TEXT NOT NULL,
+    mime TEXT,
+    size INTEGER,
+    seconds INTEGER,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    deleted_at TEXT
+  )`,
+  `CREATE TABLE IF NOT EXISTS staff_attendance (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    date TEXT NOT NULL,
+    in_at TEXT,
+    in_ip TEXT,
+    out_at TEXT,
+    out_ip TEXT,
+    first_seen TEXT,
+    first_seen_ip TEXT,
+    std_time TEXT,
+    late_min INTEGER,
+    memo TEXT,
+    UNIQUE (user_id, date)
+  )`,
+  `CREATE TABLE IF NOT EXISTS course_changes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    course_id INTEGER NOT NULL,
+    orig_date TEXT NOT NULL,
+    new_date TEXT NOT NULL,
+    start_time TEXT,
+    end_time TEXT,
+    reason TEXT,
+    created_by INTEGER,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE (course_id, orig_date)
+  )`,
+  `CREATE TABLE IF NOT EXISTS push_subs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    endpoint TEXT NOT NULL UNIQUE,
+    device TEXT,
+    last_id INTEGER NOT NULL DEFAULT 0,
+    fails INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  )`,
+  `CREATE TABLE IF NOT EXISTS notifications (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    title TEXT NOT NULL,
+    body TEXT,
+    url TEXT,
+    dedupe TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    read_at TEXT,
+    UNIQUE (user_id, dedupe)
+  )`,
+  `CREATE TABLE IF NOT EXISTS schools (
+    code TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    short TEXT,
+    level TEXT,
+    address TEXT,
+    phone TEXT,
+    homepage TEXT,
+    aliases TEXT,
+    alimi TEXT,
+    memo TEXT,
+    seq INTEGER NOT NULL DEFAULT 0,
+    active INTEGER NOT NULL DEFAULT 1
+  )`,
+  `CREATE TABLE IF NOT EXISTS school_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    school_code TEXT NOT NULL,
+    date TEXT NOT NULL,
+    name TEXT NOT NULL,
+    kind TEXT,
+    grades TEXT,
+    holiday INTEGER NOT NULL DEFAULT 0,
+    source TEXT NOT NULL DEFAULT 'neis'
+  )`,
+  `CREATE TABLE IF NOT EXISTS school_sync (
+    school_code TEXT NOT NULL,
+    win_from TEXT NOT NULL,
+    win_to TEXT NOT NULL,
+    fetched_at TEXT,
+    PRIMARY KEY (school_code, win_from)
+  )`,
+  `CREATE TABLE IF NOT EXISTS school_notes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    school_code TEXT NOT NULL,
+    year TEXT,
+    term TEXT,
+    grade TEXT,
+    subject TEXT,
+    content TEXT NOT NULL,
+    source TEXT,
+    created_by INTEGER,
+    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+  )`,
   `CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY,
     value TEXT
@@ -401,6 +617,20 @@ export const SCHEMA = [
   `CREATE INDEX IF NOT EXISTS idx_expenses_month ON expenses (month)`,
   `CREATE INDEX IF NOT EXISTS idx_sec_events ON security_events (seen, created_at)`,
   `CREATE INDEX IF NOT EXISTS idx_task_report ON task_done (report_status)`,
+  `CREATE INDEX IF NOT EXISTS idx_makeup_date ON makeups (date)`,
+  `CREATE INDEX IF NOT EXISTS idx_makeup_stu ON makeup_students (student_id)`,
+  `CREATE INDEX IF NOT EXISTS idx_smsq ON sms_queue (status, send_at)`,
+  `CREATE INDEX IF NOT EXISTS idx_otask ON online_tasks (course_id, assigned_date)`,
+  `CREATE INDEX IF NOT EXISTS idx_ocheck_stu ON online_checks (student_id)`,
+  `CREATE INDEX IF NOT EXISTS idx_report_tok ON monthly_reports (token)`,
+  `CREATE INDEX IF NOT EXISTS idx_rec_task ON recordings (task_id, student_id)`,
+  `CREATE INDEX IF NOT EXISTS idx_riy_level ON riy_books (level, seq)`,
+  `CREATE INDEX IF NOT EXISTS idx_cchg_new ON course_changes (new_date)`,
+  `CREATE INDEX IF NOT EXISTS idx_staff_att ON staff_attendance (date)`,
+  `CREATE INDEX IF NOT EXISTS idx_noti_user ON notifications (user_id, id)`,
+  `CREATE INDEX IF NOT EXISTS idx_sev_date ON school_events (school_code, date)`,
+  `CREATE INDEX IF NOT EXISTS idx_snote ON school_notes (school_code)`,
+  `CREATE INDEX IF NOT EXISTS idx_push_user ON push_subs (user_id)`,
 ];
 
 export const DEFAULT_SETTINGS = {
@@ -428,7 +658,7 @@ export const DEFAULT_SETTINGS = {
   ]),
   book_suppliers: JSON.stringify(['샘터서점', '대한서정', '러닝북스', '조이매스', '인터넷 총판']),
   // 수업 일지 알림: 수업이 끝나고 after_min 분이 지나도 일지가 없으면 알림
-  log_remind: JSON.stringify({ on: true, after_min: 60, sms: true }),
+  log_remind: JSON.stringify({ on: true, after_min: 60, sms: true, start_date: '2026-12-01' }),
   tpl_log_remind: '[{학원}] {선생님}쌤, 오늘 {반} ({시간}) 수업 일지가 아직 없어요. 시간 되실 때 작성 부탁드려요 🙏',
   // 영단어 시험
   word_pass_pct: '90',
@@ -438,6 +668,8 @@ export const DEFAULT_SETTINGS = {
     { name: '워드마스터 고등 숙어 1000', days: 50 },
   ]),
   tpl_word: '[{학원}] {학생} 단어시험 {차수}\n{교재} {범위}\n점수 {점수} ({결과})\n\n시험지 보기: {링크}',
+  tpl_makeup: '[{학원}] {학생} 학생 보강 수업 안내\n📅 {일시}\n📚 {반} ({선생님} 선생님)\n사유: {사유}\n늦지 않게 와 주세요!',
+  tpl_report: '[{학원}] {학생} 학생 {기간} 학습 보고서를 보내 드려요.\n그동안의 출결·수업·숙제·단어시험 기록과 원장 코멘트를 담았어요.\n\n{링크}',
   tpl_word_retest: '[{학원}] {학생} 영어 단어 재시험 안내\n{일시}\n범위: {교재} {범위}{메모}\n꼭 준비해서 와 주세요!',
   bank_account: '',
   bank_account_book: '',
@@ -471,8 +703,14 @@ export const TEACHER_VIEW_LABELS = {
 };
 
 const MIGRATIONS = [
+  'ALTER TABLE risk_flags ADD COLUMN subjects TEXT',
+  'ALTER TABLE users ADD COLUMN employ_type TEXT',
+  'ALTER TABLE users ADD COLUMN show_count INTEGER NOT NULL DEFAULT 0',
   'ALTER TABLE courses ADD COLUMN log_tracks TEXT',
   'ALTER TABLE courses ADD COLUMN log_indiv TEXT',
+  'ALTER TABLE courses ADD COLUMN log_toc TEXT',
+  'ALTER TABLE class_logs ADD COLUMN toc_lessons TEXT',
+  'ALTER TABLE class_logs ADD COLUMN draft INTEGER NOT NULL DEFAULT 0',
   'ALTER TABLE class_log_notes ADD COLUMN progress TEXT',
   'ALTER TABLE class_log_notes ADD COLUMN hw_items TEXT',
   'ALTER TABLE class_logs ADD COLUMN lessons TEXT',
@@ -483,6 +721,11 @@ const MIGRATIONS = [
   'ALTER TABLE word_tests ADD COLUMN retest_at TEXT',
   'ALTER TABLE word_tests ADD COLUMN retest_memo TEXT',
   'ALTER TABLE word_tests ADD COLUMN retest_by INTEGER',
+  'ALTER TABLE attendance ADD COLUMN auto_from INTEGER',
+  'ALTER TABLE online_tasks ADD COLUMN riy_book_id INTEGER',
+  'ALTER TABLE riy_books ADD COLUMN cover TEXT',
+  'ALTER TABLE riy_books ADD COLUMN cover_v INTEGER',
+  'ALTER TABLE users ADD COLUMN work_start TEXT',
   'ALTER TABLE users ADD COLUMN photo TEXT',
   'ALTER TABLE users ADD COLUMN photo_v INTEGER',
   'ALTER TABLE users ADD COLUMN staff_role TEXT',

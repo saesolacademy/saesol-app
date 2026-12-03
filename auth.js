@@ -40,9 +40,9 @@ export function newToken() {
 
 const SESSION_DAYS = 30;
 
-export async function createSession(db, userId) {
+export async function createSession(db, userId, days = SESSION_DAYS) {
   const token = newToken();
-  const expires = new Date(Date.now() + SESSION_DAYS * 864e5).toISOString();
+  const expires = new Date(Date.now() + days * 864e5).toISOString();
   await db.prepare('INSERT INTO sessions (token, user_id, expires_at) VALUES (?, ?, ?)').bind(token, userId, expires).run();
   return token;
 }

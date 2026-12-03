@@ -1,0 +1,226 @@
+// 비밀번호 보기: 모든 비밀번호 칸 옆에 👁 버튼 (누르면 보이고, 다시 누르면 숨겨요)
+(() => {
+  const wrap = (inp) => {
+    if (inp.dataset.pwEye) return;
+    inp.dataset.pwEye = '1';
+    const box = document.createElement('span');
+    box.className = 'pw-wrap';
+    inp.parentNode.insertBefore(box, inp);
+    box.appendChild(inp);
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'pw-eye'; b.tabIndex = -1;
+    b.title = '비밀번호 보기'; b.setAttribute('aria-label', '비밀번호 보기'); b.textContent = '👁';
+    b.onmousedown = (e) => e.preventDefault();
+    b.onclick = () => {
+      const show = inp.type === 'password';
+      inp.type = show ? 'text' : 'password';
+      b.classList.toggle('on', show);
+      b.title = show ? '비밀번호 숨기기' : '비밀번호 보기';
+      b.textContent = show ? '🙈' : '👁';
+      inp.focus();
+    };
+    box.appendChild(b);
+  };
+  const scan = (root) => { if (root.querySelectorAll) root.querySelectorAll('input[type=password]').forEach(wrap); };
+  const start = () => {
+    scan(document);
+    new MutationObserver((ms) => ms.forEach((m) => m.addedNodes.forEach((n) => n.nodeType === 1 && (n.matches && n.matches('input[type=password]') ? wrap(n) : scan(n))))).observe(document.body, { childList: true, subtree: true });
+  };
+  if (document.body) start(); else document.addEventListener('DOMContentLoaded', start);
+})();
+// 새솔 학생 숙제 앱 — 안 끝난 숙제와 재시험 일정을 한 화면에서 봐요.
+(() => {
+  const $ = (s, el = document) => el.querySelector(s);
+  const h = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const app = $('#app');
+  const WD = ['일', '월', '화', '수', '목', '금', '토'];
+  const pd = (d) => { if (!d) return ''; const x = new Date(d.slice(0, 10) + 'T00:00:00'); return `${x.getMonth() + 1}월 ${x.getDate()}일(${WD[x.getDay()]})`; };
+  const rt = (at) => { if (!at) return ''; const [d, t] = at.split(' '); if (!t) return `${pd(d)} · 시간은 메모를 봐요`; const [hh, mm] = t.split(':').map(Number); return `${pd(d)} ${hh < 12 ? '오전' : '오후'} ${hh % 12 || 12}시${mm ? ` ${mm}분` : ''}`; };
+  const toast = (m) => { const d = document.createElement('div'); d.textContent = m; $('#toast').appendChild(d); setTimeout(() => d.remove(), 2400); };
+  async function api(method, path, body) {
+    const res = await fetch(path, { method, headers: body ? { 'content-type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined, credentials: 'same-origin' });
+    let d = {}; try { d = await res.json(); } catch {}
+    if (res.status === 401 && path !== '/api/student/login' && path !== '/api/student/password') { login(); throw new Error(d.error || '로그인이 필요해요'); }
+    if (!res.ok) throw new Error(d.error || '오류가 났어요');
+    return d;
+  }
+  function login(msg) {
+    app.innerHTML = `<div class="study-wrap"><div class="card study-login">
+      <img src="/icons/study-192.png?v=2" alt="" width="72" height="72" style="border-radius:18px">
+      <h1>새솔 노트</h1><p class="small muted">선생님께 받은 아이디와 비밀번호를 넣어 주세요.<br>한 번만 들어오면 다음부터는 바로 열려요.</p>
+      <form id="lf"><label class="field"><span>아이디</span><input type="text" name="login_id" autocapitalize="off" autocomplete="username" required></label>
+        <label class="field"><span>비밀번호</span><input name="password" type="password" autocomplete="current-password" required></label>
+        <div class="err">${h(msg || '')}</div><button class="btn primary big">들어가기</button></form></div></div>`;
+    $('#lf').onsubmit = async (e) => {
+      e.preventDefault();
+      try { await api('POST', '/api/student/login', Object.fromEntries(new FormData(e.target))); home(); }
+      catch (err) { $('.err').textContent = err.message; }
+    };
+  }
+  // LEDDI 숙제 한 줄 (Read It Yourself면 버튼 + 녹음하기)
+  const mmss = (n) => `${Math.floor(n / 60)}:${String(n % 60).padStart(2, '0')}`;
+  function onlineItem(t, d) {
+    const r = t.riy;
+    const state = t.status === '△' ? ' · 조금 덜 했어요' : t.status === '×' ? ' · 아직 안 했어요' : '';
+    const when = t.due_date ? `${t.overdue ? '마감 지남 ' : '마감 '}${pd(t.due_date)}` : '';
+    if (!r) return `<div class="s-item ${t.overdue ? 'bad' : ''}"><div class="s-main"><b>${h(t.title)}</b><div class="small muted">${pd(t.assigned_date)} 과제${state}</div></div><div class="s-when">${when}</div></div>`;
+    const btn = (u, label) => (u ? `<a class="riy-btn" href="${h(u)}" target="_blank" rel="noopener">${label}</a>` : '');
+    const cover = r.cover_v ? `<img class="riy-cover" src="/api/riy-covers/${r.id}?v=${r.cover_v}" alt="" style="width:76px">` : '';
+    return `<div class="riy ${t.overdue && !t.recording ? 'bad' : ''}" data-task="${t.id}">
+      <div class="riy-body">${cover}<div>
+      <div class="riy-top"><span class="riy-lv">Level ${r.level}</span><span class="s-when">${when}</span></div>
+      <b class="riy-title">${h(r.title)}</b>
+      <div class="small muted">Read It Yourself 주간 숙제${state}${t.memo ? ` · ${h(t.memo)}` : ''}</div></div></div>
+      <div class="riy-btns">${btn(r.anim_url, '🎬 애니메이션 보기')}${btn(r.audio_url, '🎧 음원 듣기')}${btn(r.vocab_url, '📖 어휘 보기')}
+        <button class="riy-btn rec" data-rec="${t.id}" ${d.rec_ready ? '' : 'disabled'}>🎙 ${t.recording ? '다시 녹음하기' : '녹음하기'}</button></div>
+      ${t.recording ? `<div class="riy-done">✅ 제출했어요 · ${h(new Date(Date.parse(t.recording.created_at.replace(' ', 'T') + 'Z') + 9 * 3600e3).toISOString().slice(5, 16).replace('-', '/').replace('T', ' '))}${t.recording.seconds ? ` · ${mmss(t.recording.seconds)}` : ''} <audio controls preload="none" src="/api/student/recordings/${t.recording.id}/audio"></audio></div>` : d.rec_ready ? '' : '<div class="small muted">녹음은 곧 열려요</div>'}
+    </div>`;
+  }
+  // 녹음기: 녹음 → 들어 보기 → 제출
+  function recorder(task) {
+    const back = document.createElement('div');
+    back.className = 'modal-back';
+    back.innerHTML = `<div class="modal rec-modal"><div class="modal-head"><h3>🎙 리딩 녹음</h3><button class="btn sm" data-x>닫기</button></div>
+      <div class="small muted">${h(task.riy.title)} · 책을 펴고 또박또박 읽어 주세요</div>
+      <div class="rec-time" id="rt">0:00</div>
+      <div class="rec-ctl"><button class="btn primary big" id="rgo">● 녹음 시작</button></div>
+      <div id="rprev"></div><div class="err" id="rerr"></div></div>`;
+    document.body.appendChild(back);
+    let mr = null, chunks = [], timer = null, secs = 0, blob = null, stream = null;
+    const stop = () => { clearInterval(timer); if (mr && mr.state !== 'inactive') mr.stop(); if (stream) stream.getTracks().forEach((t) => t.stop()); };
+    const close = () => { stop(); back.remove(); };
+    $('[data-x]', back).onclick = close;
+    const go = $('#rgo', back);
+    const pick = () => ['audio/webm;codecs=opus', 'audio/mp4', 'audio/webm', 'audio/ogg;codecs=opus'].find((m) => window.MediaRecorder && MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(m)) || '';
+    go.onclick = async () => {
+      if (mr && mr.state === 'recording') { stop(); return; }
+      $('#rerr', back).textContent = ''; $('#rprev', back).innerHTML = ''; blob = null;
+      try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }); }
+      catch { $('#rerr', back).textContent = '마이크를 쓸 수 없어요. 휴대폰 설정에서 이 앱(브라우저)의 마이크를 허용해 주세요.'; return; }
+      const type = pick();
+      mr = new MediaRecorder(stream, type ? { mimeType: type, audioBitsPerSecond: 48000 } : undefined);
+      chunks = []; secs = 0;
+      mr.ondataavailable = (e) => e.data.size && chunks.push(e.data);
+      mr.onstop = () => {
+        blob = new Blob(chunks, { type: (mr.mimeType || type || 'audio/webm').split(';')[0] });
+        go.textContent = '● 다시 녹음'; go.classList.remove('stop');
+        $('#rprev', back).innerHTML = `<audio controls src="${URL.createObjectURL(blob)}"></audio><button class="btn primary big" id="rsend">📤 제출하기</button>`;
+        $('#rsend', back).onclick = async () => {
+          const b = $('#rsend', back); b.disabled = true; b.textContent = '보내는 중…';
+          try {
+            const res = await fetch(`/api/student/recordings?task_id=${task.id}&seconds=${secs}`, { method: 'POST', headers: { 'content-type': blob.type || 'audio/webm' }, body: blob, credentials: 'same-origin' });
+            const j = await res.json().catch(() => ({}));
+            if (!res.ok) throw new Error(j.error || '보내지 못했어요');
+            toast('제출했어요! 선생님이 들어 볼게요 👏'); close(); home();
+          } catch (e) { $('#rerr', back).textContent = e.message; b.disabled = false; b.textContent = '📤 다시 제출하기'; }
+        };
+      };
+      mr.start(1000);
+      go.textContent = '■ 녹음 멈추기'; go.classList.add('stop');
+      timer = setInterval(() => { secs++; $('#rt', back).textContent = mmss(secs); if (secs >= 900) stop(); }, 1000);
+    };
+  }
+  async function home() {
+    let d;
+    try {
+      const me = await api('GET', '/api/me');
+      if (me.user.role !== 'student') return login('선생님 계정으로 들어와 있어요. 학생 아이디로 들어와 주세요.');
+      d = await api('GET', '/api/student/home');
+    } catch (e) { return; }
+    const today = d.today;
+    const rToday = d.retests.filter((r) => r.retest_at && r.retest_at.slice(0, 10) === today);
+    const rPast = d.retests.filter((r) => r.retest_at && r.retest_at.slice(0, 10) < today);
+    const rNext = d.retests.filter((r) => r.retest_at && r.retest_at.slice(0, 10) > today);
+    const rNone = d.retests.filter((r) => !r.retest_at);
+    const todo = d.late.length + d.current.reduce((a, c) => a + c.items.length, 0) + (d.online || []).length;
+    const retestRow = (r, cls) => `<div class="s-item ${cls || ''}"><div class="s-main"><b>${h(r.book || '영단어')} ${h(r.range || '')}</b><div class="small muted">${h(r.course_name || '')} · 지난 점수 ${r.score}/${r.total}${r.retest_memo ? ` · ${h(r.retest_memo)}` : ''}</div></div>
+      <div class="s-when">${r.retest_at ? h(rt(r.retest_at)) : '날짜 정하는 중'}</div></div>`;
+    app.innerHTML = `<div class="study-wrap">
+      <div class="study-top"><div><div class="small">${h(d.academy)}</div><h1>${h(d.student.name)} 학생</h1></div><button class="btn sm" id="menu">⚙️</button></div>
+      <div class="study-sum">
+        <div class="sum-box ${todo ? 'warn' : 'ok'}"><div class="sum-n">${todo}</div><div>할 숙제</div></div>
+        <div class="sum-box ${d.late.length ? 'bad' : 'ok'}"><div class="sum-n">${d.late.length}</div><div>밀린 숙제</div></div>
+        <div class="sum-box ${d.retests.length ? 'warn' : 'ok'}"><div class="sum-n">${d.retests.length}</div><div>재시험</div></div>
+      </div>
+
+      ${rToday.length ? `<div class="card s-alert">🔔 <b>오늘 재시험 ${rToday.length}개</b>${rToday.map((r) => `<div class="small">${h(rt(r.retest_at).replace(/^.*\) /, ''))} · ${h(r.book || '')} ${h(r.range || '')}</div>`).join('')}</div>` : ''}
+
+      ${(d.makeups || []).length ? `<div class="card"><h2>🔁 보강 수업</h2>${d.makeups.map((m) => `<div class="s-item ${m.date === today ? 'warn' : ''}"><div class="s-main"><b>${h(m.course_name || '보강')}</b><div class="small muted">${h(m.teacher_name || '')} 선생님</div></div><div class="s-when">${m.date === today ? '오늘' : pd(m.date)} ${h(m.start_time || '')}${m.end_time ? `~${h(m.end_time)}` : ''}</div></div>`).join('')}</div>` : ''}
+
+      ${(d.online || []).length ? `<div class="card"><h2>💻 LEDDI 숙제 <span class="${d.online.some((t) => t.overdue) ? 'red-t' : ''}">${d.online.length}</span></h2>${d.online.map((t) => onlineItem(t, d)).join('')}</div>` : ''}
+
+      <div class="card"><h2>📕 밀린 숙제 <span class="${d.late.length ? 'red-t' : ''}">${d.late.length}</span></h2>
+        ${d.late.map((x) => `<div class="s-item bad"><div class="s-main"><b>${h(x.item_text || '숙제')}</b><div class="small muted">${h(x.course_name)} · ${pd(x.src_date)} 숙제</div></div><span class="chip ${x.status === '×' ? 'red' : 'orange'}">${x.status === '×' ? '안 함' : '덜 함'}</span></div>`).join('') || '<div class="s-empty">밀린 숙제가 없어요 👏</div>'}
+        ${d.late.length ? '<div class="small muted mt-s">다 해서 선생님께 보여 드리면 선생님이 지워 주세요.</div>' : ''}</div>
+
+      <div class="card"><h2>✏️ 이번 숙제</h2>
+        ${d.current.map((c) => `<div class="s-grp"><div class="small muted"><b>${h(c.course_name)}</b> · ${pd(c.date)} 수업</div>${c.items.map((t, i) => `<div class="s-item"><div class="s-main">${i + 1}. ${h(t)}</div></div>`).join('')}</div>`).join('') || '<div class="s-empty">지금 받은 숙제가 없어요</div>'}</div>
+
+      <div class="card"><h2>🔤 재시험 일정</h2>
+        ${rPast.length ? `<div class="small red-t mt-s"><b>날짜가 지났어요 — 선생님께 꼭 말씀드리세요</b></div>${rPast.map((r) => retestRow(r, 'bad')).join('')}` : ''}
+        ${rToday.length ? `<div class="small mt-s"><b>오늘</b></div>${rToday.map((r) => retestRow(r, 'warn')).join('')}` : ''}
+        ${rNext.length ? `<div class="small mt-s"><b>앞으로</b></div>${rNext.map((r) => retestRow(r)).join('')}` : ''}
+        ${rNone.length ? `<div class="small mt-s muted"><b>날짜 정하는 중</b></div>${rNone.map((r) => retestRow(r)).join('')}` : ''}
+        ${d.retests.length ? '' : '<div class="s-empty">재시험이 없어요 👍</div>'}</div>
+      <div class="small muted" style="text-align:center;margin:10px 0 30px">아래로 당기거나 다시 열면 새로 불러와요</div>
+    </div>`;
+    $('#menu').onclick = menu;
+    document.querySelectorAll('[data-rec]').forEach((b) => (b.onclick = () => recorder(d.online.find((t) => t.id === Number(b.dataset.rec)))));
+    if (window.SaesolPush) SaesolPush.state().then((st) => {
+      let later = false; try { later = localStorage.getItem('pushAskLater') > String(Date.now()); } catch {}
+      if (!['off', 'need-install'].includes(st) || later || !$('.study-sum')) return;
+      const c = document.createElement('div'); c.className = 'card push-ask';
+      c.innerHTML = `<span style="font-size:22px">🔔</span><div style="flex:1"><b>알림 켜기</b><div class="small muted">새 숙제·재시험·보강을 "띵" 하고 알려 줘요</div></div><button class="btn primary sm" id="pa">켜기</button><button class="btn sm" id="pl">나중에</button>`;
+      $('.study-sum').after(c);
+      c.querySelector('#pa').onclick = () => menu();
+      c.querySelector('#pl').onclick = () => { try { localStorage.setItem('pushAskLater', String(Date.now() + 7 * 864e5)); } catch {} c.remove(); };
+    }).catch(() => {});
+  }
+  // 🔔 숙제·재시험·보강이 생기면 휴대폰으로 "띵"
+  async function pushBox(box) {
+    if (!box || !window.SaesolPush) return;
+    const P = window.SaesolPush;
+    const st = await P.state().catch(() => 'unsupported');
+    const msg = {
+      on: '✅ 이 휴대폰으로 알림을 받고 있어요',
+      off: '새 숙제·재시험·보강이 생기면 "띵" 하고 알려 줘요',
+      'need-install': '아이폰은 <b>홈 화면에 추가한 앱</b>에서만 알림을 켤 수 있어요. 사파리 아래 <b>공유(□↑) → 홈 화면에 추가</b> 후, 그 앱에서 다시 켜 주세요',
+      denied: '알림이 꺼져 있어요. 휴대폰 <b>설정 → 알림</b>에서 이 앱의 알림을 허용해 주세요',
+      unsupported: '이 브라우저는 알림이 안 돼요. 크롬이나 사파리(홈 화면 앱)로 열어 주세요',
+    }[st];
+    box.innerHTML = `<div class="push-line">${msg}</div>${st === 'off' ? '<button class="btn primary big mt-s" id="pOn">🔔 알림 켜기</button>' : st === 'on' ? '<button class="btn big mt-s" id="pTest">시험 알림 보내기</button>' : ''}`;
+    const on = box.querySelector('#pOn'), t = box.querySelector('#pTest');
+    if (on) on.onclick = async () => { try { await P.enable(); await P.test(); toast('알림을 켰어요! 곧 "띵" 하고 와요'); pushBox(box); } catch (e) { toast(e.message); } };
+    if (t) t.onclick = async () => { await P.test(); toast('시험 알림을 보냈어요'); };
+  }
+  function menu() {
+    const back = document.createElement('div');
+    back.className = 'modal-back';
+    back.innerHTML = `<div class="modal"><div class="modal-head"><h3>⚙️ 설정</h3><button class="btn sm" data-x>닫기</button></div>
+      <div class="modal-body"><form id="pf"><div class="form-sec">비밀번호 바꾸기</div>
+        <label class="field"><span>지금 비밀번호</span><input type="password" name="old_password" required autocomplete="current-password"></label>
+        <label class="field"><span>새 비밀번호 (4자 이상)</span><input type="password" name="new_password" required autocomplete="new-password"></label>
+        <label class="field"><span>새 비밀번호 한 번 더</span><input type="password" name="new2" required autocomplete="new-password"></label>
+        <div class="err"></div><button class="btn primary big">비밀번호 바꾸기</button></form>
+      <div class="form-sec mt">🔔 알림</div><div id="pushBox" class="small muted">확인 중…</div>
+      <button class="btn big mt" id="lo" style="margin-bottom:16px">로그아웃</button></div></div>`;
+    document.body.appendChild(back);
+    const close = () => back.remove();
+    $('[data-x]', back).onclick = close;
+    back.onclick = (e) => { if (e.target === back) close(); };
+    $('#pf', back).onsubmit = async (e) => {
+      e.preventDefault();
+      const f = Object.fromEntries(new FormData(e.target));
+      try {
+        if (f.new_password !== f.new2) throw new Error('새 비밀번호 두 개가 달라요');
+        await api('POST', '/api/student/password', { old_password: f.old_password, new_password: f.new_password });
+        close(); toast('비밀번호를 바꿨어요');
+      } catch (err) { $('.err', back).textContent = err.message; }
+    };
+    $('#lo', back).onclick = async () => { if (window.SaesolPush) await SaesolPush.disable().catch(() => {}); await fetch('/api/logout', { method: 'POST', credentials: 'same-origin' }).catch(() => {}); close(); login(); };
+    pushBox($('#pushBox', back));
+  }
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && $('.study-top')) home(); });
+  home().catch(() => login());
+  // 처음: 로그인 안 되어 있으면 /api/me 가 401 → login() 이 그려져요
+})();
