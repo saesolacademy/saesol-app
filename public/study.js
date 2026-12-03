@@ -206,6 +206,12 @@
 
       ${(d.hw_results || []).length ? `<div class="card"><h2>📸 숙제 채점 결과</h2>${d.hw_results.map((x) => `<div class="s-item ${HW_MARK[x.status][1]}"><div class="s-main"><b>${h(x.course_name)}</b> · ${pd(x.log_date)} 숙제${x.score ? ` · <b>${h(x.score)}</b>` : ''}${x.comment ? `<div class="small">💬 ${h(x.comment)}</div>` : ''}</div><span class="chip">${HW_MARK[x.status][0]}</span></div>`).join('')}</div>` : ''}
 
+      ${(d.word_tests || []).length ? `<div class="card"><h2>🔤 내 단어시험 <span class="small muted">최근 2주 · 시험지는 2주 동안 볼 수 있어요</span></h2>
+        ${d.word_tests.map((w) => `<div class="s-item ${w.passed ? 'ok' : 'bad'}"><div class="s-main"><b>${h([w.book, w.range].filter(Boolean).join(' ') || '단어시험')}</b>${w.kind ? ` <span class="chip">${h(w.kind)}</span>` : ''}
+          <div class="small muted">${pd(w.date)}${w.course_name ? ` · ${h(w.course_name)}` : ''}${w.attempt > 1 ? ` · ${w.attempt - 1}차 재시험` : ''}</div></div>
+          <div class="wt-right"><b>${w.score}</b><span class="muted">/${w.total}</span> <span class="chip ${w.passed ? 'green' : 'red'}">${w.passed ? '통과' : '불통'}</span>${w.tag ? ` <span class="chip orange">${h(w.tag)}</span>` : ''}
+          ${w.has_photo ? `<button type="button" class="btn sm" data-wph="${w.id}">📄 시험지</button>` : ''}</div></div>`).join('')}</div>` : ''}
+
       ${d.retests.length ? `<div class="card"><h2>🔤 재시험 일정</h2>
         ${rPast.length ? `<div class="small red-t mt-s"><b>날짜가 지났어요 — 선생님께 꼭 말씀드리세요</b></div>${rPast.map((r) => retestRow(r, 'bad')).join('')}` : ''}
         ${rToday.length ? `<div class="small mt-s"><b>오늘</b></div>${rToday.map((r) => retestRow(r, 'warn')).join('')}` : ''}
@@ -217,6 +223,7 @@
     $('#menu').onclick = menu;
     document.querySelectorAll('[data-hwplog]').forEach((inp) => (inp.onchange = () => sendPhotos(inp.dataset.hwplog, inp.files, inp.parentElement)));
     document.querySelectorAll('[data-hwpdel]').forEach((b) => (b.onclick = async () => { if (!confirm('이 사진을 지울까요?')) return; try { await api('DELETE', `/api/student/hw-photos/${b.dataset.hwpdel}`); toast('지웠어요'); home(); } catch (e) { toast(e.message); } }));
+    document.querySelectorAll('[data-wph]').forEach((b) => (b.onclick = () => window.open(`/api/student/word-photos/${b.dataset.wph}`, '_blank')));
     document.querySelectorAll('[data-zoom]').forEach((im) => (im.onclick = () => window.open(im.src, '_blank')));
     document.querySelectorAll('[data-rec]').forEach((b) => (b.onclick = () => recorder(d.online.find((t) => t.id === Number(b.dataset.rec)))));
     if (window.SaesolPush) SaesolPush.state().then((st) => {

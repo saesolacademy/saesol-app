@@ -768,7 +768,7 @@
     const isVoca = (name) => /voca|보카|단어|word/i.test(name || '');
     const wordBlockHtml = () => `<div class="voca-res mt-s"><div class="row"><b class="small">🔤 오늘 단어시험 결과</b><span class="space"></span><a class="small" href="#/word?date=${date}&course=${courseId}">단어시험 채점하기 →</a></div>
       ${wordGroups.length ? wordGroups.map((g) => `<div class="voca-grp"><div class="voca-h">📘 ${h(g.book || '교재 미입력')}${g.range ? ` · ${h(g.range)}` : ''}${g.kind ? ` <span class="chip blue">${h(g.kind)}</span>` : ''} <span class="small muted">${g.rows.length}명 · 통과 ${g.rows.filter((w) => w.passed).length}명</span></div>
-        <table class="list voca-tbl"><thead><tr><th>학생</th><th>맞은 개수</th><th>결과</th></tr></thead><tbody>${g.rows.map((w) => `<tr><td>${h(nameOf.get(w.student_id) || '')}${w.attempt > 1 ? ` <span class="small muted">(${w.attempt}차)</span>` : ''}</td><td><b>${w.score}</b> / ${w.total}</td><td>${w.passed ? '<span class="chip green">통과</span>' : '<span class="chip red">불통</span>'}</td></tr>`).join('')}</tbody></table></div>`).join('')
+        <table class="list voca-tbl"><thead><tr><th>학생</th><th>맞은 개수</th><th>결과</th></tr></thead><tbody>${g.rows.map((w) => `<tr><td>${h(nameOf.get(w.student_id) || '')}${w.attempt > 1 ? ` <span class="small muted">(${w.attempt}차)</span>` : ''}</td><td><b>${w.score}</b> / ${w.total}</td><td>${w.passed ? '<span class="chip green">통과</span>' : '<span class="chip red">불통</span>'}${w.tag ? ` <span class="chip orange">${h(w.tag)}</span>` : ''}</td></tr>`).join('')}</tbody></table></div>`).join('')
         : '<div class="small muted">아직 오늘 단어시험 기록이 없어요. 채점하면 여기에 바로 보여요.</div>'}</div>`;
     const lessonHtml = !T ? '' : `
           <div class="sec sec-prog"><div class="sec-title">📘 수업 진도</div><div class="sec-help">영역을 누르면 교재 · UNIT · 수업 내용 칸이 열려요 (여러 개 골라도 돼요)</div>
@@ -1023,11 +1023,14 @@
       return `<div class="lesson-card hw-row" data-hwarea="${h(area)}">
         <div class="row"><b>${h(area)}</b>${t.books.length ? `<select data-hwbook style="width:auto;flex:1;max-width:320px"><option value="">교재 고르기</option>${t.books.map((bk) => `<option ${it.book === bk ? 'selected' : ''}>${h(bk)}</option>`).join('')}</select>` : `<input type="text" data-hwbooktxt value="${h(it.book || '')}" placeholder="교재 이름" style="flex:1;max-width:320px">`}</div>
         ${t.units ? `<div class="small muted mt-s">UNIT</div><div class="chips unit-chips">${Array.from({ length: t.units }, (_, i) => i + 1).map((n) => `<button type="button" class="pick unit ${it.unit === n ? 'on' : ''}" data-hwunit="${n}">${n}</button>`).join('')}</div>` : ''}
-        <div class="hw-mlines">${(it.memos && it.memos.length ? it.memos : [it.memo || '']).map((m) => hwMLineHtml(m)).join('')}</div>
+        ${isVoca(area) ? `<div class="hw-vbtns mt-s"><div class="chips">${VOCA_HW[0].map((k) => `<button type="button" class="pick" data-vhw="${h(k)}">${h(k)}</button>`).join('')}</div><div class="chips mt-s">${VOCA_HW[1].map((k) => `<button type="button" class="pick" data-vhw="${h(k)}">${h(k)}</button>`).join('')}</div></div>` : ''}
+        <div class="hw-mlines">${(it.memos && it.memos.length ? it.memos : [it.memo || '']).map((m) => hwMLineHtml(m, isVoca(area))).join('')}</div>
         <button type="button" class="btn sm mt-s" data-hwmadd>＋ 숙제 줄 추가</button></div>`;
     };
     // 교재 숙제 한 줄 = 숙제 한 건 (SB·WB 따로 검사해요)
-    const hwMLineHtml = (memo = '') => `<div class="row hw-mline mt-s"><div class="seg sm">${['SB', 'WB'].map((k) => `<button type="button" data-hwtag="${k}" class="${memo.startsWith(`[${k}]`) ? 'on' : ''}">${k}</button>`).join('')}</div><input type="text" data-hwmemo value="${h(memo)}" placeholder="예: [SB] 49~50쪽 풀기" style="flex:1"><button type="button" class="btn sm danger" data-hwmdel>✕</button></div>`;
+    // Voca 숙제 버튼 (두 줄): 암기 방법 / 틀린 단어 쓰기
+    const VOCA_HW = [['한글 뜻 암기', '스펠링 암기', '혼합 암기'], ['틀린단어 10번쓰기(한글뜻+스펠링)']];
+    const hwMLineHtml = (memo = '', voca = false) => `<div class="row hw-mline mt-s">${voca ? '' : `<div class="seg sm">${['SB', 'WB'].map((k) => `<button type="button" data-hwtag="${k}" class="${memo.startsWith(`[${k}]`) ? 'on' : ''}">${k}</button>`).join('')}</div>`}<input type="text" data-hwmemo value="${h(memo)}" placeholder="${voca ? '위 버튼을 누르거나 직접 적어요' : '예: [SB] 49~50쪽 풀기'}" style="flex:1"><button type="button" class="btn sm danger" data-hwmdel>✕</button></div>`;
     const wireMLine = (ln) => {
       const inp = $('[data-hwmemo]', ln);
       $$('[data-hwtag]', ln).forEach((b) => (b.onclick = () => {
@@ -1047,10 +1050,31 @@
       const sel = $('[data-hwbook], [data-hwbooktxt]', row);
       if (sel) sel.addEventListener('input', () => (row.dataset.touched = '1'));
       $$('.hw-mline', row).forEach(wireMLine);
+      // Voca: 버튼을 누르면 그 숙제 줄이 생기고, 다시 누르면 빠져요
+      const vSync = () => $$('[data-vhw]', row).forEach((b) => b.classList.toggle('on', $$('[data-hwmemo]', row).some((i) => i.value.trim() === b.dataset.vhw)));
+      $$('[data-vhw]', row).forEach((b) => (b.onclick = () => {
+        const txt = b.dataset.vhw;
+        const ins = $$('[data-hwmemo]', row);
+        const same = ins.find((i) => i.value.trim() === txt);
+        if (same) { if (ins.length > 1) same.closest('.hw-mline').remove(); else same.value = ''; }
+        else {
+          // 같은 줄(암기 방법끼리)은 바꿔 끼우고, 아니면 빈 줄을 쓰거나 새 줄을 만들어요
+          const group = VOCA_HW.find((g) => g.includes(txt));
+          const swap = ins.find((i) => group.includes(i.value.trim()));
+          const empty = ins.find((i) => !i.value.trim());
+          if (swap) swap.value = txt;
+          else if (empty) empty.value = txt;
+          else { const d2 = document.createElement('div'); d2.innerHTML = hwMLineHtml(txt, true); const ln = d2.firstElementChild; $('.hw-mlines', row).appendChild(ln); wireMLine(ln); }
+        }
+        vSync(); row.dataset.touched = '1';
+      }));
+      row.addEventListener('input', vSync);
+      row.addEventListener('click', () => setTimeout(vSync));
+      vSync();
       $('[data-hwmadd]', row).onclick = () => {
         const d = document.createElement('div');
         const prev = $$('[data-hwmemo]', row).map((i) => i.value.match(/^\s*\[(SB|WB)\]/i)).filter(Boolean).pop();
-        d.innerHTML = hwMLineHtml(prev && prev[1].toUpperCase() === 'SB' ? '[WB] ' : '');
+        d.innerHTML = isVoca(row.dataset.hwarea) ? hwMLineHtml('', true) : hwMLineHtml(prev && prev[1].toUpperCase() === 'SB' ? '[WB] ' : '');
         const ln = d.firstElementChild; $('.hw-mlines', row).appendChild(ln); wireMLine(ln); const ni = $('[data-hwmemo]', ln); ni.focus(); ni.setSelectionRange(ni.value.length, ni.value.length);
       };
     };
@@ -1390,7 +1414,9 @@
     const byStu = new Map();
     for (const t of d.tests) { if (!byStu.has(t.student_id)) byStu.set(t.student_id, []); byStu.get(t.student_id).push(t); }
     const pendingBy = new Map(d.pending.map((t) => [t.student_id, t]));
-    const chip = (t) => `<span class="wchip ${t.passed ? 'ok' : 'no'}" data-wt="${t.id}">${t.attempt > 1 ? '재 ' : ''}${t.score}/${t.total} ${t.passed ? '✓' : '✗'}${t.photo_v ? ' 📷' : ''}</span>`;
+    const chip = (t) => `<span class="wchip ${t.passed ? 'ok' : 'no'}" data-wt="${t.id}">${t.attempt > 1 ? '재 ' : ''}${t.score}/${t.total} ${t.passed ? '✓' : '✗'}${t.tag ? ` · ${h(t.tag)}` : ''}${t.photo_v ? ' 📷' : ''}</span>`;
+    // 0점이면 옆에 결석·지각·조퇴를 남겨요
+    const zeroTag = (t) => (t && t.score === 0 ? `<div class="seg sm ztag" data-zt="${t.id}">${['결석', '지각', '조퇴'].map((k) => `<button type="button" data-v="${k}" class="${t.tag === k ? 'on' : ''}">${k}</button>`).join('')}</div>` : '');
     const rangeOpts = () => {
       const fromUnits = d.units.filter((u) => u.book === st.book).map((u) => u.title);
       const wb = d.word_books.find((b) => b.name === st.book) || ((d.voca_books || []).includes(st.book) ? { days: 16, unit: 'UNIT' } : null);
@@ -1414,12 +1440,12 @@
               return elem ? vg + g('초등 영어 (UNIT 01~16)', uni) + g('Day 교재', other) : g('Day 교재', other) + g('초등 영어 (UNIT 01~16)', uni);
             })()}${st.book && !books.includes(st.book) ? `<option selected>${h(st.book)}</option>` : ''}<option value="__">직접 적기…</option></select></label>
             <label class="field"><span>시험 범위</span>${ro.length ? `<div class="row" style="flex-wrap:nowrap"><select id="wfrom">${ro.map((x) => `<option>${h(x)}</option>`).join('')}</select><span class="muted">~</span><select id="wto"><option value="">(한 단원)</option>${ro.map((x) => `<option>${h(x)}</option>`).join('')}</select></div>` : `<input type="text" id="wrange" value="${h(st.range)}" placeholder="예: Day 1~2">`}</label>
-            <label class="field"><span>문항 수 · 통과 기준 ${d.pass_pct}%</span><input type="number" id="wtotal" value="${st.total}" min="1" max="500" inputmode="numeric"></label>
+            <label class="field"><span>문항 수 · 통과 기준 ${d.pass_pct >= 100 ? '만점' : `${d.pass_pct}%`}</span><input type="number" id="wtotal" value="${st.total}" min="1" max="500" inputmode="numeric"></label>
           </div>
           <div class="row mt-s"><span class="small muted">시험 유형</span><div class="seg sm" id="wkind">${(d.kinds || VOCA_KINDS_C).map((k) => `<button type="button" data-k="${k}" class="${st.kind === k ? 'on' : ''}">${k}</button>`).join('')}</div><span class="small muted">(안 골라도 돼요)</span></div>
           <div class="small muted">학생 이름을 누르면 채점 화면이 열려요. ✗는 불통이에요. 결과 칸을 누르면 시험지를 볼 수 있어요.</div>
         </div>
-        ${(d.word_hw || []).length ? `<div class="card mt"><h2>✏️ 단어 숙제 확인 <span class="small muted">만점이 아니었던 학생 · 틀린 단어 스펠링·뜻 10번씩</span></h2>${d.word_hw.map((t) => `<div class="row wrow"><b>${h((d.students.find((x) => x.id === t.student_id) || {}).name || '')}</b><span class="small muted">${prettyDate(t.date)} · ${h(t.book || '')} ${h(t.range || '')} · 틀린 ${t.total - t.score}개</span>${t.hw_status === '×' ? '<span class="chip red">안 해 옴</span>' : ''}<span class="space"></span><button class="btn sm primary" data-whw="${t.id}" data-v="○">○ 해 옴</button>${t.hw_status === '×' ? '' : `<button class="btn sm" data-whw="${t.id}" data-v="×">× 안 해 옴</button>`}</div>`).join('')}</div>` : ''}
+        ${(d.word_hw || []).length ? `<div class="card mt"><h2>✏️ 단어 숙제 확인 <span class="small muted">만점이 아니었던 학생 · 틀린 단어 10번 쓰기</span></h2>${d.word_hw.map((t) => `<div class="row wrow"><b>${h((d.students.find((x) => x.id === t.student_id) || {}).name || '')}</b><span class="small muted">${prettyDate(t.date)} · ${h(t.book || '')} ${h(t.range || '')} · 틀린 ${t.total - t.score}개</span>${t.hw_status === '×' ? '<span class="chip red">안 해 옴</span>' : ''}<span class="space"></span><button class="btn sm primary" data-whw="${t.id}" data-v="○">○ 해 옴</button>${t.hw_status === '×' ? '' : `<button class="btn sm" data-whw="${t.id}" data-v="×">× 안 해 옴</button>`}</div>`).join('')}</div>` : ''}
         ${d.pending.length ? `<div class="card mt missbox"><h2>🔁 재시험 대기 (지난 수업)</h2>${d.pending.map((t) => `<div class="row wrow"><b>${h((d.students.find((x) => x.id === t.student_id) || {}).name || '')}</b><span class="small muted">${prettyDate(t.date)} · ${h(t.book || '')} ${h(t.range || '')}</span>${chip(t)}${retestChip(t)}<span class="space"></span>${canBookRetest() ? `<button class="btn sm" data-rt="${t.id}">${t.retest_at ? '📅 바꾸기' : '📅 예약'}</button>` : ''}<button class="btn sm primary" data-re="${t.id}" data-sid="${t.student_id}">재시험</button></div>`).join('')}</div>` : ''}
         <div class="card mt"><div class="wlist">${d.students.map((s) => {
           const ts = byStu.get(s.id) || [];
@@ -1427,7 +1453,7 @@
           const need = last && !last.passed && hasRetest(last.book, s.grade);
           return `<div class="wrow">
             <button class="wname" data-stu="${s.id}">${sAvatar(s, 34)}<span><b>${h(s.name)}</b><span class="small muted"> ${h(s.grade || '')}</span>${s.has_phone ? '' : '<span class="small red-t"> · 학생 번호 없음</span>'}</span></button>
-            <div class="chips">${ts.map(chip).join('')}</div>
+            <div class="chips">${ts.map(chip).join('')}</div>${zeroTag(last)}
             <span class="space"></span>
             ${!ts.length ? `<button class="btn sm primary" data-stu="${s.id}">채점</button>` : need ? `${retestChip(last)}${canBookRetest() ? `<button class="btn sm" data-rt="${last.id}">${last.retest_at ? '📅' : '📅 예약'}</button>` : ''}<button class="btn sm" style="border-color:var(--red);color:var(--red)" data-re="${last.id}" data-sid="${s.id}">재시험</button>` : last.passed ? '<span class="chip green">통과</span>' : '<span class="chip">불통 · 재시험 없음</span>'}
           </div>`;
@@ -1439,6 +1465,10 @@
         if ($('#wrange', box)) st.range = $('#wrange', box).value.trim();
         st.total = Number($('#wtotal', box).value) || st.total;
       };
+      $$('[data-zt]', box).forEach((seg) => $$('button', seg).forEach((b) => (b.onclick = async () => {
+        const tag = b.classList.contains('on') ? '' : b.dataset.v;
+        try { await api('PUT', `/api/word/tests/${seg.dataset.zt}/tag`, { tag }); const t = d.tests.find((x) => x.id === Number(seg.dataset.zt)); if (t) t.tag = tag || null; draw(); toast(tag ? `0점 사유: ${tag}` : '사유를 지웠어요'); } catch (e) { toast(e.message); }
+      })));
       $$('#wkind button', box).forEach((b) => (b.onclick = () => { st.kind = st.kind === b.dataset.k ? '' : b.dataset.k; $$('#wkind button', box).forEach((x) => x.classList.toggle('on', x.dataset.k === st.kind)); }));
       $('#wbook', box).onchange = (e) => {
         if (e.target.value === '__') { const v = prompt('교재 이름을 적어 주세요'); if (v) { st.book = v.trim(); books.push(st.book); } draw(); return; }
@@ -1540,7 +1570,8 @@
     const s = d.students.find((x) => x.id === sid) || { name: '' };
     let score = retestOf ? retestOf.score : st.total;
     let photo = null;
-    const passOf = (total) => Math.ceil((total * d.pass_pct) / 100);
+    // 초등(유치 포함)은 만점이어야 통과
+    const passOf = (total) => (/^\s*(초|유)/.test(String(s.grade || '')) ? total : Math.ceil((total * d.pass_pct) / 100));
     modal({
       title: `${s.name} ${retestOf ? '재시험' : '단어시험'} 채점`, wide: true, submitText: '저장하고 보내기',
       body: `
@@ -1556,6 +1587,7 @@
           <button type="button" class="btn" data-d="1">＋</button>
         </div>
         <div class="keypad">${[1, 2, 3, 4, 5, 6, 7, 8, 9, '지움', 0, '만점'].map((k) => `<button type="button" class="btn" data-k="${k}">${k}</button>`).join('')}</div>
+        <div class="row mt-s" id="wtagRow" hidden><span class="small muted">0점 사유</span><div class="seg sm" id="wtag">${['결석', '지각', '조퇴'].map((k) => `<button type="button" data-t="${k}">${k}</button>`).join('')}</div><span class="small muted">(해당될 때만)</span></div>
         <label class="field mt"><span>메모 (선택)</span><input type="text" name="memo" placeholder="예: 철자 실수 많음"></label>
         <label class="inline-check"><input type="checkbox" name="send" checked> 학생과 담당 선생님께 결과·시험지 보내기</label>`,
       onOpen: (f) => {
@@ -1567,7 +1599,9 @@
           const pass = Number($('input[name=pass_score]', f).value);
           $('#wscore', f).innerHTML = `${score}<small> / ${total()}</small>`;
           $('#wres', f).innerHTML = score >= pass ? '<span class="chip green">통과</span>' : `<span class="chip red">불통 · ${pass - score}개 부족</span>`;
+          $('#wtagRow', f).hidden = score !== 0;
         };
+        $$('#wtag button', f).forEach((b) => (b.onclick = () => { const on = !b.classList.contains('on'); $$('#wtag button', f).forEach((x) => x.classList.remove('on')); if (on) b.classList.add('on'); }));
         show();
         $('input[name=total]', f).oninput = () => { $('input[name=pass_score]', f).value = passOf(total()); show(); };
         $('input[name=pass_score]', f).oninput = show;
@@ -1588,7 +1622,9 @@
         };
       },
       onSubmit: async (fd) => {
+        const tagB = $('#wtag button.on');
         const r = await api('POST', '/api/word/tests', {
+          tag: score === 0 && tagB ? tagB.dataset.t : null,
           student_id: sid, course_id: d.course.id, date: d.date, book: st.book, range: st.range, kind: st.kind || null,
           total: fd.total, score, pass_score: fd.pass_score, memo: fd.memo, photo, send: !!fd.send, retest_of: retestOf ? retestOf.id : null,
         });

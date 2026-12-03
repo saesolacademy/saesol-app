@@ -501,7 +501,7 @@ route('GET', '/api/students/:id', async ({ db, user, params }) => {
   jobs.makeups = q.all(db, `SELECT m.id, m.date, m.start_time, m.end_time, m.reason, m.content, m.class_note, m.status, m.course_id, c.name AS course_name, c.subject, m.teacher_id, u.name AS teacher_name, u.photo_v AS teacher_photo_v, ms.attend, ms.achieve, ms.note
     FROM makeup_students ms JOIN makeups m ON m.id = ms.makeup_id LEFT JOIN courses c ON c.id = m.course_id LEFT JOIN users u ON u.id = m.teacher_id
     WHERE ms.student_id = ? ORDER BY m.date DESC, m.start_time DESC LIMIT 300`, id);
-  jobs.words = q.all(db, `SELECT w.id, w.date, w.book, w.range, w.total, w.score, w.pass_score, w.passed, w.attempt, w.parent_id, w.retest_at, w.retest_memo, w.photo_v, w.memo, w.teacher_id, u.name AS teacher_name, c.name AS course_name FROM word_tests w LEFT JOIN users u ON u.id = w.teacher_id LEFT JOIN courses c ON c.id = w.course_id WHERE w.student_id = ? ORDER BY w.date DESC, w.id DESC LIMIT 200`, id);
+  jobs.words = q.all(db, `SELECT w.id, w.date, w.book, w.range, w.kind, w.tag, w.total, w.score, w.pass_score, w.passed, w.attempt, w.parent_id, w.retest_at, w.retest_memo, w.photo_v, w.memo, w.teacher_id, u.name AS teacher_name, c.name AS course_name FROM word_tests w LEFT JOIN users u ON u.id = w.teacher_id LEFT JOIN courses c ON c.id = w.course_id WHERE w.student_id = ? ORDER BY w.date DESC, w.id DESC LIMIT 200`, id);
   if (view.fees) jobs.my_discounts = q.all(db, 'SELECT item_id FROM student_discounts WHERE student_id = ?', id);
   if (user.role === 'owner') jobs.bills = q.all(db, `SELECT bl.*, u.name AS sent_by_name FROM bills bl LEFT JOIN users u ON u.id = bl.sent_by WHERE bl.student_id = ? ORDER BY bl.id DESC LIMIT 24`, id);
   if (view.tuition) jobs.tuition = q.all(db, `SELECT p.*, u.name AS created_by_name FROM payments p LEFT JOIN users u ON u.id = p.created_by WHERE p.student_id = ? AND p.kind = '교육비' ORDER BY p.paid_date DESC, p.id DESC`, id);
@@ -2495,8 +2495,10 @@ route('GET', '/api/student/home', async ({ env, db, user }) => {
     WHERE w.student_id = ? AND w.score < w.total AND IFNULL(w.hw_status, '') != '○' AND w.date >= ?
       AND NOT EXISTS (SELECT 1 FROM word_tests x WHERE x.parent_id = IFNULL(w.parent_id, w.id) AND x.attempt > w.attempt)
     ORDER BY w.date DESC`, sid, addDays(today(), -14));
-  const word_hw = wh.map((w) => ({ id: w.id, date: w.date, course_name: w.course_name, status: w.hw_status, text: wordHwText(w, settings), wrong: w.total - w.score }));
-  return { today: today(), academy: settings.academy_name, student: st, late, current, hw_results, word_hw, retests, makeups, online, rec_ready: !!env.REC };
+  const word_hw = wh.map((w) => ({ id: w.id, date: w.date, course_name: w.course_name, status: w.hw_status, text: wordHwText(w, settings, isElemGrade(st.grade) || isElemCourseName(w.course_name)), wrong: w.total - w.score }));
+  const word_tests = (await q.all(db, `SELECT w.id, w.date, w.book, w.range, w.kind, w.tag, w.score, w.total, w.passed, w.attempt, w.photo_v, c.name AS course_name FROM word_tests w LEFT JOIN courses c ON c.id = w.course_id
+    WHERE w.student_id = ? AND w.date >= ? ORDER BY w.date DESC, w.id DESC LIMIT 60`, sid, addDays(today(), -WORD_PHOTO_KEEP_DAYS))).map((w) => ({ ...w, passed: !!w.passed, has_photo: !!w.photo_v }));
+  return { today: today(), academy: settings.academy_name, student: st, late, current, hw_results, word_hw, word_tests, retests, makeups, online, rec_ready: !!env.REC };
 }, STUDENT);
 
 // ───────── 오늘 할 일 ─────────
@@ -3475,7 +3477,7 @@ route('GET', '/api/classlog', async ({ db, user, query }) => {
   // 지난 수업 숙제 검사 누적 (최근 30일 × 횟수)
   const hwMiss = await q.all(db, `SELECT n.student_id, SUM(CASE WHEN n.hw = '×' THEN 1 ELSE 0 END) AS miss, SUM(CASE WHEN n.hw = '△' THEN 1 ELSE 0 END) AS part
     FROM class_log_notes n JOIN class_logs l ON l.id = n.log_id WHERE l.course_id = ? AND l.date >= ? AND l.date < ? GROUP BY n.student_id`, course.id, addDays(date, -30), date);
-  const words = await q.all(db, 'SELECT id, student_id, score, total, passed, attempt, book, range, kind, photo_v FROM word_tests WHERE course_id = ? AND date = ? ORDER BY attempt, id', course.id, date);
+  const words = await q.all(db, 'SELECT id, student_id, score, total, passed, attempt, book, range, kind, tag, photo_v FROM word_tests WHERE course_id = ? AND date = ? ORDER BY attempt, id', course.id, date);
   const indiv = courseIndiv(course);
   let indivSrc = [], lastBook = [];
   if (indiv) {
@@ -3709,10 +3711,13 @@ const WORD_PHOTO_MAX = 900 * 1024;
 // 재시험은 워드마스터 시리즈만 봐요 (초등 교재 등 다른 단어시험은 통과/불통만 기록)
 const hasRetest = (book, grade) => /워드\s*마스터|word\s*master/i.test(String(book || '')) && !isElemGrade(grade);
 // 초등(유치 포함) 학생은 재시험이 아예 없어요
+// 반 이름으로 초등 반 알아보기: '초등…', '초4 영어' 처럼
+const isElemCourseName = (n) => /초등|(^|\s)초\s?\d/.test(String(n || ''));
 const isElemGrade = (g) => /^\s*(초|유)/.test(String(g || ''));
 // 만점이 아니면 단어 숙제 (틀린 단어 스펠링·뜻 10번씩 쓰기)
 const WORD_HW_DEFAULT = '틀린 단어 스펠링·뜻(한글) 10번씩 쓰기';
-const wordHwText = (t, settings) => `${[t.book, t.range].filter(Boolean).join(' ')}${t.book || t.range ? ' · ' : ''}틀린 ${t.total - t.score}개 — ${(settings && settings.word_hw_text) || WORD_HW_DEFAULT}`;
+const WORD_HW_ELEM = '틀린단어 10번 쓰기(한글뜻+스펠링)';
+const wordHwText = (t, settings, elem) => `${[t.book, t.range].filter(Boolean).join(' ')}${t.book || t.range ? ' · ' : ''}틀린 ${t.total - t.score}개 — ${elem ? WORD_HW_ELEM : (settings && settings.word_hw_text) || WORD_HW_DEFAULT}`;
 // 초등 영어 교재(리드잇·그래머스테이지·리스닝스테이지)는 Day가 아니라 UNIT 01~16
 const UNIT_BOOK_RE = /read\s*it|grammar\s*stage|listening\s*stage|리드\s*잇|그래머\s*스테이지|리스닝\s*스테이지/i;
 const ELEM_WORD_BOOKS = ELEM_ENG_TRACKS.filter((t) => ['Grammar', 'Reading', 'Listening'].includes(t.name)).flatMap((t) => t.books).map((name) => ({ name, days: 16, unit: 'UNIT' }));
@@ -3729,7 +3734,7 @@ function wordBooks(s) {
   return a;
 }
 const attemptLabel = (n) => (n <= 1 ? '본시험' : `재시험${n > 2 ? ' ' + (n - 1) + '차' : ''}`);
-const wordPublic = (t) => ({ id: t.id, student_id: t.student_id, course_id: t.course_id, teacher_id: t.teacher_id, date: t.date, book: t.book, range: t.range, total: t.total, score: t.score, pass_score: t.pass_score, passed: !!t.passed, attempt: t.attempt, parent_id: t.parent_id, memo: t.memo, photo_v: t.photo_v, sent_at: t.sent_at, teacher_name: t.teacher_name, student_name: t.student_name, retest_at: t.retest_at || null, retest_memo: t.retest_memo || null, hw_status: t.hw_status || null, kind: t.kind || null });
+const wordPublic = (t) => ({ id: t.id, student_id: t.student_id, course_id: t.course_id, teacher_id: t.teacher_id, date: t.date, book: t.book, range: t.range, total: t.total, score: t.score, pass_score: t.pass_score, passed: !!t.passed, attempt: t.attempt, parent_id: t.parent_id, memo: t.memo, photo_v: t.photo_v, sent_at: t.sent_at, teacher_name: t.teacher_name, student_name: t.student_name, retest_at: t.retest_at || null, retest_memo: t.retest_memo || null, hw_status: t.hw_status || null, kind: t.kind || null, tag: t.tag || null });
 
 // 채점 화면: 반 학생 + 그날 시험 결과
 route('GET', '/api/word/class', async ({ db, user, query }) => {
@@ -3751,8 +3756,8 @@ route('GET', '/api/word/class', async ({ db, user, query }) => {
   return {
     course, date, units, last, voca_books: (courseTracks(course).find((t) => isVocaTrack(t.name)) || {}).books || [], kinds: VOCA_KINDS,
     students: students.map((s) => ({ id: s.id, name: s.name, school: s.school, grade: s.grade, photo_v: s.photo_v, has_phone: !!s.student_phone })),
-    tests: tests.map(wordPublic), pending: pending.map(wordPublic), word_hw: wordHw.map((t) => ({ ...wordPublic(t), hw_text: wordHwText(t, settings) })),
-    pass_pct: Number(settings.word_pass_pct) || 90, word_books: wordBooks(settings), teacher_has_phone: !!(await q.first(db, 'SELECT phone FROM users WHERE id = ?', course.teacher_id || user.id) || {}).phone,
+    tests: tests.map(wordPublic), pending: pending.map(wordPublic), word_hw: wordHw.map((t) => ({ ...wordPublic(t), hw_text: wordHwText(t, settings, isElemGrade((students.find((x) => x.id === t.student_id) || {}).grade) || isElemCourseName(course.name)) })),
+    pass_pct: isElemCourseName(course.name) ? 100 : Number(settings.word_pass_pct) || 90, word_books: wordBooks(settings), teacher_has_phone: !!(await q.first(db, 'SELECT phone FROM users WHERE id = ?', course.teacher_id || user.id) || {}).phone,
   };
 });
 
@@ -3765,7 +3770,9 @@ route('POST', '/api/word/tests', async ({ db, env, user, body, url }) => {
   if (total < 1 || total > 500) fail(400, '문항 수를 입력해 주세요');
   if (!(score >= 0 && score <= total)) fail(400, '맞은 개수가 문항 수보다 많아요');
   const settings = await getSettings(db);
-  const pass = body.pass_score != null && body.pass_score !== '' ? Math.trunc(Number(body.pass_score)) : Math.ceil((total * (Number(settings.word_pass_pct) || 90)) / 100);
+  // 초등(유치 포함)·초등 반은 만점이어야 통과예요
+  const elemTest = isElemGrade(s.grade) || isElemCourseName(course ? course.name : '');
+  const pass = elemTest ? total : body.pass_score != null && body.pass_score !== '' ? Math.trunc(Number(body.pass_score)) : Math.ceil((total * (Number(settings.word_pass_pct) || 90)) / 100);
   let attempt = 1, parentId = null, prevTest = null;
   if (body.retest_of) {
     const prev = await q.first(db, 'SELECT * FROM word_tests WHERE id = ?', Number(body.retest_of));
@@ -3782,11 +3789,11 @@ route('POST', '/api/word/tests', async ({ db, env, user, body, url }) => {
   }
   const token = newToken().slice(0, 24);
   const date = isDate(body.date) ? body.date : today();
-  const r = await q.run(db, `INSERT INTO word_tests (student_id, course_id, teacher_id, date, book, range, total, score, pass_score, passed, attempt, parent_id, memo, photo, photo_v, token, kind)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    sid, course ? course.id : null, user.id, date, clean(body.book) || (prevTest && prevTest.book) || null, clean(body.range) || (prevTest && prevTest.range) || null, total, score, pass, score >= pass ? 1 : 0, attempt, parentId, clean(body.memo), photo, photo ? Date.now() : null, token, VOCA_KINDS.includes(body.kind) ? body.kind : (prevTest && prevTest.kind) || null);
+  const r = await q.run(db, `INSERT INTO word_tests (student_id, course_id, teacher_id, date, book, range, total, score, pass_score, passed, attempt, parent_id, memo, photo, photo_v, token, kind, tag)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    sid, course ? course.id : null, user.id, date, clean(body.book) || (prevTest && prevTest.book) || null, clean(body.range) || (prevTest && prevTest.range) || null, total, score, pass, score >= pass ? 1 : 0, attempt, parentId, clean(body.memo), photo, photo ? Date.now() : null, token, VOCA_KINDS.includes(body.kind) ? body.kind : (prevTest && prevTest.kind) || null, score === 0 && ZERO_TAGS.includes(body.tag) ? body.tag : null);
   const id = r.meta.last_row_id;
-  if (score < total) await notifySafe(env, db, await studentUserIds(db, [sid]), { title: '🔤 단어 숙제', body: `틀린 ${total - score}개 — ${settings.word_hw_text || WORD_HW_DEFAULT}`, url: '/study', dedupe: `whw|${id}` });
+  if (score < total) await notifySafe(env, db, await studentUserIds(db, [sid]), { title: '🔤 단어 숙제', body: `틀린 ${total - score}개 — ${elemTest ? WORD_HW_ELEM : settings.word_hw_text || WORD_HW_DEFAULT}`, url: '/study', dedupe: `whw|${id}` });
   // 보내기: 학생 + 담당 선생님 (사진이 있거나 보내기를 골랐을 때)
   let sent = [];
   if (body.send !== false) {
@@ -3820,8 +3827,8 @@ route('PATCH', '/api/word/tests/:id', async ({ db, user, body, params }) => {
     if (!/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(String(body.photo)) || String(body.photo).length > WORD_PHOTO_MAX) fail(400, '사진을 확인해 주세요');
     photo = String(body.photo); pv = Date.now();
   }
-  await q.run(db, 'UPDATE word_tests SET total = ?, score = ?, pass_score = ?, passed = ?, book = ?, range = ?, memo = ?, photo = ?, photo_v = ? WHERE id = ?',
-    total, score, pass, score >= pass ? 1 : 0, 'book' in body ? clean(body.book) : t.book, 'range' in body ? clean(body.range) : t.range, 'memo' in body ? clean(body.memo) : t.memo, photo, pv, t.id);
+  await q.run(db, 'UPDATE word_tests SET total = ?, score = ?, pass_score = ?, passed = ?, book = ?, range = ?, memo = ?, photo = ?, photo_v = ?, tag = ? WHERE id = ?',
+    total, score, pass, score >= pass ? 1 : 0, 'book' in body ? clean(body.book) : t.book, 'range' in body ? clean(body.range) : t.range, 'memo' in body ? clean(body.memo) : t.memo, photo, pv, score === 0 ? ('tag' in body ? (ZERO_TAGS.includes(body.tag) ? body.tag : null) : t.tag) : null, t.id);
   return { ok: true };
 });
 route('DELETE', '/api/word/tests/:id', async ({ db, user, params }) => {
@@ -3897,6 +3904,30 @@ route('DELETE', '/api/word/tests/:id/retest', async ({ db, user, params }) => {
   return { ok: true };
 });
 // 재시험 일정: 아직 통과 못 한 시험(최근 60일) — 예약된 것은 시간순, 예약 안 된 것은 뒤에
+// 0점일 때 사유: 결석 · 지각 · 조퇴 (빈 값이면 지우기)
+const ZERO_TAGS = ['결석', '지각', '조퇴'];
+route('PUT', '/api/word/tests/:id/tag', async ({ db, user, body, params }) => {
+  const t = await q.first(db, 'SELECT * FROM word_tests WHERE id = ?', Number(params.id));
+  if (!t) fail(404, '시험을 찾을 수 없어요');
+  await mustSeeStudent(db, user, t.student_id);
+  if (t.score !== 0) fail(400, '0점일 때만 결석·지각·조퇴를 적을 수 있어요');
+  const tag = body.tag ? String(body.tag) : null;
+  if (tag && !ZERO_TAGS.includes(tag)) fail(400, '결석 · 지각 · 조퇴 중에서 골라 주세요');
+  await q.run(db, 'UPDATE word_tests SET tag = ? WHERE id = ?', tag, t.id);
+  return { ok: true, tag };
+});
+// 학생: 내 단어시험 시험지 (2주 보관)
+route('GET', '/api/student/word-photos/:id', async ({ db, user, params }) => {
+  const t = await q.first(db, 'SELECT photo FROM word_tests WHERE id = ? AND student_id = ?', Number(params.id), user.student_id);
+  if (!t || !t.photo) fail(404, '시험지가 없어요 (2주가 지나면 지워져요)');
+  return photoResponse(t.photo);
+}, { roles: ['student'] });
+const WORD_PHOTO_KEEP_DAYS = 14;
+async function runWordPhotoCleanup(env) {
+  const db = env.DB;
+  await ensureSchema(db);
+  await q.run(db, `UPDATE word_tests SET photo = NULL, photo_v = NULL WHERE photo IS NOT NULL AND date < ?`, addDays(today(), -WORD_PHOTO_KEEP_DAYS));
+}
 // 단어 숙제 확인: ○ 해 옴 / × 안 해 옴 (× 는 학생 앱 밀린 숙제로) / 빈 값이면 되돌리기
 route('PUT', '/api/word/tests/:id/hw', async ({ db, user, body, params }) => {
   const t = await q.first(db, 'SELECT * FROM word_tests WHERE id = ?', Number(params.id));
@@ -5147,6 +5178,7 @@ export default {
     ctx.waitUntil(runLogReminders(env).catch((e) => console.error('일지 알림 오류', e)));
     ctx.waitUntil(runSmsQueue(env).catch((e) => console.error('예약 문자 오류', e)));
     ctx.waitUntil(runRecCleanup(env).catch((e) => console.error('녹음 정리 오류', e)));
+    ctx.waitUntil(runWordPhotoCleanup(env).catch((e) => console.error('시험지 정리 오류', e)));
     ctx.waitUntil(runHwPhotoCleanup(env).catch((e) => console.error('숙제 사진 정리 오류', e)));
     ctx.waitUntil(runSchoolSync(env).catch((e) => console.error('학사일정 오류', e)));
     // ctx.waitUntil(runStaffLate(env)…) — '아직 출근 전' 알림은 원장님이 선생님들과 이야기한 뒤 켜요
