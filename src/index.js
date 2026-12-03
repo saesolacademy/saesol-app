@@ -3352,6 +3352,26 @@ route('PUT', '/api/courses/:id/indiv', async ({ db, user, body, params }) => {
   await q.run(db, 'UPDATE courses SET log_indiv = ? WHERE id = ?', val, course.id);
   return { ok: true, indiv: courseIndiv({ ...course, log_indiv: val }) };
 });
+// 반별로 기본 영역 교재에 더 넣는 교재 (처음 한 번만 넣어요 · 나중에 [교재·단원 고치기]에서 빼도 다시 안 생겨요)
+const TRACK_EXTRA_BOOKS = [
+  { re: /초등\s*영어\s*A/i, area: 'Reading', book: 'Subject Link Starter 3', key: 'a_sl3' },
+];
+async function applyTrackExtras(db, course) {
+  const todo = TRACK_EXTRA_BOOKS.filter((x) => x.re.test(course.name || ''));
+  if (!todo.length) return course;
+  const done = new Set(String(course.track_extras || '').split(',').filter(Boolean));
+  const need = todo.filter((x) => !done.has(x.key));
+  if (!need.length) return course;
+  const tracks = courseTracks(course).map((t) => ({ ...t, books: [...(t.books || [])] }));
+  for (const x of need) {
+    const t = tracks.find((y) => y.name === x.area);
+    if (t && !t.books.includes(x.book)) t.books.push(x.book);
+    done.add(x.key);
+  }
+  const lt = JSON.stringify(tracks), te = [...done].join(',');
+  await q.run(db, 'UPDATE courses SET log_tracks = ?, track_extras = ? WHERE id = ?', lt, te, course.id);
+  return { ...course, log_tracks: lt, track_extras: te };
+}
 function courseTracks(course) {
   let a = null;
   if (course.log_tracks) { try { const x = JSON.parse(course.log_tracks); if (Array.isArray(x)) a = x; } catch {} }
@@ -3481,7 +3501,7 @@ route('GET', '/api/classlog', async ({ db, user, query }) => {
   }
   const hwChecks = hwSrc ? await q.all(db, 'SELECT id, item_idx, student_id, status, check_date, done_at FROM hw_checks WHERE src_log_id = ?', hwSrc.log_id) : [];
   const hwOpen = await q.all(db, `SELECT h.student_id, COUNT(*) AS n FROM hw_checks h JOIN enrollments e ON e.student_id = h.student_id AND e.course_id = ? WHERE h.done_at IS NULL AND h.status IN ('△', '×') AND h.check_date < ? GROUP BY h.student_id`, course.id, date);
-  return { log, notes, recent, units, hw_miss: hwMiss, fields: parseFields(course.log_fields), words, tracks: courseTracks(course), moods: MOODS, hw_src: hwSrc, hw_checks: hwChecks, hw_open: hwOpen, toc: await courseToc(db, course), indiv, indiv_src: indivSrc, indiv_checks: indivChecks, last_book: lastBook, prev_lessons: prevL ? prevL.lessons : null, last_hw_books: lastHwBook };
+  return { log, notes, recent, units, hw_miss: hwMiss, fields: parseFields(course.log_fields), words, tracks: courseTracks(await applyTrackExtras(db, course)), moods: MOODS, hw_src: hwSrc, hw_checks: hwChecks, hw_open: hwOpen, toc: await courseToc(db, course), indiv, indiv_src: indivSrc, indiv_checks: indivChecks, last_book: lastBook, prev_lessons: prevL ? prevL.lessons : null, last_hw_books: lastHwBook };
 });
 
 // 숙제가 올라가면 그 반 학생 새솔 노트로 알림 (일지 하나에 한 번만)
@@ -3941,7 +3961,7 @@ route('GET', '/api/progress', async ({ db, user }) => {
 route('GET', '/api/courses/:id/units', async ({ db, user, params }) => {
   const course = await mustSeeCourse(db, user, Number(params.id));
   const units = await q.all(db, 'SELECT * FROM course_units WHERE course_id = ? ORDER BY seq, id', course.id);
-  return { course, units, tracks: courseTracks(course), indiv: courseIndiv(course), toc_keys: courseTocKeys(course), toc_books: [...(await tocLibrary(db)).entries()].map(([key, t]) => ({ key, book: t.book, subject: t.subject, count: t.rows.length })) };
+  return { course, units, tracks: courseTracks(await applyTrackExtras(db, course)), indiv: courseIndiv(course), toc_keys: courseTocKeys(course), toc_books: [...(await tocLibrary(db)).entries()].map(([key, t]) => ({ key, book: t.book, subject: t.subject, count: t.rows.length })) };
 });
 // 진도표 통째로 저장: [{id?, title, planned_date}] 순서대로. 이미 완료된 단원 기록은 지켜요.
 route('PUT', '/api/courses/:id/units', async ({ db, user, body, params }) => {

@@ -751,6 +751,7 @@ const MIGRATIONS = [
   'ALTER TABLE word_tests ADD COLUMN hw_at TEXT',
   'ALTER TABLE word_tests ADD COLUMN hw_by INTEGER',
   'ALTER TABLE word_tests ADD COLUMN kind TEXT',
+  'ALTER TABLE courses ADD COLUMN track_extras TEXT',
   'ALTER TABLE attendance ADD COLUMN auto_from INTEGER',
   'ALTER TABLE online_tasks ADD COLUMN riy_book_id INTEGER',
   'ALTER TABLE riy_books ADD COLUMN cover TEXT',
