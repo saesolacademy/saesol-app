@@ -194,7 +194,7 @@ route(
   '/api/logout',
   async ({ db, user }) => {
     await q.run(db, 'DELETE FROM sessions WHERE token = ?', user.token);
-    return json({ ok: true }, 200, { 'set-cookie': sessionCookie('', 0) });
+    return json({ ok: true }, 200, { 'set-cookie': sessionCookie('', 0, user.role === 'student') });
   },
   EVERYONE
 );
@@ -2435,7 +2435,7 @@ route('POST', '/api/student/login', async ({ db, body }) => {
   }
   await q.run(db, 'DELETE FROM student_app_fails WHERE student_id = ?', u.student_id);
   const token = await createSession(db, u.id, STUDENT_DAYS);
-  return json({ ok: true, token, user: { name: u.name, role: 'student' } }, 200, { 'set-cookie': sessionCookie(token, STUDENT_DAYS * 86400) });
+  return json({ ok: true, token, user: { name: u.name, role: 'student' } }, 200, { 'set-cookie': sessionCookie(token, STUDENT_DAYS * 86400, true) });
 }, { public: true });
 // 학생이 직접 비밀번호 바꾸기
 route('POST', '/api/student/password', async ({ db, user, body }) => {
