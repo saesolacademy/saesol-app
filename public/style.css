@@ -658,3 +658,16 @@ table.match select, table.match input[type=month], table.match input[type=text] 
 .hwp-photos { display: flex; gap: 8px; overflow-x: auto; padding: 4px 0; }
 .hwp-photos img { height: 180px; width: auto; border-radius: 10px; border: 1px solid var(--line); cursor: zoom-in; }
 .hwp-grade { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 8px 0 4px; }
+/* 숙제 줄 (SB·WB) */
+.hw-mline .seg button.on[data-hwtag='SB'] { background: #ffd8a8; color: #8a4b00; font-weight: 700; }
+.hw-mline .seg button.on[data-hwtag='WB'] { background: #c9e6ff; color: #1d5f99; font-weight: 700; }
+.hw-mline .seg { flex-shrink: 0; }
+/* 오늘 수업 한눈에 · 단어시험 결과 */
+.today-sum { background: #f7fbef; border: 1px solid #d9ecb8; border-radius: 14px; padding: 12px 14px; margin-bottom: 14px; display: flex; flex-direction: column; gap: 6px; }
+.ts-row { display: flex; gap: 10px; align-items: baseline; font-size: 14px; flex-wrap: wrap; }
+.ts-k { min-width: 82px; font-weight: 700; font-size: 12px; color: #4a6b16; background: #e6f4cf; border-radius: 8px; padding: 2px 8px; text-align: center; }
+.voca-res { background: #fff; border: 1px dashed #cfd8c0; border-radius: 12px; padding: 10px 12px; }
+.voca-grp { margin-top: 8px; }
+.voca-h { font-weight: 700; margin-bottom: 4px; }
+.voca-tbl td, .voca-tbl th { padding: 5px 8px; font-size: 14px; }
+#wkind button.on { background: #c9e6ff; color: #1d5f99; font-weight: 700; }

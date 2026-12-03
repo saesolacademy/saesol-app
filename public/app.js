@@ -721,6 +721,7 @@
     });
     $$('[data-chdel]', box).forEach((b) => (b.onclick = async () => { if (!confirm('이 변경을 취소하고 원래 날짜·시간으로 되돌릴까요?\n(옮긴 날에 쓴 출결·일지는 그대로 남아요)')) return; await api('DELETE', `/api/course-changes/${b.dataset.chdel}`); toast('되돌렸어요'); router(); }));
   }
+  const VOCA_KINDS_C = ['한글뜻', '스펠링', '혼합'];
   // ───────── 수업 일지 ─────────
   // 목차 수업 한 줄 요약: "개념원리 공통수학1 · Ⅰ. 다항식 › 1. 다항식의 연산 › 01 … · p.10~13"
   function tocText(raw) {
@@ -732,7 +733,7 @@
   function lessonText(raw, withMemo) {
     let a = [];
     try { a = typeof raw === 'string' ? JSON.parse(raw) : raw || []; } catch {}
-    return a.map((x) => `<span class="chip lesson-chip">${h(x.area)}${x.book ? ` · ${h(x.book)}` : ''}${x.unit ? ` · UNIT ${x.unit}` : ''}</span>${withMemo && x.memo ? ` <span class="small">${h(x.memo)}</span>` : ''} `).join(withMemo ? '<br>' : '');
+    return a.map((x) => `<span class="chip lesson-chip">${h(x.area)}${x.book ? ` · ${h(x.book)}` : ''}${x.unit ? ` · UNIT ${x.unit}` : ''}${x.kind ? ` · ${h(x.kind)}` : ''}</span>${withMemo && x.memo ? ` <span class="small">${h(x.memo)}</span>` : ''} `).join(withMemo ? '<br>' : '');
   }
   async function renderLog(box, courseId, date) {
     const [{ log, notes, recent, units, hw_miss, fields, words, tracks = [], moods = [], hw_src: hwSrc = null, hw_checks: hwChecks = [], hw_open: hwOpen = [], indiv = null, indiv_src: indivSrc = [], indiv_checks: indivChecks = [], last_book: lastBookArr = [], toc = [], prev_lessons: prevLessons = null, last_hw_books: lastHwBooks = [] }, att] = await Promise.all([api('GET', `/api/classlog?course_id=${courseId}&date=${date}`), api('GET', `/api/attendance?course_id=${courseId}&date=${date}`)]);
@@ -755,6 +756,20 @@
     const stickyL = !lessons.length && !!prevLessons;
     if (stickyL) { try { lessons = JSON.parse(prevLessons).map((x) => ({ area: x.area, book: x.book })); } catch {} }
     const lessonOf = new Map(lessons.map((x) => [x.area, x]));
+    // 오늘 이 반 단어시험 결과 (교재·범위별로 묶어요)
+    const nameOf = new Map(att.rows.map((r) => [r.student_id, r.name]));
+    const wordGroups = [];
+    for (const w of words || []) {
+      const k = `${w.book || ''}|${w.range || ''}|${w.kind || ''}`;
+      let g = wordGroups.find((x) => x.k === k);
+      if (!g) { g = { k, book: w.book || '', range: w.range || '', kind: w.kind || '', rows: [] }; wordGroups.push(g); }
+      g.rows.push(w);
+    }
+    const isVoca = (name) => /voca|보카|단어|word/i.test(name || '');
+    const wordBlockHtml = () => `<div class="voca-res mt-s"><div class="row"><b class="small">🔤 오늘 단어시험 결과</b><span class="space"></span><a class="small" href="#/word?date=${date}&course=${courseId}">단어시험 채점하기 →</a></div>
+      ${wordGroups.length ? wordGroups.map((g) => `<div class="voca-grp"><div class="voca-h">📘 ${h(g.book || '교재 미입력')}${g.range ? ` · ${h(g.range)}` : ''}${g.kind ? ` <span class="chip blue">${h(g.kind)}</span>` : ''} <span class="small muted">${g.rows.length}명 · 통과 ${g.rows.filter((w) => w.passed).length}명</span></div>
+        <table class="list voca-tbl"><thead><tr><th>학생</th><th>맞은 개수</th><th>결과</th></tr></thead><tbody>${g.rows.map((w) => `<tr><td>${h(nameOf.get(w.student_id) || '')}${w.attempt > 1 ? ` <span class="small muted">(${w.attempt}차)</span>` : ''}</td><td><b>${w.score}</b> / ${w.total}</td><td>${w.passed ? '<span class="chip green">통과</span>' : '<span class="chip red">불통</span>'}</td></tr>`).join('')}</tbody></table></div>`).join('')
+        : '<div class="small muted">아직 오늘 단어시험 기록이 없어요. 채점하면 여기에 바로 보여요.</div>'}</div>`;
     const lessonHtml = !T ? '' : `
           <div class="sec sec-prog"><div class="sec-title">📘 수업 진도</div><div class="sec-help">영역을 누르면 교재 · UNIT · 수업 내용 칸이 열려요 (여러 개 골라도 돼요)</div>
             <div class="chips mt-s">${tracks.map((t) => `<button type="button" class="pick area-pick ${lessonOf.has(t.name) ? 'on' : ''}" data-area="${h(t.name)}">${h(t.name)}</button>`).join('')}</div>
@@ -763,10 +778,12 @@
               <div class="row"><b>${h(t.name)}</b><span class="space"></span><button type="button" class="btn sm" data-lclose="${h(t.name)}">빼기</button></div>
               <div class="small muted mt-s">교재</div>
               ${t.books.length ? `<div class="chips">${t.books.map((bk) => `<button type="button" class="pick" data-lbook="${h(bk)}" ${L.book === bk ? 'data-on="1"' : ''}>${h(bk)}</button>`).join('')}</div>`
-                : `<input type="text" data-lbooktxt value="${h(L.book || '')}" placeholder="교재 이름 (교재가 정해지면 적어 주세요)">`}
+                : `<input type="text" data-lbooktxt value="${h(L.book || (isVoca(t.name) && wordGroups[0] ? wordGroups[0].book : ''))}" placeholder="교재 이름 (교재가 정해지면 적어 주세요)">`}
               ${t.units ? `<div class="small muted mt-s">UNIT</div><div class="chips unit-chips">${Array.from({ length: t.units }, (_, i) => i + 1).map((n) => `<button type="button" class="pick unit" data-lunit="${n}" ${L.unit === n ? 'data-on="1"' : ''}>${n}</button>`).join('')}</div>` : ''}
+              ${isVoca(t.name) ? `<div class="small muted mt-s">시험 유형</div><div class="chips">${VOCA_KINDS_C.map((k) => `<button type="button" class="pick" data-lkind="${k}" ${(L.kind || (wordGroups[0] && wordGroups[0].kind)) === k ? 'data-on="1"' : ''}>${k}</button>`).join('')}</div>` : ''}
               <div class="small muted mt-s">수업 내용</div>
               <textarea data-lmemo placeholder="예: 7과 대화문 따라 말하기, 역할극">${h(L.memo || '')}</textarea>
+              ${isVoca(t.name) ? wordBlockHtml() : ''}
             </div>`; }).join('')}
           </div>`;
     const classHtml = !T ? '' : `
@@ -866,6 +883,7 @@
       <div class="card mt">
         <div class="row"><h2 style="margin:0">📘 ${prettyDate(date)} 수업 일지</h2><span class="space"></span>${log && log.draft ? `<span class="chip orange">✏️ 숙제만 저장됨 · 일지는 아직 안 씀</span>` : log ? `<span class="small muted">${h(log.teacher_name || '')} · ${prettyTime(log.updated_at)} 저장</span>` : '<span class="chip orange">아직 안 씀</span>'}</div>
         <form id="logf" class="mt">
+          <div class="today-sum" id="todaySum"></div>
           ${stickyL ? '<div class="small muted">📌 지난 수업 교재를 그대로 골라 뒀어요. 바뀌었으면 다른 교재를 누르세요.</div>' : ''}
           ${lessonHtml}${tocHtml}
           ${T || I || TOC ? `<details ${log && log.content ? 'open' : ''}><summary class="small muted">✏️ ${I ? '반 전체 메모 (필요할 때만)' : '기타 메모 (필요할 때만)'}</summary><textarea name="content" class="mt-s" placeholder="예: 다음 시간 준비물">${h(log ? log.content || '' : '')}</textarea></details>`
@@ -888,7 +906,9 @@
             <div id="hwLines"></div>
             <button type="button" class="btn sm mt-s" id="hwLineAdd">＋ 메모 줄 추가 (교재 말고 다른 과제)</button>
           </div>`
-            : I ? '' : `<div class="sec sec-hw"><div class="sec-title">✏️ 숙제</div><input type="text" name="homework" value="${h(log ? log.homework || '' : '')}" placeholder="예: 쎈 p.45~50"></div>`}
+            : I ? '' : `<div class="sec sec-hw"><div class="sec-title">✏️ 숙제</div><div class="sec-help">한 줄에 숙제 하나씩 적어요 · 다음 수업에 줄마다 따로 ○△× 검사해요</div>
+            <div id="hwLines"></div>
+            <button type="button" class="btn sm mt-s" id="hwLineAdd">＋ 숙제 줄 추가</button></div>`}
           ${classHtml.replace("${'__CLASSACH__'}", '').replace('__CLASSACH__', seg('class_achieve', [['상', '상'], ['중', '중'], ['하', '하']], log ? log.class_achieve : ''))}
           ${hwCheckHtml}
           ${indivHtml()}
@@ -986,7 +1006,7 @@
       if (b.dataset.on) b.classList.add('on');
       b.onclick = () => { const on = !b.classList.contains('on'); $$(sel, b.closest('.lesson-card') || box).forEach((x) => x.classList.remove('on')); if (on) b.classList.add('on'); };
     });
-    single('[data-lbook]'); single('[data-lunit]'); single('[data-mood]');
+    single('[data-lbook]'); single('[data-lunit]'); single('[data-mood]'); single('[data-lkind]');
     $$('[data-area]', box).forEach((b) => (b.onclick = () => {
       const on = b.classList.toggle('on');
       const card = $(`.lesson-card[data-larea="${CSS.escape(b.dataset.area)}"]`, box);
@@ -1003,14 +1023,47 @@
       return `<div class="lesson-card hw-row" data-hwarea="${h(area)}">
         <div class="row"><b>${h(area)}</b>${t.books.length ? `<select data-hwbook style="width:auto;flex:1;max-width:320px"><option value="">교재 고르기</option>${t.books.map((bk) => `<option ${it.book === bk ? 'selected' : ''}>${h(bk)}</option>`).join('')}</select>` : `<input type="text" data-hwbooktxt value="${h(it.book || '')}" placeholder="교재 이름" style="flex:1;max-width:320px">`}</div>
         ${t.units ? `<div class="small muted mt-s">UNIT</div><div class="chips unit-chips">${Array.from({ length: t.units }, (_, i) => i + 1).map((n) => `<button type="button" class="pick unit ${it.unit === n ? 'on' : ''}" data-hwunit="${n}">${n}</button>`).join('')}</div>` : ''}
-        <input type="text" data-hwmemo class="mt-s" value="${h(it.memo || '')}" placeholder="예: 워크북 p.20~21, 본문 3번 읽기"></div>`;
+        <div class="hw-mlines">${(it.memos && it.memos.length ? it.memos : [it.memo || '']).map((m) => hwMLineHtml(m)).join('')}</div>
+        <button type="button" class="btn sm mt-s" data-hwmadd>＋ 숙제 줄 추가</button></div>`;
+    };
+    // 교재 숙제 한 줄 = 숙제 한 건 (SB·WB 따로 검사해요)
+    const hwMLineHtml = (memo = '') => `<div class="row hw-mline mt-s"><div class="seg sm">${['SB', 'WB'].map((k) => `<button type="button" data-hwtag="${k}" class="${memo.startsWith(`[${k}]`) ? 'on' : ''}">${k}</button>`).join('')}</div><input type="text" data-hwmemo value="${h(memo)}" placeholder="예: [SB] 49~50쪽 풀기" style="flex:1"><button type="button" class="btn sm danger" data-hwmdel>✕</button></div>`;
+    const wireMLine = (ln) => {
+      const inp = $('[data-hwmemo]', ln);
+      $$('[data-hwtag]', ln).forEach((b) => (b.onclick = () => {
+        const on = !b.classList.contains('on');
+        $$('[data-hwtag]', ln).forEach((x) => x.classList.remove('on'));
+        const rest = inp.value.replace(/^\s*\[(SB|WB)\]\s*/i, '');
+        inp.value = on ? `[${b.dataset.hwtag}] ${rest}` : rest;
+        if (on) b.classList.add('on');
+        inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length);
+      }));
+      inp.addEventListener('input', () => { const m = inp.value.match(/^\s*\[(SB|WB)\]/i); $$('[data-hwtag]', ln).forEach((x) => x.classList.toggle('on', !!m && x.dataset.hwtag === m[1].toUpperCase())); });
+      $('[data-hwmdel]', ln).onclick = () => { const wrap = ln.parentElement; if ($$('.hw-mline', wrap).length > 1) ln.remove(); else { inp.value = ''; $$('[data-hwtag]', ln).forEach((x) => x.classList.remove('on')); } };
     };
     const hwLineHtml = (memo = '') => `<div class="row hw-line mt-s"><span class="small muted">📝</span><input type="text" data-hwline value="${h(memo)}" placeholder="예: 단어 시험 준비, 일기 쓰기" style="flex:1"><button type="button" class="btn sm danger" data-hwdel>✕</button></div>`;
     const wireHwRow = (row) => {
       $$('[data-hwunit]', row).forEach((u) => (u.onclick = () => { const on = !u.classList.contains('on'); $$('[data-hwunit]', row).forEach((x) => x.classList.remove('on')); if (on) u.classList.add('on'); }));
       const sel = $('[data-hwbook], [data-hwbooktxt]', row);
       if (sel) sel.addEventListener('input', () => (row.dataset.touched = '1'));
+      $$('.hw-mline', row).forEach(wireMLine);
+      $('[data-hwmadd]', row).onclick = () => {
+        const d = document.createElement('div');
+        const prev = $$('[data-hwmemo]', row).map((i) => i.value.match(/^\s*\[(SB|WB)\]/i)).filter(Boolean).pop();
+        d.innerHTML = hwMLineHtml(prev && prev[1].toUpperCase() === 'SB' ? '[WB] ' : '');
+        const ln = d.firstElementChild; $('.hw-mlines', row).appendChild(ln); wireMLine(ln); const ni = $('[data-hwmemo]', ln); ni.focus(); ni.setSelectionRange(ni.value.length, ni.value.length);
+      };
     };
+    // 숙제 모으기: 교재 줄은 줄마다 한 건, 메모 줄도 한 건
+    const collectHw = () => [
+      ...$$('.hw-row', box).flatMap((r) => {
+        const sel = $('[data-hwbook], [data-hwbooktxt]', r), un = $('[data-hwunit].on', r);
+        const base = { area: r.dataset.hwarea, book: sel ? sel.value.trim() : '', unit: un ? Number(un.dataset.hwunit) : null };
+        const memos = $$('[data-hwmemo]', r).map((i) => i.value.trim()).filter((m) => m && !/^\[(SB|WB)\]$/i.test(m));
+        return memos.length ? memos.map((memo) => ({ ...base, memo })) : base.unit ? [{ ...base, memo: '' }] : [];
+      }),
+      ...$$('[data-hwline]', box).map((i) => ({ area: '', book: '', unit: null, memo: i.value.trim() })).filter((x) => x.memo),
+    ];
     const wireHwLine = (ln) => ($('[data-hwdel]', ln).onclick = () => ln.remove());
     const lessonBook = (area) => { const c = $(`.lesson-card[data-larea="${CSS.escape(area)}"]`, box); if (!c) return ''; const b2 = $('[data-lbook].on', c); const t2 = $('[data-lbooktxt]', c); return b2 ? b2.dataset.lbook : t2 ? t2.value.trim() : ''; };
     const syncHw = () => {
@@ -1018,7 +1071,7 @@
       if (!wrap) return;
       const areas = $$('.lesson-card[data-larea]', box).filter((c) => !c.hidden).map((c) => c.dataset.larea);
       for (const row of $$('.hw-row', wrap)) {
-        const filled = $('[data-hwunit].on', row) || $('[data-hwmemo]', row).value.trim();
+        const filled = $('[data-hwunit].on', row) || $$('[data-hwmemo]', row).some((i) => i.value.replace(/^\s*\[(SB|WB)\]\s*/i, '').trim());
         if (!areas.includes(row.dataset.hwarea) && !filled) row.remove();
       }
       for (const a of areas) {
@@ -1027,8 +1080,20 @@
         else if (!row.dataset.touched) { const sel = $('[data-hwbook], [data-hwbooktxt]', row); const lb = lessonBook(a); if (sel && lb) sel.value = lb; }
       }
     };
+    if (!T && !I) {
+      const savedLines = hwSaved.filter((x) => !x.area).map((x) => x.memo);
+      const legacy = !hwSaved.length && log && log.homework ? String(log.homework).split(/\s*\/\s*|\n/).filter(Boolean) : [];
+      $('#hwLines', box).innerHTML = (savedLines.length ? savedLines : legacy.length ? legacy : ['']).map((m) => hwLineHtml(m)).join('');
+      $$('.hw-line', box).forEach(wireHwLine);
+      $('#hwLineAdd', box).onclick = () => { const d = document.createElement('div'); d.innerHTML = hwLineHtml(); const ln = d.firstElementChild; $('#hwLines', box).appendChild(ln); wireHwLine(ln); $('input', ln).focus(); };
+    }
     if (T) {
-      const saved = hwSaved.filter((x) => x.area);
+      const saved = [];
+      for (const x of hwSaved.filter((y) => y.area)) {
+        const last = saved[saved.length - 1];
+        if (last && last.area === x.area && (last.book || '') === (x.book || '') && (last.unit || null) === (x.unit || null)) last.memos.push(x.memo || '');
+        else saved.push({ ...x, memos: [x.memo || ''] });
+      }
       $('#hwRows', box).innerHTML = saved.map((x) => hwRowHtml(x.area, x)).join('');
       $$('.hw-row', box).forEach((r) => { r.dataset.touched = '1'; wireHwRow(r); });
       $('#hwLines', box).innerHTML = hwSaved.filter((x) => !x.area).map((x) => hwLineHtml(x.memo)).join('') || (log && log.homework && !hwSaved.length ? hwLineHtml(log.homework) : '');
@@ -1070,13 +1135,41 @@
         toast('반 전체 성취도를 지웠어요');
       } catch (e) { toast(e.message); }
     };
+    // ── 📋 오늘 수업 한눈에 (고르는 대로 바로 바뀌어요)
+    const drawSum = () => {
+      const el = $('#todaySum', box);
+      if (!el) return;
+      const lines = [];
+      if (T) {
+        for (const c of $$('.lesson-card[data-larea]', box).filter((x) => !x.hidden)) {
+          const bk = $('[data-lbook].on', c), bt = $('[data-lbooktxt]', c), un = $('[data-lunit].on', c), memo = $('[data-lmemo]', c).value.trim(), kd = $('[data-lkind].on', c);
+          const book = bk ? bk.dataset.lbook : bt ? bt.value.trim() : '';
+          lines.push(`<div class="ts-row"><span class="ts-k">${h(c.dataset.larea)}</span><span>${h(book || '교재 안 고름')}${un ? ` · <b>UNIT ${un.dataset.lunit}</b>` : ''}${kd ? ` · <span class="chip blue">${h(kd.dataset.lkind)}</span>` : ''}${memo ? ` <span class="muted">— ${h(memo)}</span>` : ''}</span></div>`);
+        }
+      } else {
+        const ct = $('textarea[name=content]', box);
+        const picked = $$('#unitArea input[type=checkbox]:checked', box).map((i) => i.closest('label').textContent.trim());
+        if (ct && ct.value.trim()) lines.push(`<div class="ts-row"><span class="ts-k">진도</span><span>${h(ct.value.trim())}</span></div>`);
+        if (picked.length) lines.push(`<div class="ts-row"><span class="ts-k">단원</span><span>${h(picked.join(', '))}</span></div>`);
+      }
+      for (const g of wordGroups) lines.push(`<div class="ts-row"><span class="ts-k">단어시험</span><span>${h(g.book || '')}${g.range ? ` · ${h(g.range)}` : ''}${g.kind ? ` · ${h(g.kind)}` : ''} · <b>${g.rows.length}명 중 통과 ${g.rows.filter((w) => w.passed).length}명</b>${g.rows.some((w) => !w.passed) ? ` <span class="red-t small">불통: ${h(g.rows.filter((w) => !w.passed).map((w) => nameOf.get(w.student_id) || '').join(', '))}</span>` : ''}</span></div>`);
+      const hw = I ? [] : collectHw();
+      if (hw.length) lines.push(`<div class="ts-row"><span class="ts-k">숙제 ${hw.length}건</span><span>${hw.map((x) => h([x.area && x.book ? x.book : x.area, x.unit ? `UNIT ${x.unit}` : '', x.memo].filter(Boolean).join(' '))).join(' <span class="muted">/</span> ')}</span></div>`);
+      const st = att.rows.reduce((m, r) => { if (r.status) m[r.status] = (m[r.status] || 0) + 1; return m; }, {});
+      const stTxt = Object.entries(st).map(([k, n]) => `${k} ${n}`).join(' · ');
+      el.innerHTML = `<div class="row"><b>📋 오늘 수업 한눈에</b><span class="small muted">${prettyDate(date)} · 학생 ${att.rows.length}명${stTxt ? ` (${h(stTxt)})` : ''}</span></div>
+        ${lines.length ? lines.join('') : '<div class="small muted mt-s">아래에서 영역·교재·UNIT을 고르고 숙제를 적으면 여기에 정리돼요.</div>'}`;
+    };
+    drawSum();
+    const logForm = $('#logf', box);
+    logForm.addEventListener('input', () => setTimeout(drawSum));
+    logForm.addEventListener('click', () => setTimeout(drawSum));
     $('#hwOnly', box).onclick = async () => {
       const f = Object.fromEntries(new FormData($('#logf', box)));
-      const hwItems = !T ? [] : $$('.hw-row', box).map((r) => { const sel = $('[data-hwbook], [data-hwbooktxt]', r), un = $('[data-hwunit].on', r); return { area: r.dataset.hwarea, book: sel ? sel.value.trim() : '', unit: un ? Number(un.dataset.hwunit) : null, memo: $('[data-hwmemo]', r).value.trim() }; }).filter((x) => x.unit || x.memo)
-        .concat($$('[data-hwline]', box).map((i) => ({ area: '', book: '', unit: null, memo: i.value.trim() })).filter((x) => x.memo));
+      const hwItems = I ? [] : collectHw();
       const notesHw = !I ? [] : att.rows.map((r) => { const card = $(`.istu[data-isid="${r.student_id}"]`, box); return { student_id: r.student_id, hw_items: card ? $$('.ilines[data-kind="h"] .iline', card).map((ln) => ({ book: $('[data-ibook]', ln).value, memo: $('[data-imemo]', ln).value.trim() })).filter((x) => x.memo) : [] }; });
       try {
-        await api('PUT', '/api/classlog', { course_id: courseId, date, hw_only: true, homework: T || I ? '' : f.homework || '', homework_items: hwItems, notes: notesHw });
+        await api('PUT', '/api/classlog', { course_id: courseId, date, hw_only: true, homework: '', homework_items: hwItems, notes: notesHw });
         toast('숙제를 저장했어요 · 새솔 노트에 바로 보여요 (일지는 나중에 마저 써 주세요)');
         renderLog(box, courseId, date);
       } catch (err) { toast(err.message); }
@@ -1097,16 +1190,13 @@
         });
         const lessonsBody = $$('.lesson-card[data-larea]', box).filter((c) => !c.hidden).map((c) => {
           const bk = $('[data-lbook].on', c), bt = $('[data-lbooktxt]', c), un = $('[data-lunit].on', c);
-          return { area: c.dataset.larea, book: bk ? bk.dataset.lbook : bt ? bt.value.trim() : '', unit: un ? Number(un.dataset.lunit) : null, memo: $('[data-lmemo]', c).value.trim() };
+          const kd = $('[data-lkind].on', c); return { area: c.dataset.larea, book: bk ? bk.dataset.lbook : bt ? bt.value.trim() : '', unit: un ? Number(un.dataset.lunit) : null, memo: $('[data-lmemo]', c).value.trim(), kind: kd ? kd.dataset.lkind : '' };
         });
         if (T) for (const L of lessonsBody) if (!L.book && !L.unit && !L.memo) throw new Error(`${L.area}: 교재나 UNIT을 고르거나 수업 내용을 적어 주세요`);
         const tocBody = !TOC ? [] : $$('.tocline', box).map((c) => { const t = tocByKey.get(c.dataset.tkey) || toc[0]; return { book: t.book, subject: t.subject, big: $('[data-tbig]', c).value, mid: $('[data-tmid]', c).value, small: $('[data-tsmall]', c).value, page: $('[data-tpage]', c).value.trim() }; }).filter((x) => x.big || x.page);
         const md = $('[data-mood].on', box);
-        const hwItems = !T ? [] : [
-          ...$$('.hw-row', box).map((r) => { const sel = $('[data-hwbook], [data-hwbooktxt]', r), un = $('[data-hwunit].on', r); return { area: r.dataset.hwarea, book: sel ? sel.value.trim() : '', unit: un ? Number(un.dataset.hwunit) : null, memo: $('[data-hwmemo]', r).value.trim() }; }).filter((x) => x.unit || x.memo),
-          ...$$('[data-hwline]', box).map((i) => ({ area: '', book: '', unit: null, memo: i.value.trim() })).filter((x) => x.memo),
-        ];
-        await api('PUT', '/api/classlog', { course_id: courseId, date, content: f.content, homework: T || I ? '' : f.homework, homework_items: hwItems, notes: notesBody, unit_ids, books, extras: ex, lessons: lessonsBody, toc_lessons: tocBody, class_mood: md ? md.dataset.mood : '', class_achieve: f.class_achieve || '', class_note: f.class_note || '' });
+        const hwItems = I ? [] : collectHw();
+        await api('PUT', '/api/classlog', { course_id: courseId, date, content: f.content, homework: '', homework_items: hwItems, notes: notesBody, unit_ids, books, extras: ex, lessons: lessonsBody, toc_lessons: tocBody, class_mood: md ? md.dataset.mood : '', class_achieve: f.class_achieve || '', class_note: f.class_note || '' });
         toast('수업 일지를 저장했어요');
         renderLog(box, courseId, date);
       } catch (err) { toast(err.message); }
@@ -1295,15 +1385,15 @@
   async function renderWordClass(box, courseId, date, openRe) {
     const d = await api('GET', `/api/word/class?course_id=${courseId}&date=${date}`);
     const refresh = () => { renderWordClass(box, courseId, date); window.__wordRefreshRt && window.__wordRefreshRt().catch(() => {}); };
-    const st = { book: (d.last && d.last.book) || '', range: (d.last && d.last.range) || '', total: (d.last && d.last.total) || 20 };
-    const books = [...new Set([...d.units.map((u) => u.book).filter(Boolean), ...d.word_books.map((b) => b.name)])];
+    const st = { book: (d.last && d.last.book) || '', range: (d.last && d.last.range) || '', total: (d.last && d.last.total) || 20, kind: (d.last && d.last.kind) || '' };
+    const books = [...new Set([...(d.voca_books || []), ...d.units.map((u) => u.book).filter(Boolean), ...d.word_books.map((b) => b.name)])];
     const byStu = new Map();
     for (const t of d.tests) { if (!byStu.has(t.student_id)) byStu.set(t.student_id, []); byStu.get(t.student_id).push(t); }
     const pendingBy = new Map(d.pending.map((t) => [t.student_id, t]));
     const chip = (t) => `<span class="wchip ${t.passed ? 'ok' : 'no'}" data-wt="${t.id}">${t.attempt > 1 ? '재 ' : ''}${t.score}/${t.total} ${t.passed ? '✓' : '✗'}${t.photo_v ? ' 📷' : ''}</span>`;
     const rangeOpts = () => {
       const fromUnits = d.units.filter((u) => u.book === st.book).map((u) => u.title);
-      const wb = d.word_books.find((b) => b.name === st.book);
+      const wb = d.word_books.find((b) => b.name === st.book) || ((d.voca_books || []).includes(st.book) ? { days: 16, unit: 'UNIT' } : null);
       const days = wb ? Array.from({ length: wb.days }, (_, i) => wb.unit === 'UNIT' ? `UNIT ${String(i + 1).padStart(2, '0')}` : `Day ${i + 1}`) : [];
       return fromUnits.length ? fromUnits : days;
     };
@@ -1315,15 +1405,18 @@
           <div class="grid g3f mt">
             <label class="field"><span>교재</span><select id="wbook"><option value="">— 고르기 —</option>${(() => {
               const opt = (b) => `<option ${st.book === b ? 'selected' : ''}>${h(b)}</option>`;
+              const vb = new Set(d.voca_books || []);
               const unitB = new Set(d.word_books.filter((b) => b.unit === 'UNIT').map((b) => b.name));
-              const other = books.filter((b) => !unitB.has(b)), uni = books.filter((b) => unitB.has(b));
+              const other = books.filter((b) => !unitB.has(b) && !vb.has(b)), uni = books.filter((b) => unitB.has(b) && !vb.has(b));
               const g = (label, list) => list.length ? `<optgroup label="${label}">${list.map(opt).join('')}</optgroup>` : '';
               const elem = /초등/.test(d.course.name || '');
-              return elem ? g('초등 영어 (UNIT 01~16)', uni) + g('Day 교재', other) : g('Day 교재', other) + g('초등 영어 (UNIT 01~16)', uni);
+              const vg = g('이 반 Voca 교재 (UNIT 01~16)', [...vb]);
+              return elem ? vg + g('초등 영어 (UNIT 01~16)', uni) + g('Day 교재', other) : g('Day 교재', other) + g('초등 영어 (UNIT 01~16)', uni);
             })()}${st.book && !books.includes(st.book) ? `<option selected>${h(st.book)}</option>` : ''}<option value="__">직접 적기…</option></select></label>
             <label class="field"><span>시험 범위</span>${ro.length ? `<div class="row" style="flex-wrap:nowrap"><select id="wfrom">${ro.map((x) => `<option>${h(x)}</option>`).join('')}</select><span class="muted">~</span><select id="wto"><option value="">(한 단원)</option>${ro.map((x) => `<option>${h(x)}</option>`).join('')}</select></div>` : `<input type="text" id="wrange" value="${h(st.range)}" placeholder="예: Day 1~2">`}</label>
             <label class="field"><span>문항 수 · 통과 기준 ${d.pass_pct}%</span><input type="number" id="wtotal" value="${st.total}" min="1" max="500" inputmode="numeric"></label>
           </div>
+          <div class="row mt-s"><span class="small muted">시험 유형</span><div class="seg sm" id="wkind">${(d.kinds || VOCA_KINDS_C).map((k) => `<button type="button" data-k="${k}" class="${st.kind === k ? 'on' : ''}">${k}</button>`).join('')}</div><span class="small muted">(안 골라도 돼요)</span></div>
           <div class="small muted">학생 이름을 누르면 채점 화면이 열려요. ✗는 불통이에요. 결과 칸을 누르면 시험지를 볼 수 있어요.</div>
         </div>
         ${(d.word_hw || []).length ? `<div class="card mt"><h2>✏️ 단어 숙제 확인 <span class="small muted">만점이 아니었던 학생 · 틀린 단어 스펠링·뜻 10번씩</span></h2>${d.word_hw.map((t) => `<div class="row wrow"><b>${h((d.students.find((x) => x.id === t.student_id) || {}).name || '')}</b><span class="small muted">${prettyDate(t.date)} · ${h(t.book || '')} ${h(t.range || '')} · 틀린 ${t.total - t.score}개</span>${t.hw_status === '×' ? '<span class="chip red">안 해 옴</span>' : ''}<span class="space"></span><button class="btn sm primary" data-whw="${t.id}" data-v="○">○ 해 옴</button>${t.hw_status === '×' ? '' : `<button class="btn sm" data-whw="${t.id}" data-v="×">× 안 해 옴</button>`}</div>`).join('')}</div>` : ''}
@@ -1346,6 +1439,7 @@
         if ($('#wrange', box)) st.range = $('#wrange', box).value.trim();
         st.total = Number($('#wtotal', box).value) || st.total;
       };
+      $$('#wkind button', box).forEach((b) => (b.onclick = () => { st.kind = st.kind === b.dataset.k ? '' : b.dataset.k; $$('#wkind button', box).forEach((x) => x.classList.toggle('on', x.dataset.k === st.kind)); }));
       $('#wbook', box).onchange = (e) => {
         if (e.target.value === '__') { const v = prompt('교재 이름을 적어 주세요'); if (v) { st.book = v.trim(); books.push(st.book); } draw(); return; }
         st.book = e.target.value; st.range = ''; draw();
@@ -1450,7 +1544,7 @@
     modal({
       title: `${s.name} ${retestOf ? '재시험' : '단어시험'} 채점`, wide: true, submitText: '저장하고 보내기',
       body: `
-        <div class="small muted">${h(st.book || '교재 미선택')} · ${h(st.range || '범위 미선택')}${retestOf ? ` · 지난 결과 ${retestOf.score}/${retestOf.total} ✗` : ''}</div>
+        <div class="small muted">${h(st.book || '교재 미선택')} · ${h(st.range || '범위 미선택')}${st.kind ? ` · ${h(st.kind)}` : ''}${retestOf ? ` · 지난 결과 ${retestOf.score}/${retestOf.total} ✗` : ''}</div>
         <label class="photo-btn mt"><input type="file" accept="image/*" capture="environment" id="wph" hidden><span id="wphTxt">📷 채점한 시험지 찍기</span><img id="wprev" hidden></label>
         <div class="grid g2 mt">
           <label class="field"><span>문항 수</span><input type="number" name="total" value="${st.total}" min="1" inputmode="numeric"></label>
@@ -1495,7 +1589,7 @@
       },
       onSubmit: async (fd) => {
         const r = await api('POST', '/api/word/tests', {
-          student_id: sid, course_id: d.course.id, date: d.date, book: st.book, range: st.range,
+          student_id: sid, course_id: d.course.id, date: d.date, book: st.book, range: st.range, kind: st.kind || null,
           total: fd.total, score, pass_score: fd.pass_score, memo: fd.memo, photo, send: !!fd.send, retest_of: retestOf ? retestOf.id : null,
         });
         const sent = r.sent.length ? ` · 보냄: ${r.sent.map((x) => `${x.to} ${x.status}`).join(', ')}` : '';

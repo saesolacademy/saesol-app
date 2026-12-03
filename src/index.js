@@ -3323,6 +3323,18 @@ const ELEM_ENG_TRACKS = [
   { name: 'Listening', books: [...rng(3).map((n) => `Listening Stage Start ${n}`), ...rng(3).map((n) => `Listening Stage ${n}`), ...rng(3).map((n) => `Listening Stage Plus ${n}`)] },
   { name: 'Voca', books: [] },
 ].map((t) => ({ ...t, units: 16 }));
+// Voca 교재: 초등영어 A반 = 리스닝스테이지 + 서브젝트링크 / B반 = 리드잇 + 리스닝스테이지
+const VOCA_KINDS = ['한글뜻', '스펠링', '혼합'];
+const LS_BOOKS = ELEM_ENG_TRACKS.find((t) => t.name === 'Listening').books;
+const RI_BOOKS = ELEM_ENG_TRACKS.find((t) => t.name === 'Reading').books;
+const SL_BOOKS = [...rng(3).map((n) => `Subject Link Starter ${n}`), ...rng(9).map((n) => `Subject Link ${n}`)];
+function vocaDefaults(courseName) {
+  const n = String(courseName || '');
+  if (/초등\s*영어\s*A/i.test(n)) return [...LS_BOOKS, ...SL_BOOKS];
+  if (/초등\s*영어\s*B/i.test(n)) return [...RI_BOOKS, ...LS_BOOKS];
+  return [];
+}
+const isVocaTrack = (name) => /voca|보카|단어/i.test(String(name || ''));
 const MOODS = ['집중 잘함', '활발함', '보통', '산만함', '지쳐 보임'];
 // ── 개별 수업 반(초등수학 A·B): 학생마다 진도·숙제를 따로 써요. 교재는 고르기만.
 const ELEM_MATH_BOOKS = ['왕수학 기본편', '왕수학 실력편', '플라토', '수학독해', '수학리더 연산', '몬스터 연산'];
@@ -3341,8 +3353,11 @@ route('PUT', '/api/courses/:id/indiv', async ({ db, user, body, params }) => {
   return { ok: true, indiv: courseIndiv({ ...course, log_indiv: val }) };
 });
 function courseTracks(course) {
-  if (course.log_tracks) { try { const a = JSON.parse(course.log_tracks); if (Array.isArray(a)) return a; } catch {} }
-  return /초등\s*영어\s*[AB]/i.test(course.name || '') ? ELEM_ENG_TRACKS : [];
+  let a = null;
+  if (course.log_tracks) { try { const x = JSON.parse(course.log_tracks); if (Array.isArray(x)) a = x; } catch {} }
+  if (!a) a = /초등\s*영어\s*[AB]/i.test(course.name || '') ? ELEM_ENG_TRACKS : [];
+  // Voca 교재를 따로 안 정했으면 반 이름(A·B)에 맞는 기본 교재를 넣어요
+  return a.map((t) => (isVocaTrack(t.name) && !(t.books || []).length ? { ...t, books: vocaDefaults(course.name) } : t));
 }
 function cleanTracks(raw) {
   return (Array.isArray(raw) ? raw : []).slice(0, 12).map((t) => ({
@@ -3440,7 +3455,7 @@ route('GET', '/api/classlog', async ({ db, user, query }) => {
   // 지난 수업 숙제 검사 누적 (최근 30일 × 횟수)
   const hwMiss = await q.all(db, `SELECT n.student_id, SUM(CASE WHEN n.hw = '×' THEN 1 ELSE 0 END) AS miss, SUM(CASE WHEN n.hw = '△' THEN 1 ELSE 0 END) AS part
     FROM class_log_notes n JOIN class_logs l ON l.id = n.log_id WHERE l.course_id = ? AND l.date >= ? AND l.date < ? GROUP BY n.student_id`, course.id, addDays(date, -30), date);
-  const words = await q.all(db, 'SELECT id, student_id, score, total, passed, attempt, range, photo_v FROM word_tests WHERE course_id = ? AND date = ? ORDER BY attempt, id', course.id, date);
+  const words = await q.all(db, 'SELECT id, student_id, score, total, passed, attempt, book, range, kind, photo_v FROM word_tests WHERE course_id = ? AND date = ? ORDER BY attempt, id', course.id, date);
   const indiv = courseIndiv(course);
   let indivSrc = [], lastBook = [];
   if (indiv) {
@@ -3483,7 +3498,7 @@ route('PUT', '/api/classlog', async ({ env, db, user, body }) => {
   // 숙제만 먼저 저장: 숙제 칸만 저장하고 나머지는 그대로 둬요. 일지는 "아직 안 씀"으로 남아서 알림이 계속 가요.
   if (body.hw_only) {
     const old = await q.first(db, 'SELECT * FROM class_logs WHERE course_id = ? AND date = ?', course.id, date);
-    const hwArr = (Array.isArray(body.homework_items) ? body.homework_items : []).slice(0, 15).map((x) => ({ area: clean(x.area), book: clean(x.book), unit: Math.trunc(Number(x.unit)) || null, memo: clean(x.memo) })).filter((x) => x.book || x.unit || x.memo);
+    const hwArr = (Array.isArray(body.homework_items) ? body.homework_items : []).slice(0, 30).map((x) => ({ area: clean(x.area), book: clean(x.book), unit: Math.trunc(Number(x.unit)) || null, memo: clean(x.memo) })).filter((x) => x.book || x.unit || x.memo);
     const items = hwArr.length ? JSON.stringify(hwArr) : null;
     const hwText = hwArr.length ? hwArr.map((x) => [x.area && x.book ? x.book : x.area, x.unit ? `UNIT ${x.unit}` : '', x.memo].filter(Boolean).join(' ')).join(' / ').slice(0, 500) : clean(body.homework);
     const indivHw = (body.notes || []).map((n) => ({ sid: Number(n.student_id), items: indivLines(n.hw_items) }));
@@ -3511,11 +3526,11 @@ route('PUT', '/api/classlog', async ({ env, db, user, body }) => {
   const extras = Object.keys(ex).length ? JSON.stringify(ex) : null;
   // 영역별 수업 내용: [{area, book, unit, memo}]
   const lessonsArr = (Array.isArray(body.lessons) ? body.lessons : []).slice(0, 10).map((x) => ({
-    area: clean(x.area), book: clean(x.book), unit: Math.trunc(Number(x.unit)) || null, memo: clean(x.memo),
-  })).filter((x) => x.area && (x.book || x.unit || x.memo));
+    area: clean(x.area), book: clean(x.book), unit: Math.trunc(Number(x.unit)) || null, memo: clean(x.memo), ...(VOCA_KINDS.includes(x.kind) ? { kind: x.kind } : {}),
+  })).filter((x) => x.area && (x.book || x.unit || x.memo || x.kind));
   const lessons = lessonsArr.length ? JSON.stringify(lessonsArr) : null;
   // 숙제(영역 반): 교재·UNIT·메모 줄 + 교재 없는 메모 줄
-  const hwArr = (Array.isArray(body.homework_items) ? body.homework_items : []).slice(0, 15).map((x) => ({
+  const hwArr = (Array.isArray(body.homework_items) ? body.homework_items : []).slice(0, 30).map((x) => ({
     area: clean(x.area), book: clean(x.book), unit: Math.trunc(Number(x.unit)) || null, memo: clean(x.memo),
   })).filter((x) => x.book || x.unit || x.memo);
   const homeworkItems = hwArr.length ? JSON.stringify(hwArr) : null;
@@ -3694,7 +3709,7 @@ function wordBooks(s) {
   return a;
 }
 const attemptLabel = (n) => (n <= 1 ? '본시험' : `재시험${n > 2 ? ' ' + (n - 1) + '차' : ''}`);
-const wordPublic = (t) => ({ id: t.id, student_id: t.student_id, course_id: t.course_id, teacher_id: t.teacher_id, date: t.date, book: t.book, range: t.range, total: t.total, score: t.score, pass_score: t.pass_score, passed: !!t.passed, attempt: t.attempt, parent_id: t.parent_id, memo: t.memo, photo_v: t.photo_v, sent_at: t.sent_at, teacher_name: t.teacher_name, student_name: t.student_name, retest_at: t.retest_at || null, retest_memo: t.retest_memo || null, hw_status: t.hw_status || null });
+const wordPublic = (t) => ({ id: t.id, student_id: t.student_id, course_id: t.course_id, teacher_id: t.teacher_id, date: t.date, book: t.book, range: t.range, total: t.total, score: t.score, pass_score: t.pass_score, passed: !!t.passed, attempt: t.attempt, parent_id: t.parent_id, memo: t.memo, photo_v: t.photo_v, sent_at: t.sent_at, teacher_name: t.teacher_name, student_name: t.student_name, retest_at: t.retest_at || null, retest_memo: t.retest_memo || null, hw_status: t.hw_status || null, kind: t.kind || null });
 
 // 채점 화면: 반 학생 + 그날 시험 결과
 route('GET', '/api/word/class', async ({ db, user, query }) => {
@@ -3712,9 +3727,9 @@ route('GET', '/api/word/class', async ({ db, user, query }) => {
       ORDER BY w.date DESC`, course.id, date, addDays(date, -14));
   const settings = await getSettings(db);
   const units = await q.all(db, 'SELECT book, title FROM course_units WHERE course_id = ? ORDER BY seq, id', course.id);
-  const last = await q.first(db, 'SELECT book, range, total FROM word_tests WHERE course_id = ? ORDER BY id DESC LIMIT 1', course.id);
+  const last = await q.first(db, 'SELECT book, range, total, kind FROM word_tests WHERE course_id = ? ORDER BY id DESC LIMIT 1', course.id);
   return {
-    course, date, units, last,
+    course, date, units, last, voca_books: (courseTracks(course).find((t) => isVocaTrack(t.name)) || {}).books || [], kinds: VOCA_KINDS,
     students: students.map((s) => ({ id: s.id, name: s.name, school: s.school, grade: s.grade, photo_v: s.photo_v, has_phone: !!s.student_phone })),
     tests: tests.map(wordPublic), pending: pending.map(wordPublic), word_hw: wordHw.map((t) => ({ ...wordPublic(t), hw_text: wordHwText(t, settings) })),
     pass_pct: Number(settings.word_pass_pct) || 90, word_books: wordBooks(settings), teacher_has_phone: !!(await q.first(db, 'SELECT phone FROM users WHERE id = ?', course.teacher_id || user.id) || {}).phone,
@@ -3747,9 +3762,9 @@ route('POST', '/api/word/tests', async ({ db, env, user, body, url }) => {
   }
   const token = newToken().slice(0, 24);
   const date = isDate(body.date) ? body.date : today();
-  const r = await q.run(db, `INSERT INTO word_tests (student_id, course_id, teacher_id, date, book, range, total, score, pass_score, passed, attempt, parent_id, memo, photo, photo_v, token)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    sid, course ? course.id : null, user.id, date, clean(body.book) || (prevTest && prevTest.book) || null, clean(body.range) || (prevTest && prevTest.range) || null, total, score, pass, score >= pass ? 1 : 0, attempt, parentId, clean(body.memo), photo, photo ? Date.now() : null, token);
+  const r = await q.run(db, `INSERT INTO word_tests (student_id, course_id, teacher_id, date, book, range, total, score, pass_score, passed, attempt, parent_id, memo, photo, photo_v, token, kind)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    sid, course ? course.id : null, user.id, date, clean(body.book) || (prevTest && prevTest.book) || null, clean(body.range) || (prevTest && prevTest.range) || null, total, score, pass, score >= pass ? 1 : 0, attempt, parentId, clean(body.memo), photo, photo ? Date.now() : null, token, VOCA_KINDS.includes(body.kind) ? body.kind : (prevTest && prevTest.kind) || null);
   const id = r.meta.last_row_id;
   if (score < total) await notifySafe(env, db, await studentUserIds(db, [sid]), { title: '🔤 단어 숙제', body: `틀린 ${total - score}개 — ${settings.word_hw_text || WORD_HW_DEFAULT}`, url: '/study', dedupe: `whw|${id}` });
   // 보내기: 학생 + 담당 선생님 (사진이 있거나 보내기를 골랐을 때)
