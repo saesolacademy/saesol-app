@@ -3332,11 +3332,10 @@ const VOCA_KINDS = ['한글뜻', '스펠링', '혼합'];
 const LS_BOOKS = ELEM_ENG_TRACKS.find((t) => t.name === 'Listening').books;
 const RI_BOOKS = ELEM_ENG_TRACKS.find((t) => t.name === 'Reading').books;
 const SL_BOOKS = [...rng(3).map((n) => `Subject Link Starter ${n}`), ...rng(9).map((n) => `Subject Link ${n}`)];
+// 초등영어 반 Voca 교재는 4권으로만
+const ELEM_VOCA4 = ['Read It_Key Word', 'Read It_Word', 'Listening Stage', 'SubjectLink'];
 function vocaDefaults(courseName) {
-  const n = String(courseName || '');
-  if (/초등\s*영어\s*A/i.test(n)) return [...LS_BOOKS, ...SL_BOOKS];
-  if (/초등\s*영어\s*B/i.test(n)) return [...RI_BOOKS, ...LS_BOOKS];
-  return [];
+  return /초등\s*영어/i.test(String(courseName || '')) ? [...ELEM_VOCA4] : [];
 }
 const isVocaTrack = (name) => /voca|보카|단어/i.test(String(name || ''));
 const MOODS = ['집중 잘함', '활발함', '보통', '산만함', '지쳐 보임'];
@@ -3359,6 +3358,8 @@ route('PUT', '/api/courses/:id/indiv', async ({ db, user, body, params }) => {
 // 반별로 기본 영역 교재에 더 넣는 교재 (처음 한 번만 넣어요 · 나중에 [교재·단원 고치기]에서 빼도 다시 안 생겨요)
 const TRACK_EXTRA_BOOKS = [
   { re: /초등\s*영어\s*A/i, area: 'Reading', book: 'Subject Link Starter 3', key: 'a_sl3' },
+  // Voca 교재를 4권으로 바꿔요 (한 번만)
+  { re: /초등\s*영어/i, area: 'Voca', set: ELEM_VOCA4, key: 'voca4' },
 ];
 async function applyTrackExtras(db, course) {
   const todo = TRACK_EXTRA_BOOKS.filter((x) => x.re.test(course.name || ''));
@@ -3369,7 +3370,8 @@ async function applyTrackExtras(db, course) {
   const tracks = courseTracks(course).map((t) => ({ ...t, books: [...(t.books || [])] }));
   for (const x of need) {
     const t = tracks.find((y) => y.name === x.area);
-    if (t && !t.books.includes(x.book)) t.books.push(x.book);
+    if (t && x.set) t.books = [...x.set];
+    else if (t && x.book && !t.books.includes(x.book)) t.books.push(x.book);
     done.add(x.key);
   }
   const lt = JSON.stringify(tracks), te = [...done].join(',');
@@ -3749,7 +3751,13 @@ function wordBooks(s) {
   let a = [];
   try { a = JSON.parse(s.word_books); if (!Array.isArray(a)) a = []; } catch {}
   a = a.filter((b) => b && b.name).map(wordBook);
-  if (s.word_books_elem !== '1') { const have = new Set(a.map((b) => b.name)); a.push(...ELEM_WORD_BOOKS.filter((b) => !have.has(b.name))); }
+  // 초등 영단어 교재는 4권으로만 (예전 초등 교재 그래머·리드잇·리스닝스테이지 권별 목록은 빼요)
+  if (s.word_books_elem4 !== '1') {
+    const old = new Set(ELEM_WORD_BOOKS.map((b) => b.name));
+    a = a.filter((b) => !old.has(b.name));
+    const have = new Set(a.map((b) => b.name));
+    a.push(...ELEM_VOCA4.filter((name) => !have.has(name)).map((name) => ({ name, days: 16, unit: 'UNIT' })));
+  }
   return a;
 }
 const attemptLabel = (n) => (n <= 1 ? '본시험' : `재시험${n > 2 ? ' ' + (n - 1) + '차' : ''}`);
@@ -3773,7 +3781,7 @@ route('GET', '/api/word/class', async ({ db, user, query }) => {
   const units = await q.all(db, 'SELECT book, title FROM course_units WHERE course_id = ? ORDER BY seq, id', course.id);
   const last = await q.first(db, 'SELECT book, range, total, kind FROM word_tests WHERE course_id = ? ORDER BY id DESC LIMIT 1', course.id);
   return {
-    course, date, units, last, voca_books: (courseTracks(course).find((t) => isVocaTrack(t.name)) || {}).books || [], kinds: VOCA_KINDS,
+    course, date, units, last, voca_books: (courseTracks(await applyTrackExtras(db, course)).find((t) => isVocaTrack(t.name)) || {}).books || [], kinds: VOCA_KINDS,
     students: students.map((s) => ({ id: s.id, name: s.name, school: s.school, grade: s.grade, photo_v: s.photo_v, has_phone: !!s.student_phone })),
     tests: tests.map(wordPublic), pending: pending.map(wordPublic), word_hw: wordHw.map((t) => ({ ...wordPublic(t), hw_text: wordHwText(t, settings, isElemGrade((students.find((x) => x.id === t.student_id) || {}).grade) || isElemCourseName(course.name)) })),
     pass_pct: isElemCourseName(course.name) ? 100 : Number(settings.word_pass_pct) || 90, word_books: wordBooks(settings), teacher_has_phone: !!(await q.first(db, 'SELECT phone FROM users WHERE id = ?', course.teacher_id || user.id) || {}).phone,
@@ -4667,7 +4675,7 @@ route('PUT', '/api/settings', async ({ db, env, body }) => {
   }
   if ('tpl_log_remind' in body) set.push(['tpl_log_remind', need(body.tpl_log_remind, '일지 알림 문구')]);
   if ('word_pass_pct' in body) set.push(['word_pass_pct', String(Math.max(1, Math.min(100, Math.trunc(Number(body.word_pass_pct) || 90))))]);
-  if ('word_books' in body) { set.push(['word_books', JSON.stringify((body.word_books || []).filter((b) => b && clean(b.name)).map(wordBook))]); set.push(['word_books_elem', '1']); }
+  if ('word_books' in body) { set.push(['word_books', JSON.stringify((body.word_books || []).filter((b) => b && clean(b.name)).map(wordBook))]); set.push(['word_books_elem', '1'], ['word_books_elem4', '1']); }
   if ('tpl_word' in body) set.push(['tpl_word', need(body.tpl_word, '단어시험 문자 문구')]);
   if ('tpl_word_retest' in body) set.push(['tpl_word_retest', need(body.tpl_word_retest, '재시험 안내 문자 문구')]);
   if ('word_hw_text' in body) set.push(['word_hw_text', clean(body.word_hw_text) || WORD_HW_DEFAULT]);
