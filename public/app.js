@@ -736,7 +736,7 @@
     return a.map((x) => `<span class="chip lesson-chip">${h(x.area)}${x.book ? ` · ${h(x.book)}` : ''}${x.unit ? ` · UNIT ${x.unit}` : ''}${x.kind ? ` · ${h(x.kind)}` : ''}</span>${withMemo && x.memo ? ` <span class="small">${h(x.memo)}</span>` : ''} `).join(withMemo ? '<br>' : '');
   }
   async function renderLog(box, courseId, date) {
-    const [{ log, notes, recent, units, hw_miss, fields, words, tracks = [], moods = [], hw_src: hwSrc = null, hw_checks: hwChecks = [], hw_open: hwOpen = [], indiv = null, indiv_src: indivSrc = [], indiv_checks: indivChecks = [], last_book: lastBookArr = [], toc = [], prev_lessons: prevLessons = null, last_hw_books: lastHwBooks = [] }, att] = await Promise.all([api('GET', `/api/classlog?course_id=${courseId}&date=${date}`), api('GET', `/api/attendance?course_id=${courseId}&date=${date}`)]);
+    const [{ hw_pick: hwPick = false, log, notes, recent, units, hw_miss, fields, words, tracks = [], moods = [], hw_src: hwSrc = null, hw_checks: hwChecks = [], hw_open: hwOpen = [], indiv = null, indiv_src: indivSrc = [], indiv_checks: indivChecks = [], last_book: lastBookArr = [], toc = [], prev_lessons: prevLessons = null, last_hw_books: lastHwBooks = [] }, att] = await Promise.all([api('GET', `/api/classlog?course_id=${courseId}&date=${date}`), api('GET', `/api/attendance?course_id=${courseId}&date=${date}`)]);
     const noteOf = new Map(notes.map((n) => [n.student_id, n]));
     const wordOf = new Map();
     for (const w of words || []) { if (!wordOf.has(w.student_id)) wordOf.set(w.student_id, []); wordOf.get(w.student_id).push(w); }
@@ -808,11 +808,13 @@
     const openOf = new Map(hwOpen.map((x) => [x.student_id, x.n]));
     const HWC = (sid, i) => {
       const c = chkOf.get(`${i}|${sid}`);
+      const tg = hwSrc && hwSrc.targets && hwSrc.targets[i];
+      if (tg && !tg.includes(sid) && !c) return '<span class="muted small" title="이 숙제를 받지 않은 학생">—</span>';
       return `<div class="seg sm hwc" data-hsid="${sid}" data-hidx="${i}">${['○', '△', '×'].map((v) => `<button type="button" data-hv="${v}" class="${c && c.status === v ? 'on' : ''}">${v}</button>`).join('')}</div>${c && c.done_at ? `<div class="small green-t">✓ 늦게 해 옴 ${prettyDate(c.done_at.slice(0, 10))}</div>` : ''}`;
     };
     const hwCheckHtml = !hwSrc || !hwSrc.items.length || !att.rows.length ? '' : `
           <div class="sec sec-chk hwcheck"><div class="sec-title">📋 지난 숙제 검사</div><div class="sec-help">${prettyDate(hwSrc.date)}에 낸 숙제 ${hwSrc.items.length}건 · 누르면 바로 저장돼요 · △·×는 대시보드 "미이행 숙제"에 올라가요</div>
-            <div class="table-wrap"><table class="list"><thead><tr><th>학생</th>${hwSrc.items.map((t, i) => `<th style="min-width:150px"><div class="small">${i + 1}. ${h(t)}</div><button type="button" class="btn sm mt-s" data-hwall="${i}">모두 ○</button></th>`).join('')}</tr></thead>
+            <div class="table-wrap"><table class="list"><thead><tr><th>학생</th>${hwSrc.items.map((t, i) => `<th style="min-width:150px"><div class="small">${i + 1}. ${h(t)}${hwSrc.targets && hwSrc.targets[i] ? ` <span class="chip">👥 ${hwSrc.targets[i].length}명</span>` : ''}</div><button type="button" class="btn sm mt-s" data-hwall="${i}">모두 ○</button></th>`).join('')}</tr></thead>
               <tbody>${att.rows.map((r) => `<tr><td style="white-space:nowrap"><b>${h(r.name)}</b>${openOf.get(r.student_id) ? `<div class="small red-t">밀린 숙제 ${openOf.get(r.student_id)}건</div>` : ''}</td>${hwSrc.items.map((_, i) => `<td>${HWC(r.student_id, i)}</td>`).join('')}</tr>`).join('')}</tbody></table></div></div>`;
     // ── 교재 목차로 쓰는 반 (HM1-1 등): 교재 → 대단원 → 중단원 → 소단원 → 페이지
     const TOC = toc.length > 0;
@@ -1044,7 +1046,10 @@
       inp.addEventListener('input', () => { const m = inp.value.match(/^\s*\[(SB|WB)\]/i); $$('[data-hwtag]', ln).forEach((x) => x.classList.toggle('on', !!m && x.dataset.hwtag === m[1].toUpperCase())); });
       $('[data-hwmdel]', ln).onclick = () => { const wrap = ln.parentElement; if ($$('.hw-mline', wrap).length > 1) ln.remove(); else { inp.value = ''; $$('[data-hwtag]', ln).forEach((x) => x.classList.remove('on')); } };
     };
-    const hwLineHtml = (memo = '') => `<div class="row hw-line mt-s"><span class="small muted">📝</span><input type="text" data-hwline value="${h(memo)}" placeholder="예: 단어 시험 준비, 일기 쓰기" style="flex:1"><button type="button" class="btn sm danger" data-hwdel>✕</button></div>`;
+    // 숙제 받을 학생 고르기 (초등 반 빼고): 비어 있으면 반 전체
+    const pickLabel = (sids) => (sids.length ? `👥 ${sids.length}명` : '👥 모두');
+    const hwLineHtml = (memo = '', sids = []) => `<div class="hw-line mt-s" data-sids="${sids.join(',')}"><div class="row"><span class="small muted">📝</span><input type="text" data-hwline value="${h(memo)}" placeholder="예: 쎈 p.45~50" style="flex:1">${hwPick ? `<button type="button" class="btn sm ${sids.length ? 'primary' : ''}" data-hwpick>${pickLabel(sids)}</button>` : ''}<button type="button" class="btn sm danger" data-hwdel>✕</button></div>
+      ${hwPick ? `<div class="hw-pickbox" hidden><div class="chips"><button type="button" class="pick ${sids.length ? '' : 'on'}" data-pall>모두</button>${att.rows.map((r) => `<button type="button" class="pick ${sids.includes(r.student_id) ? 'on' : ''}" data-psid="${r.student_id}">${h(r.name)}</button>`).join('')}</div><div class="small muted">고른 학생 숙제함에만 들어가요 · 아무도 안 고르면 반 전체</div></div>` : ''}</div>`;
     const wireHwRow = (row) => {
       $$('[data-hwunit]', row).forEach((u) => (u.onclick = () => { const on = !u.classList.contains('on'); $$('[data-hwunit]', row).forEach((x) => x.classList.remove('on')); if (on) u.classList.add('on'); }));
       const sel = $('[data-hwbook], [data-hwbooktxt]', row);
@@ -1086,9 +1091,18 @@
         const memos = $$('[data-hwmemo]', r).map((i) => i.value.trim()).filter((m) => m && !/^\[(SB|WB)\]$/i.test(m));
         return memos.length ? memos.map((memo) => ({ ...base, memo })) : base.unit ? [{ ...base, memo: '' }] : [];
       }),
-      ...$$('[data-hwline]', box).map((i) => ({ area: '', book: '', unit: null, memo: i.value.trim() })).filter((x) => x.memo),
+      ...$$('.hw-line', box).map((ln) => ({ area: '', book: '', unit: null, memo: $('[data-hwline]', ln).value.trim(), sids: (ln.dataset.sids || '').split(',').filter(Boolean).map(Number) })).filter((x) => x.memo),
     ];
-    const wireHwLine = (ln) => ($('[data-hwdel]', ln).onclick = () => ln.remove());
+    const wireHwLine = (ln) => {
+      $('[data-hwdel]', ln).onclick = () => ln.remove();
+      const pb = $('[data-hwpick]', ln);
+      if (!pb) return;
+      const box2 = $('.hw-pickbox', ln);
+      const upd = () => { const ids = $$('[data-psid].on', ln).map((b) => Number(b.dataset.psid)); ln.dataset.sids = ids.join(','); $('[data-pall]', ln).classList.toggle('on', !ids.length); pb.textContent = pickLabel(ids); pb.classList.toggle('primary', !!ids.length); };
+      pb.onclick = () => (box2.hidden = !box2.hidden);
+      $('[data-pall]', ln).onclick = () => { $$('[data-psid]', ln).forEach((b) => b.classList.remove('on')); upd(); };
+      $$('[data-psid]', ln).forEach((b) => (b.onclick = () => { b.classList.toggle('on'); upd(); }));
+    };
     const lessonBook = (area) => { const c = $(`.lesson-card[data-larea="${CSS.escape(area)}"]`, box); if (!c) return ''; const b2 = $('[data-lbook].on', c); const t2 = $('[data-lbooktxt]', c); return b2 ? b2.dataset.lbook : t2 ? t2.value.trim() : ''; };
     const syncHw = () => {
       const wrap = $('#hwRows', box);
@@ -1105,9 +1119,9 @@
       }
     };
     if (!T && !I) {
-      const savedLines = hwSaved.filter((x) => !x.area).map((x) => x.memo);
-      const legacy = !hwSaved.length && log && log.homework ? String(log.homework).split(/\s*\/\s*|\n/).filter(Boolean) : [];
-      $('#hwLines', box).innerHTML = (savedLines.length ? savedLines : legacy.length ? legacy : ['']).map((m) => hwLineHtml(m)).join('');
+      const savedLines = hwSaved.filter((x) => !x.area);
+      const legacy = !hwSaved.length && log && log.homework ? String(log.homework).split(/\s*\/\s*|\n/).filter(Boolean).map((memo) => ({ memo })) : [];
+      $('#hwLines', box).innerHTML = (savedLines.length ? savedLines : legacy.length ? legacy : [{ memo: '' }]).map((x) => hwLineHtml(x.memo, x.sids || [])).join('');
       $$('.hw-line', box).forEach(wireHwLine);
       $('#hwLineAdd', box).onclick = () => { const d = document.createElement('div'); d.innerHTML = hwLineHtml(); const ln = d.firstElementChild; $('#hwLines', box).appendChild(ln); wireHwLine(ln); $('input', ln).focus(); };
     }
