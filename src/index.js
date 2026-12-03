@@ -2462,30 +2462,36 @@ route('GET', '/api/student/home', async ({ env, db, user }) => {
     FROM class_logs l JOIN courses c ON c.id = l.course_id JOIN enrollments e ON e.course_id = c.id AND e.student_id = ?
     LEFT JOIN class_log_notes n ON n.log_id = l.id AND n.student_id = ?
     WHERE c.active = 1 AND l.date >= ? AND (IFNULL(l.homework, '') != '' OR IFNULL(l.homework_items, '') != '' OR IFNULL(n.hw_items, '') != '')
-      AND NOT EXISTS (SELECT 1 FROM hw_checks h WHERE h.src_log_id = l.id AND h.student_id = ?)
-    ORDER BY l.date DESC`, sid, sid, addDays(today(), -14), sid);
+    ORDER BY l.date DESC`, sid, sid, addDays(today(), -14));
+  const checkedSet = new Set((await q.all(db, `SELECT src_log_id, item_idx FROM hw_checks WHERE student_id = ? AND check_date >= ?`, sid, addDays(today(), -30))).map((x) => `${x.src_log_id}:${x.item_idx}`));
   const seenCourse = new Set();
   const current = [];
   for (const l of logs) {
     if (seenCourse.has(l.course_id)) continue; // 반마다 가장 최근 숙제만
-    let items = [];
-    if (l.my_items) { try { items = JSON.parse(l.my_items).map(indivText); } catch {} }
-    if (!items.length) {
+    let objs = [];
+    if (l.my_items) { try { objs = JSON.parse(l.my_items).map((t, idx) => ({ text: indivText(t), idx })); } catch {} }
+    if (!objs.length) {
       const own = await q.first(db, `SELECT COUNT(*) AS n FROM class_log_notes WHERE log_id = ? AND IFNULL(hw_items, '') != ''`, l.id);
       if (own.n) continue; // 개별 숙제 반인데 내 숙제가 없으면 건너뛰어요
-      items = hwItemsFor(l, sid).map((x) => x.text);
-      if (!items.length && hwItemsOf(l).length) { seenCourse.add(l.course_id); continue; } // 이번 숙제는 다른 학생만 받았어요
+      objs = hwItemsFor(l, sid);
+      if (!objs.length && hwItemsOf(l).length) { seenCourse.add(l.course_id); continue; } // 이번 숙제는 다른 학생만 받았어요
     }
-    if (!items.length) continue;
+    if (!objs.length) continue;
+    // 검사가 끝난 건은 빼요 (모두 끝났으면 이 숙제는 안 보여요)
+    const open = objs.filter((o) => !checkedSet.has(`${l.id}:${o.idx}`));
+    if (!open.length) { if (objs.some((o) => checkedSet.has(`${l.id}:${o.idx}`))) seenCourse.add(l.course_id); continue; }
     seenCourse.add(l.course_id);
-    current.push({ log_id: l.id, date: l.date, course_name: l.course_name, subject: l.subject, items });
+    current.push({ log_id: l.id, date: l.date, course_name: l.course_name, subject: l.subject, items: open.map((o) => o.text), idxs: open.map((o) => o.idx), refs: open.map((o) => `hw:${l.id}:${o.idx}`) });
   }
-  // 📸 숙제 사진: 낸 것 + 최근 채점 결과
-  const mySubs = await q.all(db, `SELECT s.*, c.name AS course_name, l.date AS log_date FROM hw_subs s JOIN courses c ON c.id = s.course_id JOIN class_logs l ON l.id = s.log_id WHERE s.student_id = ? AND l.date >= ? ORDER BY s.submitted_at DESC`, sid, addDays(today(), -14));
+  // 📸 숙제 사진 (건마다): 낸 것 + 최근 채점 결과
+  const mySubs = await q.all(db, `SELECT s.*, c.name AS course_name FROM hwi_subs s LEFT JOIN courses c ON c.id = s.course_id WHERE s.student_id = ? AND s.submitted_at >= datetime('now', '-30 days') ORDER BY s.submitted_at DESC`, sid);
   const myPhotos = await hwpPhotos(db, mySubs.map((x) => x.id));
-  const subOf = (x) => ({ id: x.id, log_id: x.log_id, status: x.status, score: x.score, comment: x.comment, checked_at: x.checked_at, course_name: x.course_name, log_date: x.log_date, photos: myPhotos.filter((p) => p.sub_id === x.id).map((p) => p.id) });
-  for (const cu of current) { const m = mySubs.find((x) => x.log_id === cu.log_id); cu.sub = m ? subOf(m) : null; }
-  const hw_results = mySubs.filter((x) => x.status && !current.some((cu) => cu.log_id === x.log_id)).slice(0, 10).map(subOf);
+  const subOf = (x) => ({ id: x.id, ref: x.ref, item_text: x.item_text, status: x.status, score: x.score, comment: x.comment, checked_at: x.checked_at, course_name: x.course_name, photos: myPhotos.filter((p) => p.sub_id === x.id).map((p) => p.id) });
+  const subByRef = new Map(mySubs.map((x) => [x.ref, x]));
+  const shown = new Set();
+  const subFor = (ref) => { shown.add(ref); const m = subByRef.get(ref); return m && !m.status ? subOf(m) : null; };
+  for (const cu of current) cu.subs = cu.refs.map(subFor);
+  for (const x of late) { x.ref = `chk:${x.id}`; x.sub = subFor(x.ref); }
   const retests = await q.all(db, `SELECT w.id, w.date, w.book, w.range, w.score, w.total, w.attempt, w.retest_at, w.retest_memo, c.name AS course_name
     FROM word_tests w LEFT JOIN courses c ON c.id = w.course_id
     WHERE w.student_id = ? AND w.passed = 0 AND w.date >= ? AND NOT EXISTS (SELECT 1 FROM word_tests x WHERE x.parent_id = IFNULL(w.parent_id, w.id) AND x.attempt > w.attempt)
@@ -2497,9 +2503,10 @@ route('GET', '/api/student/home', async ({ env, db, user }) => {
     WHERE w.student_id = ? AND w.score < w.total AND IFNULL(w.hw_status, '') != '○' AND w.date >= ?
       AND NOT EXISTS (SELECT 1 FROM word_tests x WHERE x.parent_id = IFNULL(w.parent_id, w.id) AND x.attempt > w.attempt)
     ORDER BY w.date DESC`, sid, addDays(today(), -14));
-  const word_hw = wh.map((w) => ({ id: w.id, date: w.date, course_name: w.course_name, status: w.hw_status, text: wordHwText(w, settings, isElemGrade(st.grade) || isElemCourseName(w.course_name)), wrong: w.total - w.score }));
+  const word_hw = wh.map((w) => ({ ref: `word:${w.id}`, sub: subFor(`word:${w.id}`), id: w.id, date: w.date, course_name: w.course_name, status: w.hw_status, text: wordHwText(w, settings, isElemGrade(st.grade) || isElemCourseName(w.course_name)), wrong: w.total - w.score }));
   const word_tests = (await q.all(db, `SELECT w.id, w.date, w.book, w.range, w.kind, w.tag, w.score, w.total, w.passed, w.attempt, w.photo_v, c.name AS course_name FROM word_tests w LEFT JOIN courses c ON c.id = w.course_id
     WHERE w.student_id = ? AND w.date >= ? ORDER BY w.date DESC, w.id DESC LIMIT 60`, sid, addDays(today(), -WORD_PHOTO_KEEP_DAYS))).map((w) => ({ ...w, passed: !!w.passed, has_photo: !!w.photo_v }));
+  const hw_results = mySubs.filter((x) => x.status).slice(0, 10).map(subOf);
   return { today: today(), academy: settings.academy_name, student: st, late, current, hw_results, word_hw, word_tests, retests, makeups, online, rec_ready: !!env.REC };
 }, STUDENT);
 
@@ -4718,12 +4725,13 @@ route('PUT', '/api/settings', async ({ db, env, body }) => {
   return { ok: true };
 }, OWNER);
 
-// ───────── 📸 숙제 사진 (학생이 찍어 올리고 선생님이 앱에서 채점) ─────────
+// ───────── 📸 숙제 사진 (숙제 한 건마다 찍어 올리고 선생님이 앱에서 채점) ─────────
+// ref: 'hw:<일지>:<번호>' 이번 숙제 한 건 · 'chk:<검사 기록>' 밀린 숙제 한 건 · 'word:<시험>' 단어 숙제 · 'hw:<일지>:all' 예전(숙제 전체)
 const HWP_MAX = 4 * 1024 * 1024;      // 한 장 4MB까지 (앱에서 줄여서 보내요)
-const HWP_PER_SUB = 8;                // 한 숙제에 8장까지
+const HWP_PER_SUB = 8;                // 한 건에 8장까지
 const HWP_KEEP_DAYS = 60;             // 사진은 60일 뒤 지워요 (채점 결과는 남아요)
 const HWP_MARK = { '○': '다 했어요', '△': '조금 덜 했어요', '×': '안 했어요' };
-// 학생이 낼 수 있는 숙제: 최근 14일 안에 받은 숙제 (반 숙제 또는 내 개별 숙제)
+// 학생이 받은 숙제 일지 (최근 14일)
 async function studentHwLog(db, sid, logId) {
   const l = await q.first(db, `SELECT l.id, l.date, l.course_id, l.homework, l.homework_items, c.name AS course_name, n.hw_items AS my_items
     FROM class_logs l JOIN courses c ON c.id = l.course_id JOIN enrollments e ON e.course_id = c.id AND e.student_id = ?
@@ -4732,39 +4740,64 @@ async function studentHwLog(db, sid, logId) {
   if (!l) fail(404, '숙제를 찾을 수 없어요');
   if (l.date < addDays(today(), -14)) fail(400, '2주가 지난 숙제는 사진을 낼 수 없어요');
   let items = [];
-  if (l.my_items) { try { items = JSON.parse(l.my_items).map(indivText); } catch {} }
-  if (!items.length) items = hwItemsFor(l, sid).map((x) => x.text);
+  if (l.my_items) { try { items = JSON.parse(l.my_items).map((t, idx) => ({ text: indivText(t), idx })); } catch {} }
+  if (!items.length) items = hwItemsFor(l, sid);
   if (!items.length) fail(400, '이 수업에는 숙제가 없어요');
   return { ...l, items };
+}
+// ref 가 이 학생 숙제인지 확인하고 숙제 정보를 돌려줘요
+async function hwRefInfo(db, sid, ref) {
+  const m = String(ref || '').match(/^(hw):(\d+):(\d+|all)$|^(chk):(\d+)$|^(word):(\d+)$/);
+  if (!m) fail(400, '어떤 숙제인지 알 수 없어요');
+  if (m[1]) {
+    const l = await studentHwLog(db, sid, m[2]);
+    if (m[3] === 'all') return { ref, kind: 'hw', course_id: l.course_id, course_name: l.course_name, log_id: l.id, item_idx: -1, item_text: l.items.map((x) => x.text).join(' / '), date: l.date };
+    const it = l.items.find((x) => x.idx === Number(m[3]));
+    if (!it) fail(404, '숙제를 찾을 수 없어요');
+    return { ref, kind: 'hw', course_id: l.course_id, course_name: l.course_name, log_id: l.id, item_idx: it.idx, item_text: it.text, date: l.date };
+  }
+  if (m[4]) {
+    const h2 = await q.first(db, `SELECT h.*, c.name AS course_name, l.date AS src_date FROM hw_checks h JOIN courses c ON c.id = h.course_id JOIN class_logs l ON l.id = h.src_log_id WHERE h.id = ? AND h.student_id = ?`, Number(m[5]), sid);
+    if (!h2) fail(404, '숙제를 찾을 수 없어요');
+    return { ref, kind: 'chk', course_id: h2.course_id, course_name: h2.course_name, log_id: h2.src_log_id, item_idx: h2.item_idx, check_id: h2.id, item_text: h2.item_text, date: h2.src_date, done: !!h2.done_at };
+  }
+  const w = await q.first(db, `SELECT w.*, c.name AS course_name FROM word_tests w LEFT JOIN courses c ON c.id = w.course_id WHERE w.id = ? AND w.student_id = ?`, Number(m[7]), sid);
+  if (!w || w.score >= w.total) fail(404, '단어 숙제를 찾을 수 없어요');
+  const st = await q.first(db, 'SELECT grade FROM students WHERE id = ?', sid);
+  return { ref, kind: 'word', course_id: w.course_id, course_name: w.course_name, word_test_id: w.id, item_text: wordHwText(w, await getSettings(db), isElemGrade(st && st.grade) || isElemCourseName(w.course_name)), date: w.date };
 }
 const hwpPhotos = (db, subIds) => (subIds.length ? q.all(db, `SELECT id, sub_id, created_at FROM hw_photos WHERE deleted_at IS NULL AND sub_id IN (${subIds.map(() => '?').join(',')}) ORDER BY id`, ...subIds) : Promise.resolve([]));
 
 route('POST', '/api/student/hw-photos', async ({ env, db, user, request, query }) => {
   if (!env.REC) fail(503, '사진 저장소가 아직 준비되지 않았어요. 선생님께 말씀해 주세요');
   const sid = user.student_id;
-  const l = await studentHwLog(db, sid, query.log_id);
+  const ref = query.ref || (query.log_id ? `hw:${Number(query.log_id)}:all` : '');
+  const info = await hwRefInfo(db, sid, ref);
+  if (info.done) fail(400, '이미 해 온 숙제예요');
   const mime = (request.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
   if (!/^image\/(jpeg|png|webp)$/.test(mime)) fail(400, '사진 파일만 낼 수 있어요');
   const buf = await request.arrayBuffer();
   if (!buf.byteLength) fail(400, '사진이 비어 있어요');
   if (buf.byteLength > HWP_MAX) fail(400, '사진이 너무 커요');
-  await q.run(db, `INSERT INTO hw_subs (log_id, course_id, student_id) VALUES (?, ?, ?) ON CONFLICT (log_id, student_id) DO NOTHING`, l.id, l.course_id, sid);
-  const sub = await q.first(db, 'SELECT * FROM hw_subs WHERE log_id = ? AND student_id = ?', l.id, sid);
-  if (sub.status) fail(400, '선생님이 이미 채점한 숙제예요');
+  await q.run(db, `INSERT INTO hwi_subs (ref, kind, course_id, student_id, log_id, item_idx, check_id, word_test_id, item_text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (ref, student_id) DO NOTHING`,
+    ref, info.kind, info.course_id || null, sid, info.log_id || null, info.item_idx ?? null, info.check_id || null, info.word_test_id || null, info.item_text);
+  const sub = await q.first(db, 'SELECT * FROM hwi_subs WHERE ref = ? AND student_id = ?', ref, sid);
+  if (sub.status === '○') fail(400, '선생님이 이미 "다 했어요"로 채점한 숙제예요');
   const n = await q.first(db, 'SELECT COUNT(*) AS n FROM hw_photos WHERE sub_id = ? AND deleted_at IS NULL', sub.id);
-  if (n.n >= HWP_PER_SUB) fail(400, `사진은 ${HWP_PER_SUB}장까지 낼 수 있어요`);
-  const key = `hwp/${l.course_id}/${sid}/${l.id}-${Date.now()}.${mime === 'image/png' ? 'png' : mime === 'image/webp' ? 'webp' : 'jpg'}`;
+  if (n.n >= HWP_PER_SUB) fail(400, `사진은 한 숙제에 ${HWP_PER_SUB}장까지 낼 수 있어요`);
+  const key = `hwp/${info.course_id || 0}/${sid}/${sub.id}-${Date.now()}.${mime === 'image/png' ? 'png' : mime === 'image/webp' ? 'webp' : 'jpg'}`;
   await env.REC.put(key, buf, { httpMetadata: { contentType: mime } });
   const r = await q.run(db, 'INSERT INTO hw_photos (sub_id, r2_key, mime, size) VALUES (?, ?, ?, ?)', sub.id, key, mime, buf.byteLength);
-  await q.run(db, `UPDATE hw_subs SET submitted_at = datetime('now') WHERE id = ?`, sub.id);
-  const c = await q.first(db, 'SELECT teacher_id FROM courses WHERE id = ?', l.course_id);
-  const st = await q.first(db, 'SELECT name FROM students WHERE id = ?', sid);
-  await notifySafe(env, db, [c && c.teacher_id], { title: `📸 ${st ? st.name : ''} 숙제 사진`, body: `${l.course_name} · ${prettyDate(l.date)} 숙제`, url: `/app#/hwphotos?sub=${sub.id}`, dedupe: `hwp|${sub.id}|${today()}` });
+  // 덜 함·안 함으로 채점된 걸 다시 내면 다시 채점 대기로 돌아가요
+  await q.run(db, `UPDATE hwi_subs SET submitted_at = datetime('now'), item_text = ?, status = CASE WHEN status IN ('△', '×') THEN NULL ELSE status END WHERE id = ?`, info.item_text, sub.id);
+  const c = info.course_id ? await q.first(db, 'SELECT teacher_id FROM courses WHERE id = ?', info.course_id) : null;
+  const stn = await q.first(db, 'SELECT name FROM students WHERE id = ?', sid);
+  await notifySafe(env, db, [c && c.teacher_id], { title: `📸 ${stn ? stn.name : ''} 숙제 사진`, body: `${info.course_name || ''} · ${String(info.item_text || '').slice(0, 60)}`, url: `/app#/hwphotos?sub=${sub.id}`, dedupe: `hwp|${sub.id}|${today()}` });
   return { ok: true, id: r.meta.last_row_id, sub_id: sub.id };
 }, { roles: ['student'] });
 
 route('DELETE', '/api/student/hw-photos/:id', async ({ env, db, user, params }) => {
-  const p = await q.first(db, `SELECT p.*, s.status, s.student_id FROM hw_photos p JOIN hw_subs s ON s.id = p.sub_id WHERE p.id = ? AND p.deleted_at IS NULL`, Number(params.id));
+  const p = await q.first(db, `SELECT p.*, s.status, s.student_id FROM hw_photos p JOIN hwi_subs s ON s.id = p.sub_id WHERE p.id = ? AND p.deleted_at IS NULL`, Number(params.id));
   if (!p || p.student_id !== user.student_id) fail(404, '사진을 찾을 수 없어요');
   if (p.status) fail(400, '채점이 끝난 숙제는 사진을 지울 수 없어요');
   if (env.REC) await env.REC.delete(p.r2_key);
@@ -4780,77 +4813,83 @@ async function hwpImage(env, p) {
   return new Response(obj.body, { headers: { 'content-type': p.mime || 'image/jpeg', 'cache-control': 'private, max-age=86400' } });
 }
 route('GET', '/api/student/hw-photos/:id', async ({ env, db, user, params }) => {
-  const p = await q.first(db, `SELECT p.* FROM hw_photos p JOIN hw_subs s ON s.id = p.sub_id WHERE p.id = ? AND s.student_id = ?`, Number(params.id), user.student_id);
+  const p = await q.first(db, `SELECT p.* FROM hw_photos p JOIN hwi_subs s ON s.id = p.sub_id WHERE p.id = ? AND s.student_id = ?`, Number(params.id), user.student_id);
   return hwpImage(env, p);
 }, { roles: ['student'] });
 route('GET', '/api/hw-photos/:id', async ({ env, db, user, params }) => {
-  const p = await q.first(db, `SELECT p.*, s.course_id FROM hw_photos p JOIN hw_subs s ON s.id = p.sub_id WHERE p.id = ?`, Number(params.id));
-  if (p) await mustSeeCourse(db, user, p.course_id);
+  const p = await q.first(db, `SELECT p.*, s.course_id, s.student_id FROM hw_photos p JOIN hwi_subs s ON s.id = p.sub_id WHERE p.id = ?`, Number(params.id));
+  if (p) { if (p.course_id) await mustSeeCourse(db, user, p.course_id); else await mustSeeStudent(db, user, p.student_id); }
   return hwpImage(env, p);
 });
 
-// 선생님: 낸 숙제 사진 목록 (채점 전 먼저)
+// 선생님: 낸 숙제 사진 목록 (채점 전 먼저) · 한 줄 = 숙제 한 건
 route('GET', '/api/hw-subs', async ({ db, user, query }) => {
   const mine = !seesAll(user);
   const state = query.state === 'done' ? 'done' : query.state === 'all' ? 'all' : 'todo';
   const cid = Number(query.course_id) || null;
-  const rows = await q.all(db, `SELECT s.*, st.name AS student_name, st.grade, st.photo_v AS student_photo_v, c.name AS course_name, l.date AS log_date, l.homework, l.homework_items, n.hw_items AS my_items, u.name AS checker_name,
+  const rows = await q.all(db, `SELECT s.*, st.name AS student_name, st.grade, st.photo_v AS student_photo_v, c.name AS course_name, l.date AS log_date, w.date AS word_date, u.name AS checker_name,
       (SELECT COUNT(*) FROM hw_photos p WHERE p.sub_id = s.id AND p.deleted_at IS NULL) AS photos
-    FROM hw_subs s JOIN students st ON st.id = s.student_id JOIN courses c ON c.id = s.course_id JOIN class_logs l ON l.id = s.log_id
-    LEFT JOIN class_log_notes n ON n.log_id = s.log_id AND n.student_id = s.student_id LEFT JOIN users u ON u.id = s.checked_by
-    WHERE s.submitted_at >= ? ${state === 'todo' ? 'AND s.status IS NULL' : state === 'done' ? 'AND s.status IS NOT NULL' : ''}
+    FROM hwi_subs s JOIN students st ON st.id = s.student_id LEFT JOIN courses c ON c.id = s.course_id LEFT JOIN class_logs l ON l.id = s.log_id LEFT JOIN word_tests w ON w.id = s.word_test_id LEFT JOIN users u ON u.id = s.checked_by
+    WHERE s.submitted_at >= datetime('now', '-60 days') ${state === 'todo' ? 'AND s.status IS NULL' : state === 'done' ? 'AND s.status IS NOT NULL' : ''}
       ${mine ? 'AND c.teacher_id = ?' : ''} ${cid ? 'AND s.course_id = ?' : ''}
     ORDER BY ${state === 'todo' ? 's.submitted_at' : 'IFNULL(s.checked_at, s.submitted_at) DESC'} LIMIT 300`,
-    addDays(today(), -60), ...(mine ? [user.id] : []), ...(cid ? [cid] : []));
+    ...(mine ? [user.id] : []), ...(cid ? [cid] : []));
   const list = rows.filter((r) => r.photos > 0 || r.status);
   const photos = await hwpPhotos(db, list.map((r) => r.id));
   const courses = await q.all(db, `SELECT id, name FROM courses WHERE active = 1 ${mine ? 'AND teacher_id = ?' : ''} ORDER BY name`, ...(mine ? [user.id] : []));
-  const todo = await q.first(db, `SELECT COUNT(*) AS n FROM hw_subs s JOIN courses c ON c.id = s.course_id WHERE s.status IS NULL AND EXISTS (SELECT 1 FROM hw_photos p WHERE p.sub_id = s.id AND p.deleted_at IS NULL) ${mine ? 'AND c.teacher_id = ?' : ''}`, ...(mine ? [user.id] : []));
+  const todo = await q.first(db, `SELECT COUNT(*) AS n FROM hwi_subs s LEFT JOIN courses c ON c.id = s.course_id WHERE s.status IS NULL AND EXISTS (SELECT 1 FROM hw_photos p WHERE p.sub_id = s.id AND p.deleted_at IS NULL) ${mine ? 'AND c.teacher_id = ?' : ''}`, ...(mine ? [user.id] : []));
+  const KIND = { hw: '숙제', chk: '밀린 숙제', word: '단어 숙제' };
   return {
     today: today(), todo: todo.n, courses, keep_days: HWP_KEEP_DAYS,
-    subs: list.map((r) => {
-      let items = [];
-      if (r.my_items) { try { items = JSON.parse(r.my_items).map(indivText); } catch {} }
-      if (!items.length) items = hwItemsFor(r, r.student_id).map((x) => x.text);
-      return { id: r.id, log_id: r.log_id, course_id: r.course_id, course_name: r.course_name, student_id: r.student_id, student_name: r.student_name, grade: r.grade, student_photo_v: r.student_photo_v,
-        log_date: r.log_date, items, submitted_at: r.submitted_at, status: r.status, score: r.score, comment: r.comment, checked_at: r.checked_at, checker_name: r.checker_name,
-        photos: photos.filter((p) => p.sub_id === r.id).map((p) => p.id) };
-    }),
+    subs: list.map((r) => ({ id: r.id, ref: r.ref, kind: r.kind, kind_label: KIND[r.kind] || '숙제', log_id: r.log_id, course_id: r.course_id, course_name: r.course_name, student_id: r.student_id, student_name: r.student_name, grade: r.grade, student_photo_v: r.student_photo_v,
+      log_date: r.log_date || r.word_date, items: [r.item_text || '숙제'], item_text: r.item_text, submitted_at: r.submitted_at, status: r.status, score: r.score, comment: r.comment, checked_at: r.checked_at, checker_name: r.checker_name,
+      photos: photos.filter((p) => p.sub_id === r.id).map((p) => p.id) })),
   };
 });
 
-// 채점: ○ 다 함 / △ 덜 함 / × 안 함 + 점수·한마디 → 숙제 검사 기록(hw_checks)에도 같이 들어가요
+// 채점: ○ 다 함 / △ 덜 함 / × 안 함 + 점수·한마디 → 숙제 검사 기록에도 그 건만 들어가요
 route('PUT', '/api/hw-subs/:id', async ({ env, db, user, body, params }) => {
-  const sub = await q.first(db, 'SELECT * FROM hw_subs WHERE id = ?', Number(params.id));
+  const sub = await q.first(db, 'SELECT * FROM hwi_subs WHERE id = ?', Number(params.id));
   if (!sub) fail(404, '낸 숙제를 찾을 수 없어요');
-  await mustSeeCourse(db, user, sub.course_id);
+  if (sub.course_id) await mustSeeCourse(db, user, sub.course_id); else await mustSeeStudent(db, user, sub.student_id);
   if (body.status === null || body.status === '') {
-    await q.run(db, 'UPDATE hw_subs SET status = NULL, score = NULL, comment = NULL, checked_by = NULL, checked_at = NULL WHERE id = ?', sub.id);
+    await q.run(db, 'UPDATE hwi_subs SET status = NULL, score = NULL, comment = NULL, checked_by = NULL, checked_at = NULL WHERE id = ?', sub.id);
     return { ok: true };
   }
   if (!HWS.includes(body.status)) fail(400, '○ / △ / × 중에서 골라 주세요');
   const score = clean(body.score); if (score && score.length > 20) fail(400, '점수는 짧게 적어 주세요 (예: 18/20, 90점, A)');
   const comment = clean(body.comment); if (comment && comment.length > 500) fail(400, '한마디는 500자까지예요');
-  await q.run(db, `UPDATE hw_subs SET status = ?, score = ?, comment = ?, checked_by = ?, checked_at = datetime('now'), seen_at = NULL WHERE id = ?`, body.status, score, comment, user.id, sub.id);
-  // 숙제 검사 기록에도 반영 (다음 수업 출결 화면의 숙제 칸이 미리 채워져요)
+  await q.run(db, `UPDATE hwi_subs SET status = ?, score = ?, comment = ?, checked_by = ?, checked_at = datetime('now') WHERE id = ?`, body.status, score, comment, user.id, sub.id);
   if (body.to_checks !== false) {
-    const l = await q.first(db, 'SELECT * FROM class_logs WHERE id = ?', sub.log_id);
-    let items = [];
-    const n = await q.first(db, 'SELECT hw_items FROM class_log_notes WHERE log_id = ? AND student_id = ?', sub.log_id, sub.student_id);
-    if (n && n.hw_items) { try { items = JSON.parse(n.hw_items).map((t, idx) => ({ text: indivText(t), idx })); } catch {} }
-    if (!items.length && l) items = hwItemsFor(l, sub.student_id);
-    if (l && items.length) {
-      const next = await q.first(db, `SELECT date FROM class_logs WHERE course_id = ? AND date > ? ORDER BY date LIMIT 1`, sub.course_id, l.date);
-      const date = next ? next.date : today() > l.date ? today() : addDays(l.date, 1);
-      await db.batch(items.map(({ text: t, idx: i }) => db.prepare(`INSERT INTO hw_checks (src_log_id, item_idx, item_text, course_id, student_id, check_date, status, checked_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-          ON CONFLICT (src_log_id, item_idx, student_id) DO UPDATE SET status = excluded.status, checked_by = excluded.checked_by, checked_at = datetime('now'),
-            done_at = CASE WHEN excluded.status = '○' THEN NULL ELSE hw_checks.done_at END, done_by = CASE WHEN excluded.status = '○' THEN NULL ELSE hw_checks.done_by END`)
-        .bind(l.id, i, t, sub.course_id, sub.student_id, date, body.status, user.id)));
-      await deriveHw(db, sub.course_id, date);
+    if (sub.kind === 'hw' && sub.log_id) {
+      const l = await q.first(db, 'SELECT * FROM class_logs WHERE id = ?', sub.log_id);
+      let items = [];
+      const n = await q.first(db, 'SELECT hw_items FROM class_log_notes WHERE log_id = ? AND student_id = ?', sub.log_id, sub.student_id);
+      if (n && n.hw_items) { try { items = JSON.parse(n.hw_items).map((t, idx) => ({ text: indivText(t), idx })); } catch {} }
+      if (!items.length && l) items = hwItemsFor(l, sub.student_id);
+      if (sub.item_idx >= 0) items = items.filter((x) => x.idx === sub.item_idx);
+      if (l && items.length) {
+        const next = await q.first(db, `SELECT date FROM class_logs WHERE course_id = ? AND date > ? ORDER BY date LIMIT 1`, sub.course_id, l.date);
+        const date = next ? next.date : today() > l.date ? today() : addDays(l.date, 1);
+        await db.batch(items.map(({ text: t, idx: i }) => db.prepare(`INSERT INTO hw_checks (src_log_id, item_idx, item_text, course_id, student_id, check_date, status, checked_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT (src_log_id, item_idx, student_id) DO UPDATE SET status = excluded.status, checked_by = excluded.checked_by, checked_at = datetime('now'),
+              done_at = CASE WHEN excluded.status = '○' THEN NULL ELSE hw_checks.done_at END, done_by = CASE WHEN excluded.status = '○' THEN NULL ELSE hw_checks.done_by END`)
+          .bind(l.id, i, t, sub.course_id, sub.student_id, date, body.status, user.id)));
+        await deriveHw(db, sub.course_id, date);
+      }
+    } else if (sub.kind === 'chk' && sub.check_id) {
+      // 밀린 숙제: 다 했으면 "늦게 해 옴"으로 빠져요
+      const c = await q.first(db, 'SELECT * FROM hw_checks WHERE id = ?', sub.check_id);
+      if (c) {
+        if (body.status === '○') await q.run(db, `UPDATE hw_checks SET done_at = datetime('now'), done_by = ?, done_memo = ? WHERE id = ?`, user.id, '사진으로 확인', c.id);
+        else await q.run(db, `UPDATE hw_checks SET done_at = NULL, done_by = NULL WHERE id = ? AND done_memo = '사진으로 확인'`, c.id);
+        await deriveHw(db, c.course_id, c.check_date);
+      }
+    } else if (sub.kind === 'word' && sub.word_test_id) {
+      await q.run(db, `UPDATE word_tests SET hw_status = ?, hw_at = datetime('now'), hw_by = ? WHERE id = ?`, body.status === '○' ? '○' : '×', user.id, sub.word_test_id);
     }
   }
-  const c = await q.first(db, 'SELECT name FROM courses WHERE id = ?', sub.course_id);
-  await notifySafe(env, db, await studentUserIds(db, [sub.student_id]), { title: `📸 숙제 채점 · ${HWP_MARK[body.status]}`, body: `${c ? c.name : ''}${score ? ` · ${score}` : ''}${comment ? ` · ${comment.slice(0, 80)}` : ''}`, url: '/study', dedupe: `hwpc|${sub.id}|${body.status}|${score || ''}` });
+  await notifySafe(env, db, await studentUserIds(db, [sub.student_id]), { title: `📸 숙제 채점 · ${HWP_MARK[body.status]}`, body: `${String(sub.item_text || '').slice(0, 60)}${score ? ` · ${score}` : ''}${comment ? ` · ${comment.slice(0, 60)}` : ''}`, url: '/study', dedupe: `hwpc|${sub.id}|${body.status}|${score || ''}|${Date.now() >> 16}` });
   return { ok: true };
 });
 

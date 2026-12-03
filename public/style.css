@@ -680,3 +680,14 @@ table.match select, table.match input[type=month], table.match input[type=text] 
 .csort .row { gap: 10px; flex-wrap: wrap; }
 .csort .seg button.on { background: var(--lime, #b6e05a); color: var(--ink, #223); font-weight: 700; }
 tr.cgrp td { background: #f3f8ea; border-top: 2px solid #d9ecb8; padding: 8px 10px; }
+.hwp-mini { flex-shrink: 0; align-self: center; padding: 5px 10px; font-size: 13px; margin-left: 6px; white-space: nowrap; }
+.s-item .hwp-box { margin-top: 6px; }
+/* 대시보드 숙제 사진 검사 */
+.hwp-dash { border: 2px solid #ffd8a8; }
+.hwpd-list { display: flex; flex-direction: column; gap: 8px; }
+.hwpd-item { display: flex; align-items: center; gap: 12px; padding: 8px; border: 1px solid var(--line); border-radius: 12px; background: #fffdf8; }
+.hwpd-ph { display: flex; gap: 4px; align-items: center; flex-shrink: 0; }
+.hwpd-ph img { width: 64px; height: 64px; object-fit: cover; border-radius: 8px; cursor: zoom-in; border: 1px solid var(--line); }
+.hwpd-txt { flex: 1; min-width: 0; }
+.hwpd-item .seg button { min-width: 38px; font-size: 16px; }
+@media (max-width: 640px) { .hwpd-item { flex-wrap: wrap; } .hwpd-item .seg { width: 100%; } .hwpd-item .seg button { flex: 1; } }

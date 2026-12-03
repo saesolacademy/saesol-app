@@ -628,6 +628,7 @@
         ${MG ? '' : `<a class="card stat ${s.risk_high ? 'warn' : ''}" href="#/risks" style="text-decoration:none"><div class="label">🚨 이탈 신호</div><div class="num">${s.risk_total}<small>명</small></div><div class="sub">높음 ${s.risk_high} · 상담 후속 ${s.consult_pending}건</div></a>`}
       </div>
       <div id="workCard"></div>
+      <div id="hwpDash"></div>
       <div id="scDash"></div>
       ${d.online_open ? `<div class="card mt mk-banner"><b>💻 LEDDI</b><span class="chip red">밀린 과제 ${d.online_open}건</span><span class="small muted">마감이 지났는데 체크 안 했거나 △·×인 과제</span><span class="space"></span><a class="btn sm" href="#/online">LEDDI 과제 →</a></div>` : ''}
       ${d.makeups && (d.makeups.today.length || d.makeups.todo) ? `<div class="card mt mk-banner"><b>🔁 보강</b>${d.makeups.today.map((m) => `<span class="chip ${m.status === '완료' ? 'green' : ''}">${h(m.start_time || '')} ${h(m.course_name || '반 없음')} · ${m.n}명${isOwner() && m.teacher_name ? ` · ${h(m.teacher_name)}` : ''}${m.status === '완료' ? ' ✓' : ''}</span>`).join('')}${d.makeups.todo ? `<span class="chip red">일지 안 쓴 보강 ${d.makeups.todo}건</span>` : ''}<span class="space"></span><a class="btn sm" href="#/makeup">보강 수업 →</a></div>` : ''}
@@ -654,6 +655,7 @@
     $$('[data-go]', el).forEach((tr) => (tr.onclick = () => (location.hash = tr.dataset.go)));
     { const pb = document.createElement('div'); pb.id = 'pushBanner'; const hero = $('.hero', el) || el.firstElementChild; hero.after(pb); renderPushBanner(pb); }
     renderWorkCard($('#workCard', el), d);
+    if (!isManager()) renderHwpDash($('#hwpDash', el));
     renderSchoolUpcoming($('#scDash', el));
     if (d.course_count) {
       wireCountCard($('#ccDash', el), d.course_count, (ids) => api('PUT', '/api/course-count/exclude', { ids }), () => router());
@@ -1423,8 +1425,10 @@
   async function renderWordClass(box, courseId, date, openRe) {
     const d = await api('GET', `/api/word/class?course_id=${courseId}&date=${date}`);
     const refresh = () => { renderWordClass(box, courseId, date); window.__wordRefreshRt && window.__wordRefreshRt().catch(() => {}); };
-    const st = { book: (d.last && d.last.book) || '', range: (d.last && d.last.range) || '', total: (d.last && d.last.total) || 20, kind: (d.last && d.last.kind) || '' };
-    const books = [...new Set([...(d.voca_books || []), ...d.units.map((u) => u.book).filter(Boolean), ...d.word_books.map((b) => b.name)])];
+    const lastOk = d.last && d.last.book && !/^\s*초등\s*\)/.test(d.last.book);
+    const st = { book: lastOk ? d.last.book : '', range: lastOk ? d.last.range || '' : '', total: (d.last && d.last.total) || 20, kind: (d.last && d.last.kind) || '' };
+    // 예전에 쓰던 "초등) …" 교재는 목록에 안 보여요
+    const books = [...new Set([...(d.voca_books || []), ...d.units.map((u) => u.book).filter(Boolean), ...d.word_books.map((b) => b.name)])].filter((b) => !/^\s*초등\s*\)/.test(b));
     const byStu = new Map();
     for (const t of d.tests) { if (!byStu.has(t.student_id)) byStu.set(t.student_id, []); byStu.get(t.student_id).push(t); }
     const pendingBy = new Map(d.pending.map((t) => [t.student_id, t]));
@@ -3143,7 +3147,7 @@
     const d = await api('GET', `/api/hw-subs?state=${state}${cid ? `&course_id=${cid}` : ''}`);
     const go = (o) => { const p = new URLSearchParams({ state, ...(cid ? { course: cid } : {}), ...o }); [...p.keys()].forEach((k) => !p.get(k) && p.delete(k)); location.hash = `#/hwphotos?${p}`; };
     el.innerHTML = `
-      <div class="page-head"><div><h1>📸 숙제 사진</h1><p>학생이 새솔 노트에서 찍어 올린 숙제 사진을 보고 채점해요. 채점하면 학생 앱에 결과가 가고, <b>숙제 검사 기록(○△×)</b>에도 같이 들어가요.</p></div></div>
+      <div class="page-head"><div><h1>📸 숙제 사진</h1><p>학생이 새솔 노트에서 <b>숙제 한 건마다</b> 찍어 올린 사진을 보고 채점해요. 채점하면 학생 앱에 결과가 가고, 그 건의 <b>숙제 검사 기록(○△×)</b>에도 들어가요. 밀린 숙제를 ○로 채점하면 "늦게 해 옴"으로 빠져요.</p></div></div>
       <div class="row">
         <div class="seg">${[['todo', `채점 전 ${d.todo}`], ['done', '채점함'], ['all', '전체']].map(([v, t]) => `<button type="button" data-st="${v}" class="${v === state ? 'on' : ''}">${t}</button>`).join('')}</div>
         <select id="hwpCourse" style="width:auto"><option value="">모든 반</option>${d.courses.map((c) => `<option value="${c.id}" ${String(c.id) === String(cid) ? 'selected' : ''}>${h(c.name)}</option>`).join('')}</select>
@@ -3151,7 +3155,7 @@
       </div>
       <div class="hwp-list mt">${d.subs.map((s) => `
         <div class="card hwp-card ${s.status ? 'done' : ''}" id="hwp-${s.id}">
-          <div class="row"><b>${h(s.student_name)}</b><span class="small muted">${h(s.grade || '')}</span><span class="chip">${h(s.course_name)}</span><span class="small muted">${prettyDate(s.log_date)} 숙제 · 낸 때 ${h(kstTs(s.submitted_at))}</span><span class="space"></span>
+          <div class="row"><b>${h(s.student_name)}</b><span class="small muted">${h(s.grade || '')}</span><span class="chip">${h(s.course_name)}</span><span class="chip ${s.kind === 'chk' ? 'red' : s.kind === 'word' ? 'blue' : ''}">${h(s.kind_label || '숙제')}</span><span class="small muted">${s.log_date ? prettyDate(s.log_date) : ''} · 낸 때 ${h(kstTs(s.submitted_at))}</span><span class="space"></span>
             ${s.status ? `<span class="chip ${s.status === '○' ? 'green' : s.status === '△' ? 'orange' : 'red'}">${HWP_LBL[s.status]}${s.score ? ` · ${h(s.score)}` : ''}</span>` : '<span class="chip orange">채점 전</span>'}</div>
           <ol class="small hwp-items">${s.items.map((t) => `<li>${h(t)}</li>`).join('')}</ol>
           <div class="hwp-photos">${s.photos.length ? s.photos.map((id) => `<img src="/api/hw-photos/${id}" data-big="${id}" loading="lazy" alt="숙제 사진">`).join('') : '<div class="muted small">사진이 지워졌어요</div>'}</div>
@@ -3317,6 +3321,31 @@
         <label class="field"><span>학교 메모 <span class="muted small">(맨 위에 보여요)</span></span><textarea name="memo">${h(s.memo || '')}</textarea></label>`,
       onSubmit: async (f) => { await api('PUT', `/api/schools/${s.code}`, f); toast('저장했어요'); router(); },
     });
+  }
+  // 대시보드: 올라온 숙제 사진 바로 검사하기
+  async function renderHwpDash(box) {
+    if (!box) return;
+    let d;
+    try { d = await api('GET', '/api/hw-subs?state=todo'); } catch { return; }
+    const list = d.subs.filter((x) => x.photos.length);
+    if (!list.length) { box.innerHTML = ''; return; }
+    const show = list.slice(0, 6);
+    box.innerHTML = `<div class="card mt hwp-dash"><div class="row"><h2 style="margin:0">📸 숙제 사진 검사 <span class="chip orange">${d.todo}건</span></h2><span class="small muted">학생이 새솔 노트로 낸 숙제예요 · 사진을 누르면 크게 보여요</span><span class="space"></span><a class="btn sm" href="#/hwphotos">전체 보기 · 점수·한마디 →</a></div>
+      <div class="hwpd-list mt-s">${show.map((s) => `<div class="hwpd-item" id="hwpd-${s.id}">
+        <div class="hwpd-ph">${s.photos.slice(0, 3).map((pid) => `<img src="/api/hw-photos/${pid}" data-hbig="${pid}" loading="lazy" alt="숙제 사진">`).join('')}${s.photos.length > 3 ? `<span class="chip">+${s.photos.length - 3}</span>` : ''}</div>
+        <div class="hwpd-txt"><b>${h(s.student_name)}</b> <span class="chip ${s.kind === 'chk' ? 'red' : s.kind === 'word' ? 'blue' : ''}">${h(s.kind_label || '숙제')}</span><div class="small">${h(s.item_text || '')}</div><div class="small muted">${h(s.course_name || '')}</div></div>
+        <div class="seg sm">${['○', '△', '×'].map((m) => `<button type="button" data-hq="${s.id}" data-m="${m}">${m}</button>`).join('')}</div>
+      </div>`).join('')}</div>
+      ${list.length > show.length ? `<div class="small muted mt-s">나머지 ${list.length - show.length}건은 <a href="#/hwphotos">숙제 사진</a>에서 볼 수 있어요</div>` : ''}</div>`;
+    $$('[data-hbig]', box).forEach((im) => (im.onclick = () => modal({ title: '숙제 사진', wide: true, body: `<img src="${im.src}" style="width:100%;height:auto;border-radius:10px">`, submitText: '닫기', onSubmit: () => {} })));
+    $$('[data-hq]', box).forEach((b) => (b.onclick = async () => {
+      $$(`[data-hq="${b.dataset.hq}"]`, box).forEach((x) => (x.disabled = true));
+      try {
+        await api('PUT', `/api/hw-subs/${b.dataset.hq}`, { status: b.dataset.m });
+        toast(`채점했어요 (${b.dataset.m}) · 학생 앱에 알렸어요`);
+        renderHwpDash(box);
+      } catch (e) { toast(e.message); $$(`[data-hq="${b.dataset.hq}"]`, box).forEach((x) => (x.disabled = false)); }
+    }));
   }
   async function renderSchoolUpcoming(box) {
     if (!box) return;

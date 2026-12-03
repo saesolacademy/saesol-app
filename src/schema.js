@@ -605,6 +605,25 @@ export const SCHEMA = [
     seen_at TEXT,
     UNIQUE (log_id, student_id)
   )`,
+  `CREATE TABLE IF NOT EXISTS hwi_subs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ref TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    course_id INTEGER,
+    student_id INTEGER NOT NULL,
+    log_id INTEGER,
+    item_idx INTEGER,
+    check_id INTEGER,
+    word_test_id INTEGER,
+    item_text TEXT,
+    submitted_at TEXT NOT NULL DEFAULT (datetime('now')),
+    status TEXT,
+    score TEXT,
+    comment TEXT,
+    checked_by INTEGER,
+    checked_at TEXT,
+    UNIQUE (ref, student_id)
+  )`,
   `CREATE TABLE IF NOT EXISTS hw_photos (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     sub_id INTEGER NOT NULL,
@@ -654,6 +673,8 @@ export const SCHEMA = [
   `CREATE INDEX IF NOT EXISTS idx_sev_date ON school_events (school_code, date)`,
   `CREATE INDEX IF NOT EXISTS idx_snote ON school_notes (school_code)`,
   `CREATE INDEX IF NOT EXISTS idx_hwsub_course ON hw_subs (course_id, status)`,
+  `CREATE INDEX IF NOT EXISTS idx_hwi_course ON hwi_subs (course_id, status)`,
+  `CREATE INDEX IF NOT EXISTS idx_hwi_student ON hwi_subs (student_id, submitted_at)`,
   `CREATE INDEX IF NOT EXISTS idx_hwphoto_sub ON hw_photos (sub_id)`,
   `CREATE INDEX IF NOT EXISTS idx_push_user ON push_subs (user_id)`,
 ];
@@ -753,6 +774,9 @@ const MIGRATIONS = [
   'ALTER TABLE word_tests ADD COLUMN kind TEXT',
   'ALTER TABLE courses ADD COLUMN track_extras TEXT',
   'ALTER TABLE word_tests ADD COLUMN tag TEXT',
+  // 숙제 사진을 건별로: 예전(숙제 전체) 기록을 새 표로 옮겨요 (번호 그대로라 사진도 그대로 이어져요)
+  `INSERT OR IGNORE INTO hwi_subs (id, ref, kind, course_id, student_id, log_id, item_idx, item_text, submitted_at, status, score, comment, checked_by, checked_at)
+    SELECT id, 'hw:' || log_id || ':all', 'hw', course_id, student_id, log_id, -1, '숙제 전체', submitted_at, status, score, comment, checked_by, checked_at FROM hw_subs`,
   'ALTER TABLE attendance ADD COLUMN auto_from INTEGER',
   'ALTER TABLE online_tasks ADD COLUMN riy_book_id INTEGER',
   'ALTER TABLE riy_books ADD COLUMN cover TEXT',
