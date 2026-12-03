@@ -749,7 +749,7 @@ export const TEACHER_VIEW_LABELS = {
   bookpay: '교재비 수납 내역',
 };
 
-const MIGRATIONS = [
+export const MIGRATIONS = [
   'ALTER TABLE risk_flags ADD COLUMN subjects TEXT',
   'ALTER TABLE users ADD COLUMN employ_type TEXT',
   'ALTER TABLE users ADD COLUMN show_count INTEGER NOT NULL DEFAULT 0',
@@ -774,6 +774,11 @@ const MIGRATIONS = [
   'ALTER TABLE word_tests ADD COLUMN kind TEXT',
   'ALTER TABLE courses ADD COLUMN track_extras TEXT',
   'ALTER TABLE word_tests ADD COLUMN tag TEXT',
+  // 초등 영단어는 만점이어야 통과: 예전에 90% 기준으로 '통과'가 된 초등 시험도 바로잡아요
+  `UPDATE word_tests SET pass_score = total, passed = CASE WHEN score >= total THEN 1 ELSE 0 END
+    WHERE (passed != CASE WHEN score >= total THEN 1 ELSE 0 END OR pass_score != total)
+      AND (student_id IN (SELECT id FROM students WHERE TRIM(IFNULL(grade, '')) LIKE '초%' OR TRIM(IFNULL(grade, '')) LIKE '유%')
+        OR course_id IN (SELECT id FROM courses WHERE name LIKE '%초등%' OR name GLOB '초[0-9]*' OR name GLOB '* 초[0-9]*' OR name GLOB '*초 [0-9]*'))`,
   // 숙제 사진을 건별로: 예전(숙제 전체) 기록을 새 표로 옮겨요 (번호 그대로라 사진도 그대로 이어져요)
   `INSERT OR IGNORE INTO hwi_subs (id, ref, kind, course_id, student_id, log_id, item_idx, item_text, submitted_at, status, score, comment, checked_by, checked_at)
     SELECT id, 'hw:' || log_id || ':all', 'hw', course_id, student_id, log_id, -1, '숙제 전체', submitted_at, status, score, comment, checked_by, checked_at FROM hw_subs`,

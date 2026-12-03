@@ -1027,13 +1027,14 @@
       return `<div class="lesson-card hw-row" data-hwarea="${h(area)}">
         <div class="row"><b>${h(area)}</b>${t.books.length ? `<select data-hwbook style="width:auto;flex:1;max-width:320px"><option value="">교재 고르기</option>${t.books.map((bk) => `<option ${it.book === bk ? 'selected' : ''}>${h(bk)}</option>`).join('')}</select>` : `<input type="text" data-hwbooktxt value="${h(it.book || '')}" placeholder="교재 이름" style="flex:1;max-width:320px">`}</div>
         ${t.units ? `<div class="small muted mt-s">UNIT</div><div class="chips unit-chips">${Array.from({ length: t.units }, (_, i) => i + 1).map((n) => `<button type="button" class="pick unit ${it.unit === n ? 'on' : ''}" data-hwunit="${n}">${n}</button>`).join('')}</div>` : ''}
-        ${isVoca(area) ? `<div class="hw-vbtns mt-s"><div class="chips">${VOCA_HW[0].map((k) => `<button type="button" class="pick" data-vhw="${h(k)}">${h(k)}</button>`).join('')}</div><div class="chips mt-s">${VOCA_HW[1].map((k) => `<button type="button" class="pick" data-vhw="${h(k)}">${h(k)}</button>`).join('')}</div></div>` : ''}
+        ${isVoca(area) ? `<div class="hw-vbtns mt-s"><div class="chips">${VOCA_HW[0].map((k) => `<button type="button" class="pick" data-vhw="${h(k)}">${h(k)}</button>`).join('')}</div><div class="small muted mt-s">틀린단어 10번 쓰기는 단어시험 채점하면 틀린 학생에게만 자동으로 나가요</div></div>` : ''}
         <div class="hw-mlines">${(it.memos && it.memos.length ? it.memos : [it.memo || '']).map((m) => hwMLineHtml(m, isVoca(area))).join('')}</div>
         <button type="button" class="btn sm mt-s" data-hwmadd>＋ 숙제 줄 추가</button></div>`;
     };
     // 교재 숙제 한 줄 = 숙제 한 건 (SB·WB 따로 검사해요)
     // Voca 숙제 버튼 (두 줄): 암기 방법 / 틀린 단어 쓰기
-    const VOCA_HW = [['한글 뜻 암기', '스펠링 암기', '혼합 암기'], ['틀린단어 10번쓰기(한글뜻+스펠링)']];
+    // 틀린단어 10번 쓰기는 단어시험 채점하면 틀린 학생에게만 자동으로 나가요 (버튼 없음)
+    const VOCA_HW = [['한글 뜻 암기', '스펠링 암기', '혼합 암기']];
     const hwMLineHtml = (memo = '', voca = false) => `<div class="row hw-mline mt-s">${voca ? '' : `<div class="seg sm">${['SB', 'WB'].map((k) => `<button type="button" data-hwtag="${k}" class="${memo.startsWith(`[${k}]`) ? 'on' : ''}">${k}</button>`).join('')}</div>`}<input type="text" data-hwmemo value="${h(memo)}" placeholder="${voca ? '위 버튼을 누르거나 직접 적어요' : '예: [SB] 49~50쪽 풀기'}" style="flex:1"><button type="button" class="btn sm danger" data-hwmdel>✕</button></div>`;
     const wireMLine = (ln) => {
       const inp = $('[data-hwmemo]', ln);
