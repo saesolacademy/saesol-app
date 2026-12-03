@@ -548,6 +548,49 @@ export const SCHEMA = [
     read_at TEXT,
     UNIQUE (user_id, dedupe)
   )`,
+  `CREATE TABLE IF NOT EXISTS schools (
+    code TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    short TEXT,
+    level TEXT,
+    address TEXT,
+    phone TEXT,
+    homepage TEXT,
+    aliases TEXT,
+    alimi TEXT,
+    memo TEXT,
+    seq INTEGER NOT NULL DEFAULT 0,
+    active INTEGER NOT NULL DEFAULT 1
+  )`,
+  `CREATE TABLE IF NOT EXISTS school_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    school_code TEXT NOT NULL,
+    date TEXT NOT NULL,
+    name TEXT NOT NULL,
+    kind TEXT,
+    grades TEXT,
+    holiday INTEGER NOT NULL DEFAULT 0,
+    source TEXT NOT NULL DEFAULT 'neis'
+  )`,
+  `CREATE TABLE IF NOT EXISTS school_sync (
+    school_code TEXT NOT NULL,
+    win_from TEXT NOT NULL,
+    win_to TEXT NOT NULL,
+    fetched_at TEXT,
+    PRIMARY KEY (school_code, win_from)
+  )`,
+  `CREATE TABLE IF NOT EXISTS school_notes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    school_code TEXT NOT NULL,
+    year TEXT,
+    term TEXT,
+    grade TEXT,
+    subject TEXT,
+    content TEXT NOT NULL,
+    source TEXT,
+    created_by INTEGER,
+    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+  )`,
   `CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY,
     value TEXT
@@ -585,6 +628,8 @@ export const SCHEMA = [
   `CREATE INDEX IF NOT EXISTS idx_cchg_new ON course_changes (new_date)`,
   `CREATE INDEX IF NOT EXISTS idx_staff_att ON staff_attendance (date)`,
   `CREATE INDEX IF NOT EXISTS idx_noti_user ON notifications (user_id, id)`,
+  `CREATE INDEX IF NOT EXISTS idx_sev_date ON school_events (school_code, date)`,
+  `CREATE INDEX IF NOT EXISTS idx_snote ON school_notes (school_code)`,
   `CREATE INDEX IF NOT EXISTS idx_push_user ON push_subs (user_id)`,
 ];
 

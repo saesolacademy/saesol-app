@@ -31,7 +31,7 @@ self.addEventListener('push', (e) => {
 // 알림을 누르면 앱을 열어 그 화면으로 가요
 self.addEventListener('notificationclick', (e) => {
   e.notification.close();
-  const url = new URL((e.notification.data && e.notification.data.url) || '/', self.location.origin).href;
+  const url = new URL((e.notification.data && e.notification.data.url) || '/app', self.location.origin).href;
   e.waitUntil((async () => {
     const wins = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
     const same = wins.find((w) => new URL(w.url).pathname === new URL(url).pathname);

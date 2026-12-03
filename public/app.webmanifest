@@ -1,9 +1,9 @@
 {
-  "id": "/",
+  "id": "/app",
   "name": "새솔 ALL IN ONE",
   "short_name": "새솔 ALL IN ONE",
-  "start_url": "/",
-  "scope": "/",
+  "start_url": "/app",
+  "scope": "/app",
   "display": "standalone",
   "background_color": "#f7f9f2",
   "theme_color": "#8dc63f",
