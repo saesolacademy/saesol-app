@@ -625,7 +625,7 @@
         ${s.count_hidden ? '' : `<div class="card stat"><div class="label">🎒 재원생</div><div class="num">${s.students}<small>명</small></div><div class="sub">이번 달 신규 ${s.new_this_month}명</div></div>`}
         <a class="card stat" href="#/attendance" style="text-decoration:none"><div class="label">📅 오늘 수업</div><div class="num">${s.today_courses.length}<small>개</small></div><div class="sub">출결 완료 ${checked} · 남음 ${s.today_courses.length - checked}</div></a>
         <a class="card stat ${s.today_alerts.length ? 'warn' : ''}" href="#/attendance" style="text-decoration:none"><div class="label">🔔 오늘 출결 알림</div><div class="num">${s.today_alerts.reduce((a, b) => a + b.n, 0)}<small>건</small></div><div class="sub">${h(alertTxt)}</div></a>
-        ${MG ? '' : `<a class="card stat ${s.risk_high ? 'warn' : ''}" href="#/risks" style="text-decoration:none"><div class="label">🚨 이탈 신호</div><div class="num">${s.risk_total}<small>명</small></div><div class="sub">높음 ${s.risk_high} · 상담 후속 ${s.consult_pending}건</div></a>`}
+        ${MG ? '' : `<a class="card stat ${s.risk_high ? 'warn' : ''}" href="#/risks" style="text-decoration:none"><div class="label">🚨 이탈 신호</div><div class="num">${s.risk_total}<small>명</small></div><div class="sub">높음 ${s.risk_high} · 상담 후속 ${s.consult_pending}건${s.consult_due ? ` <b style="color:#d33">(오늘까지 ${s.consult_due}건)</b>` : ''}</div></a>`}
       </div>
       <div id="workCard"></div>
       <div id="hwpDash"></div>
@@ -2123,6 +2123,17 @@
   }
 
   // ───────── 상담 정리 ─────────
+  // 통화 원문(접어 두기) · 확인 날짜 표시
+  function transcriptBox(k) {
+    if (k.transcript) return `<details class="small" style="margin-top:6px"><summary style="cursor:pointer">📞 통화 원문 보기</summary><div style="white-space:pre-wrap;margin-top:6px;padding:8px;background:#f7f7f7;border-radius:8px;max-height:320px;overflow:auto">${h(k.transcript)}</div></details>`;
+    if (k.has_transcript) return '<div class="small muted" style="margin-top:4px">📞 통화 원문 있음 (원장님만 볼 수 있어요)</div>';
+    return '';
+  }
+  function followDate(k) {
+    if (!k.follow_up_date) return '';
+    const late = !k.follow_up_done && k.follow_up_date <= todayStr();
+    return ` <span class="chip ${late ? 'red' : ''}" style="margin-left:4px">${late ? '⏰ ' : ''}${prettyDate(k.follow_up_date)}까지</span>`;
+  }
   async function consultModal(preset = {}) {
     const opts = await studentOptions(preset.student_id);
     const kinds = ['학부모 상담', '학생 상담', '전화 상담', '등록 상담', '기타'];
@@ -2139,8 +2150,40 @@
           </div>
         </div>
         <label class="field"><span>과목</span><select name="subject">${editing ? '' : '<option value="">내 담당 과목 (자동)</option>'}${['공통', ...SUBJECTS].map((x) => `<option ${preset.subject === x ? 'selected' : ''}>${x}</option>`).join('')}</select></label>
-        <label class="field"><span>상담 내용</span><textarea name="content" required style="min-height:130px" placeholder="누구와, 어떤 이야기를 나눴는지 적어 주세요">${h(preset.content || '')}</textarea></label>
-        <label class="field"><span>해야 할 일 (후속 조치, 선택)</span><input type="text" name="follow_up" value="${h(preset.follow_up || '')}" placeholder="예: 다음 주 보충 수업 일정 잡기"></label>`,
+        <div class="card" style="background:#f3fbe9;border:1px solid #cfe9b0;padding:12px;margin:4px 0 12px">
+          <label class="field" style="margin:0"><span>📞 통화 녹취 붙여넣기 (선택)</span><textarea name="transcript" style="min-height:110px" placeholder="통화 녹음을 텍스트로 바꾼 내용을 그대로 붙여넣어 주세요. 원문은 원장님과 쓴 선생님만 볼 수 있어요.">${h(preset.transcript || '')}</textarea></label>
+          <div class="row" style="margin-top:8px"><button type="button" class="btn" id="aiSum">✨ AI로 정리하기</button><span class="small muted" id="aiMsg">붙여넣고 누르면 아래 상담 내용·해야 할 일이 자동으로 채워져요</span></div>
+        </div>
+        <label class="field"><span>상담 내용</span><textarea name="content" required style="min-height:160px" placeholder="누구와, 어떤 이야기를 나눴는지 적어 주세요">${h(preset.content || '')}</textarea></label>
+        <div class="grid g2">
+          <label class="field"><span>해야 할 일 (후속 조치, 선택)</span><input type="text" name="follow_up" value="${h(preset.follow_up || '')}" placeholder="예: 다음 주 보충 수업 일정 잡기"></label>
+          <label class="field"><span>언제 확인할까요? (선택)</span><input type="date" name="follow_up_date" value="${h(preset.follow_up_date || '')}"></label>
+        </div>`,
+      onOpen: (form) => {
+        const btn = $('#aiSum', form);
+        const msg = $('#aiMsg', form);
+        btn.onclick = async () => {
+          const transcript = form.transcript.value.trim();
+          if (!transcript) { msg.textContent = '먼저 통화 녹취를 붙여넣어 주세요'; return; }
+          if (form.content.value.trim() && !confirm('지금 적힌 상담 내용을 AI 정리 결과로 바꿀까요?')) return;
+          btn.disabled = true;
+          msg.textContent = '정리하는 중이에요… (10~30초)';
+          try {
+            const sid = form.student_id.value || preset.student_id || '';
+            const r = await api('POST', '/api/consultations/ai', { transcript, student_id: sid });
+            form.content.value = r.content || '';
+            if (r.follow_up) form.follow_up.value = r.follow_up;
+            if (r.follow_up_date) form.follow_up_date.value = r.follow_up_date;
+            if (r.kind) form.kind.value = r.kind;
+            if (r.subject && [...form.subject.options].some((o) => o.value === r.subject)) form.subject.value = r.subject;
+            msg.textContent = '✅ 정리했어요. 내용을 확인하고 고칠 곳은 고친 뒤 저장해 주세요';
+          } catch (e) {
+            msg.textContent = '⚠️ ' + e.message;
+          } finally {
+            btn.disabled = false;
+          }
+        };
+      },
       onSubmit: async (d) => {
         if (editing) await api('PATCH', `/api/consultations/${preset.id}`, d);
         else await api('POST', '/api/consultations', d);
@@ -2168,8 +2211,9 @@
             <div class="row"><a class="title" href="#/students/${k.student_id}">${h(k.student_name)}</a><span class="small muted">${h(k.school || '')} ${h(k.grade || '')}</span>
               <span class="chip green">${h(k.subject || '공통')}</span><span class="chip">${h(k.kind)}</span><span class="small muted row" style="gap:6px">${prettyDate(k.date)} ${withAvatar(k.teacher_id, k.teacher_photo_v, k.teacher_name, 18)}</span><span class="space"></span>
               ${isOwner() || k.teacher_id === state.me.id ? `<button class="btn sm" data-edit="${k.id}">고치기</button><button class="btn sm danger" data-del="${k.id}">삭제</button>` : ''}</div>
-            <div class="content">${h(k.content)}</div>
-            ${k.follow_up ? `<div class="follow ${k.follow_up_done ? 'done' : ''} row"><span>📌 ${h(k.follow_up)}</span><span class="space"></span>
+            <div class="content" style="white-space:pre-wrap">${h(k.content)}</div>
+            ${transcriptBox(k)}
+            ${k.follow_up ? `<div class="follow ${k.follow_up_done ? 'done' : ''} row"><span>📌 ${h(k.follow_up)}${followDate(k)}</span><span class="space"></span>
               ${isOwner() || k.teacher_id === state.me.id ? `<button class="btn sm" data-done="${k.id}" data-v="${k.follow_up_done ? 0 : 1}">${k.follow_up_done ? '다시 열기' : '완료'}</button>` : ''}</div>` : ''}
           </div>`).join('') : '<div class="empty">상담 기록이 없어요</div>'}</div>
       </div>`;
@@ -3736,7 +3780,7 @@
     const tl = [];
     for (const k of d.consultations) tl.push({ type: '상담', date: k.date, subject: k.subject || '공통', html: `
       <div class="row"><span class="chip">${h(k.kind)}</span>${withAvatar(k.teacher_id, k.teacher_photo_v, k.teacher_name, 20)}</div>
-      <div class="content">${h(k.content)}</div>${k.follow_up ? `<div class="follow ${k.follow_up_done ? 'done' : ''}">📌 ${h(k.follow_up)}</div>` : ''}` });
+      <div class="content" style="white-space:pre-wrap">${h(k.content)}</div>${transcriptBox(k)}${k.follow_up ? `<div class="follow ${k.follow_up_done ? 'done' : ''}">📌 ${h(k.follow_up)}${followDate(k)}</div>` : ''}` });
     for (const l of d.logs) tl.push({ type: '수업 일지', date: l.date, subject: l.subject, html: `
       <div class="row"><b>${h(l.course_name)}</b>${l.att_status ? statusChip(l.att_status) : ''}${withAvatar(l.teacher_id, l.teacher_photo_v, l.teacher_name, 20)}</div>
       ${l.books ? `<div class="small">📘 ${h(l.books)}</div>` : ''}${l.content ? `<div class="content">📖 ${h(l.content)}</div>` : ''}${(() => { try { const e = JSON.parse(l.extras || '{}'); const k = Object.keys(e); return k.length ? `<div class="chips" style="margin-top:4px">${k.map((x) => `<span class="chip">${h(x)}: ${h(e[x])}</span>`).join('')}</div>` : ''; } catch { return ''; } })()}${l.homework ? `<div class="content small">✏️ 숙제: ${h(l.homework)}</div>` : ''}${l.hw || l.achieve ? `<div class="row" style="margin-top:4px">${l.hw ? `<span class="chip ${l.hw === '×' ? 'red' : l.hw === '△' ? 'orange' : 'green'}">숙제 ${h(l.hw)}</span>` : ''}${l.achieve ? `<span class="chip blue">성취도 ${h(l.achieve)}</span>` : ''}</div>` : ''}${l.note ? `<div class="follow">🗒️ ${h(l.note)}</div>` : ''}` });
@@ -3824,7 +3868,7 @@
     const conHtml = d.consultations.length ? d.consultations.map((k) => `
         <div class="todo-item"><div style="min-width:96px" class="small"><b>${prettyDate(k.date)}</b></div><div style="flex:1">
           <div class="row" style="gap:6px"><span class="chip">${h(k.kind)}</span>${k.subject ? `<span class="chip">${h(k.subject)}</span>` : ''}${withAvatar(k.teacher_id, k.teacher_photo_v, k.teacher_name, 20)}</div>
-          <div style="white-space:pre-wrap;margin-top:4px">${h(k.content)}</div>${k.follow_up ? `<div class="follow ${k.follow_up_done ? 'done' : ''}">📌 ${h(k.follow_up)}</div>` : ''}</div></div>`).join('')
+          <div style="white-space:pre-wrap;margin-top:4px">${h(k.content)}</div>${transcriptBox(k)}${k.follow_up ? `<div class="follow ${k.follow_up_done ? 'done' : ''}">📌 ${h(k.follow_up)}${followDate(k)}</div>` : ''}</div></div>`).join('')
       : '<div class="empty">상담 기록이 없어요. 위의 [💬 상담 기록]으로 남겨 주세요.</div>';
 
     const olList = d.online || [];

@@ -555,6 +555,7 @@ route('GET', '/api/students/:id', async ({ db, user, params }) => {
     return { student, view, month, ...out, limited: true };
   }
 
+  out.consultations = (out.consultations || []).map((k) => hideTranscript(user, k));
   return { student, view, month, ...out };
 });
 
@@ -4572,6 +4573,14 @@ route('PATCH', '/api/risks/:id', async ({ db, user, body, params }) => {
 
 const CONSULT_KINDS = ['학부모 상담', '학생 상담', '전화 상담', '등록 상담', '기타'];
 
+// 통화 녹취 원문은 원장님과 직접 쓴 선생님만 볼 수 있어요 (가정사 등 민감한 이야기가 섞이기 쉬워서)
+function hideTranscript(user, k) {
+  if (!k || !k.transcript) return k;
+  if (user.role === 'owner' || k.teacher_id === user.id) return { ...k, has_transcript: 1 };
+  return { ...k, transcript: null, has_transcript: 1 };
+}
+const cleanTranscript = (v) => { const t = clean(v); return t ? t.slice(0, 60000) : null; };
+
 route('GET', '/api/consultations', async ({ db, user, query }) => {
   const sc = studentScope(user, 'k.student_id');
   const where = [sc.sql];
@@ -4588,7 +4597,7 @@ route('GET', '/api/consultations', async ({ db, user, query }) => {
      ORDER BY k.date DESC, k.id DESC LIMIT 200`,
     ...params
   );
-  return { consultations, kinds: CONSULT_KINDS, subjects: ['공통', ...SUBJECTS] };
+  return { consultations: consultations.map((k) => hideTranscript(user, k)), kinds: CONSULT_KINDS, subjects: ['공통', ...SUBJECTS] };
 });
 
 route('POST', '/api/consultations', async ({ db, user, body }) => {
@@ -4602,8 +4611,79 @@ route('POST', '/api/consultations', async ({ db, user, body }) => {
     const c = await q.first(db, 'SELECT c.subject FROM enrollments e JOIN courses c ON c.id = e.course_id WHERE e.student_id = ? AND c.teacher_id = ? ORDER BY c.active DESC LIMIT 1', sid, user.id);
     subject = c ? c.subject : '공통';
   }
-  const r = await q.run(db, 'INSERT INTO consultations (student_id, teacher_id, subject, date, kind, content, follow_up) VALUES (?, ?, ?, ?, ?, ?, ?)', sid, user.id, subject, date, kind, need(body.content, '상담 내용'), clean(body.follow_up));
+  const r = await q.run(db, 'INSERT INTO consultations (student_id, teacher_id, subject, date, kind, content, follow_up, follow_up_date, transcript) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)', sid, user.id, subject, date, kind, need(body.content, '상담 내용'), clean(body.follow_up), isDate(body.follow_up_date) ? body.follow_up_date : null, cleanTranscript(body.transcript));
   return { ok: true, id: r.meta.last_row_id };
+});
+
+// ── 통화 녹취를 AI(Claude)가 상담 기록으로 정리 ──
+// Cloudflare 이 앱 설정 → 변수에 ANTHROPIC_API_KEY 를 "비밀(Secret)"로 넣어야 작동해요.
+const CONSULT_AI_MODEL = 'claude-sonnet-5-5';
+
+route('POST', '/api/consultations/ai', async ({ db, user, env, body }) => {
+  if (!env.ANTHROPIC_API_KEY) fail(503, 'AI 정리를 쓰려면 Cloudflare 설정에 ANTHROPIC_API_KEY 를 먼저 넣어 주세요');
+  const transcript = cleanTranscript(body.transcript);
+  if (!transcript || transcript.length < 20) fail(400, '통화 녹취 텍스트를 붙여넣어 주세요');
+  let student = '';
+  if (body.student_id) {
+    const sid = Number(body.student_id);
+    await mustSeeStudent(db, user, sid);
+    const st = await q.first(db, 'SELECT name, school, grade FROM students WHERE id = ?', sid);
+    if (st) student = `${st.name} (${st.school || ''} ${st.grade || ''})`.trim();
+  }
+  const settings = await getSettings(db);
+  const now = today();
+  const system = `당신은 ${settings.academy_name || '학원'}의 상담 기록 도우미예요. 학부모(또는 학생)와 학원 선생님의 통화를 음성 인식으로 받아 적은 텍스트가 주어져요.
+받아 적기 오류(잘못 들린 단어, 화자 구분 없음)가 있을 수 있으니 문맥으로 이해하되, 통화에 없는 내용은 절대 지어내지 마세요.
+학원 상담 기록부에 남길 수 있게 존댓말 없이 간결한 기록체(~함, ~하기로 함)로 써 주세요.
+오늘 날짜는 ${now}예요. "다음 주", "월말" 같은 말은 오늘 기준으로 실제 날짜(YYYY-MM-DD)로 바꿔 주세요.`;
+  const tool = {
+    name: 'save_consultation',
+    description: '통화 내용을 상담 기록 항목으로 정리해 저장해요',
+    input_schema: {
+      type: 'object',
+      properties: {
+        kind: { type: 'string', enum: CONSULT_KINDS, description: '상담 종류. 학부모와의 전화면 보통 "전화 상담"' },
+        subject: { type: 'string', enum: ['공통', ...SUBJECTS], description: '주로 이야기한 과목. 여러 과목이거나 과목과 무관하면 "공통"' },
+        summary: { type: 'string', description: '상담 요약 2~4줄' },
+        parent_requests: { type: 'string', description: '학부모님 요청·걱정 (줄마다 "- "로 시작). 없으면 빈 문자열' },
+        actions: { type: 'string', description: '학원이 하기로 약속한 조치 (줄마다 "- "로 시작). 없으면 빈 문자열' },
+        follow_up: { type: 'string', description: '선생님이 다음에 해야 할 가장 중요한 일 한 줄. 없으면 빈 문자열' },
+        follow_up_date: { type: 'string', description: '그 일을 확인할 날짜 YYYY-MM-DD. 통화에 단서가 없으면 빈 문자열' },
+      },
+      required: ['kind', 'subject', 'summary', 'parent_requests', 'actions', 'follow_up', 'follow_up_date'],
+    },
+  };
+  const res = await fetch('https://api.anthropic.com/v1/messages', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-api-key': env.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01' },
+    body: JSON.stringify({
+      model: env.ANTHROPIC_MODEL || CONSULT_AI_MODEL,
+      max_tokens: 2000,
+      system,
+      tools: [tool],
+      tool_choice: { type: 'tool', name: 'save_consultation' },
+      messages: [{ role: 'user', content: `${student ? `학생: ${student}\n` : ''}통화 녹취:\n<transcript>\n${transcript}\n</transcript>` }],
+    }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const msg = (data.error && data.error.message) || res.status;
+    if (res.status === 401) fail(502, 'AI 키(ANTHROPIC_API_KEY)가 맞지 않아요. 키를 다시 확인해 주세요');
+    if (/credit|balance/i.test(String(msg))) fail(502, 'AI 사용 충전금이 부족해요. Claude Console에서 충전해 주세요');
+    fail(502, 'AI 정리 중 오류가 났어요: ' + msg);
+  }
+  const out = ((data.content || []).find((c) => c.type === 'tool_use') || {}).input;
+  if (!out) fail(502, 'AI가 정리 결과를 돌려주지 않았어요. 다시 눌러 주세요');
+  const parts = [`■ 상담 요약\n${(out.summary || '').trim()}`];
+  if ((out.parent_requests || '').trim()) parts.push(`■ 학부모님 요청·걱정\n${out.parent_requests.trim()}`);
+  if ((out.actions || '').trim()) parts.push(`■ 학원 조치·약속\n${out.actions.trim()}`);
+  return {
+    content: parts.join('\n\n'),
+    follow_up: (out.follow_up || '').trim(),
+    follow_up_date: isDate(out.follow_up_date) ? out.follow_up_date : '',
+    kind: CONSULT_KINDS.includes(out.kind) ? out.kind : '전화 상담',
+    subject: out.subject,
+  };
 });
 
 async function mustOwnConsult(db, user, id) {
@@ -4622,8 +4702,10 @@ route('PATCH', '/api/consultations/:id', async ({ db, user, body, params }) => {
     content: 'content' in body ? need(body.content, '상담 내용') : k.content,
     follow_up: 'follow_up' in body ? clean(body.follow_up) : k.follow_up,
     follow_up_done: 'follow_up_done' in body ? (body.follow_up_done ? 1 : 0) : k.follow_up_done,
+    follow_up_date: 'follow_up_date' in body ? (isDate(body.follow_up_date) ? body.follow_up_date : null) : k.follow_up_date,
+    transcript: 'transcript' in body ? cleanTranscript(body.transcript) : k.transcript,
   };
-  await q.run(db, 'UPDATE consultations SET date = ?, kind = ?, subject = ?, content = ?, follow_up = ?, follow_up_done = ? WHERE id = ?', v.date, v.kind, v.subject, v.content, v.follow_up, v.follow_up_done, k.id);
+  await q.run(db, 'UPDATE consultations SET date = ?, kind = ?, subject = ?, content = ?, follow_up = ?, follow_up_done = ?, follow_up_date = ?, transcript = ? WHERE id = ?', v.date, v.kind, v.subject, v.content, v.follow_up, v.follow_up_done, v.follow_up_date, v.transcript, k.id);
   return { ok: true };
 });
 
@@ -4679,6 +4761,7 @@ route('GET', '/api/dashboard', async ({ db, user }) => {
   const sc3 = studentScope(user, 'k.student_id');
   const consultMonth = await q.first(db, `SELECT COUNT(*) AS n FROM consultations k WHERE substr(k.date, 1, 7) = ? AND ${sc3.sql}`, now.slice(0, 7), ...sc3.params);
   const consultPending = await q.first(db, `SELECT COUNT(*) AS n FROM consultations k WHERE k.follow_up IS NOT NULL AND k.follow_up != '' AND k.follow_up_done = 0 AND ${sc3.sql}`, ...sc3.params);
+  const consultDue = await q.first(db, `SELECT COUNT(*) AS n FROM consultations k WHERE k.follow_up IS NOT NULL AND k.follow_up != '' AND k.follow_up_done = 0 AND k.follow_up_date IS NOT NULL AND k.follow_up_date <= ? AND ${sc3.sql}`, now, ...sc3.params);
 
   const risks = await computeRisks(db, user);
   const rset = remindSettings(settings);
@@ -4703,6 +4786,7 @@ route('GET', '/api/dashboard', async ({ db, user }) => {
       today_alerts: alerts,
       consult_month: consultMonth.n,
       consult_pending: consultPending.n,
+      consult_due: consultDue.n,
       risk_high: risks.filter((r) => r.level === '높음').length,
       risk_total: risks.length,
     },

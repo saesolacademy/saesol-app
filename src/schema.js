@@ -808,6 +808,9 @@ export const MIGRATIONS = [
   'ALTER TABLE class_logs ADD COLUMN extras TEXT',
   'ALTER TABLE enrollments ADD COLUMN fee INTEGER',
   'ALTER TABLE consultations ADD COLUMN subject TEXT',
+  // 전화 상담 녹취 원문 + 다음 확인 날짜
+  'ALTER TABLE consultations ADD COLUMN transcript TEXT',
+  'ALTER TABLE consultations ADD COLUMN follow_up_date TEXT',
 ];
 
 let initialized = false;
