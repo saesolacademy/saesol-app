@@ -691,3 +691,24 @@ tr.cgrp td { background: #f3f8ea; border-top: 2px solid #d9ecb8; padding: 8px 10
 .hwpd-txt { flex: 1; min-width: 0; }
 .hwpd-item .seg button { min-width: 38px; font-size: 16px; }
 @media (max-width: 640px) { .hwpd-item { flex-wrap: wrap; } .hwpd-item .seg { width: 100%; } .hwpd-item .seg button { flex: 1; } }
+/* 교재 종료 */
+.bk-status button.on { background: var(--lime, #b6e05a); color: var(--ink, #223); font-weight: 700; }
+.end-box { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; display: flex; flex-direction: column; gap: 4px; }
+.end-cond.ok { color: #3b6b10; } .end-cond.no { color: #b23b1e; }
+#endWhy button.on { background: #ffd8d0; color: #8a2b14; font-weight: 700; }
+.bookcard.off { opacity: .8; }
+/* ✏️ 전자펜 채점 */
+.pen-bar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 8px; }
+.pen-dot { display: inline-block; width: 16px; height: 16px; border-radius: 50%; vertical-align: middle; }
+.pen-bar .seg button.on { background: #eef6e0; box-shadow: inset 0 0 0 2px var(--lime, #8dc63f); font-weight: 700; }
+#penStamp button { font-size: 18px; min-width: 38px; }
+.pen-wrap { position: relative; background: #f3f3f3; border-radius: 10px; overflow: hidden; max-height: 70vh; overflow-y: auto; }
+#penCv { width: 100%; height: auto; display: block; touch-action: none; cursor: crosshair; }
+.pen-loading { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: #888; }
+.pen-fb { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+#penMark button.on { background: var(--lime, #b6e05a); font-weight: 700; }
+.hwp-pw { position: relative; display: inline-block; }
+.pen-badge { position: absolute; top: 6px; left: 6px; background: #e02424; color: #fff; font-size: 11px; font-weight: 700; padding: 2px 6px; border-radius: 8px; }
+
+.hwp-btns { display: flex; flex-direction: column; gap: 4px; flex-shrink: 0; margin-left: 6px; }
+.hwp-btns .hwp-mini { margin-left: 0; }

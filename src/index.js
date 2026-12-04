@@ -2486,7 +2486,7 @@ route('GET', '/api/student/home', async ({ env, db, user }) => {
   // 📸 숙제 사진 (건마다): 낸 것 + 최근 채점 결과
   const mySubs = await q.all(db, `SELECT s.*, c.name AS course_name FROM hwi_subs s LEFT JOIN courses c ON c.id = s.course_id WHERE s.student_id = ? AND s.submitted_at >= datetime('now', '-30 days') ORDER BY s.submitted_at DESC`, sid);
   const myPhotos = await hwpPhotos(db, mySubs.map((x) => x.id));
-  const subOf = (x) => ({ id: x.id, ref: x.ref, item_text: x.item_text, status: x.status, score: x.score, comment: x.comment, checked_at: x.checked_at, course_name: x.course_name, photos: myPhotos.filter((p) => p.sub_id === x.id).map((p) => p.id) });
+  const subOf = (x) => ({ id: x.id, ref: x.ref, item_text: x.item_text, status: x.status, score: x.score, comment: x.comment, checked_at: x.checked_at, course_name: x.course_name, photos: myPhotos.filter((p) => p.sub_id === x.id).map((p) => p.id), marked: myPhotos.filter((p) => p.sub_id === x.id && p.marked_at).map((p) => p.id) });
   const subByRef = new Map(mySubs.map((x) => [x.ref, x]));
   const shown = new Set();
   const subFor = (ref) => { shown.add(ref); const m = subByRef.get(ref); return m && !m.status ? subOf(m) : null; };
@@ -3121,21 +3121,24 @@ route('GET', '/api/catalog', async ({ db, query }) => {
   if (query.subject) where.push('bk.subject = ?'), params.push(query.subject);
   if (query.supplier) where.push('bk.supplier = ?'), params.push(query.supplier);
   if (query.q) where.push('bk.name LIKE ?'), params.push(`%${query.q}%`);
-  if (query.active !== 'all') where.push('bk.active = 1');
+  // 사용 / 종료 나눠 보기
+  if (query.status === 'off') where.push('bk.active = 0');
+  else if (query.active !== 'all') where.push('bk.active = 1');
   const books = await q.all(
     db,
-    `SELECT bk.id, bk.level, bk.subject, bk.supplier, bk.name, bk.list_price, bk.sale_price, bk.image_v, bk.memo, bk.active, ${BOOK_STOCK_SQL},
+    `SELECT bk.id, bk.level, bk.subject, bk.supplier, bk.name, bk.list_price, bk.sale_price, bk.image_v, bk.memo, bk.active, bk.end_reason, bk.ended_at, ${BOOK_STOCK_SQL},
       (SELECT MAX(date) FROM book_stock st WHERE st.book_id = bk.id) AS last_in
      FROM books bk ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
      ORDER BY bk.active DESC, CASE bk.level WHEN '유아' THEN 0 WHEN '초등' THEN 1 WHEN '중등' THEN 2 ELSE 3 END, bk.subject, bk.name`,
     ...params
   );
   for (const b of books) b.stock = b.stock_in - b.delivered;
-  return { books, levels: BOOK_LEVELS, subjects: SUBJECTS, suppliers: suppliersOf(await getSettings(db)) };
+  const cnt = await q.first(db, 'SELECT SUM(active = 1) AS on_n, SUM(active = 0) AS off_n FROM books');
+  return { books, on_n: cnt.on_n || 0, off_n: cnt.off_n || 0, end_reasons: BOOK_END_REASONS, levels: BOOK_LEVELS, subjects: SUBJECTS, suppliers: suppliersOf(await getSettings(db)) };
 });
 
 route('GET', '/api/catalog/:id', async ({ db, user, params }) => {
-  const book = await q.first(db, `SELECT bk.id, bk.level, bk.subject, bk.supplier, bk.name, bk.list_price, bk.sale_price, bk.image_v, bk.memo, bk.active, ${BOOK_STOCK_SQL} FROM books bk WHERE bk.id = ?`, Number(params.id));
+  const book = await q.first(db, `SELECT bk.id, bk.level, bk.subject, bk.supplier, bk.name, bk.list_price, bk.sale_price, bk.image_v, bk.memo, bk.active, bk.end_reason, bk.ended_at, ${BOOK_STOCK_SQL} FROM books bk WHERE bk.id = ?`, Number(params.id));
   if (!book) fail(404, '교재를 찾을 수 없어요');
   book.stock = book.stock_in - book.delivered;
   const stock = await q.all(db, `SELECT st.*, u.name AS created_by_name FROM book_stock st LEFT JOIN users u ON u.id = st.created_by WHERE st.book_id = ? ORDER BY st.date DESC, st.id DESC`, book.id);
@@ -3159,7 +3162,6 @@ function bookValues(body, base = {}) {
   if ('list_price' in body) v.list_price = body.list_price === '' || body.list_price == null ? null : money(body.list_price);
   if ('sale_price' in body) v.sale_price = body.sale_price === '' || body.sale_price == null ? null : money(body.sale_price);
   if ('memo' in body) v.memo = clean(body.memo);
-  if ('active' in body) v.active = body.active ? 1 : 0;
   if (!v.name) fail(400, '교재명을 입력해 주세요');
   return v;
 }
@@ -3170,7 +3172,7 @@ route('POST', '/api/catalog', async ({ db, user, body }) => {
   const id = r.meta.last_row_id;
   // 처음 입고 수량을 같이 적었으면 입고도 기록
   const qty = Math.trunc(Number(body.first_qty) || 0);
-  if (qty) await q.run(db, 'INSERT INTO book_stock (book_id, date, qty, supplier, created_by) VALUES (?, ?, ?, ?, ?)', id, isDate(body.first_date) ? body.first_date : today(), qty, v.supplier, user.id);
+  if (qty) await q.run(db, 'INSERT INTO book_stock (book_id, date, qty, supplier, created_by) VALUES (?, ?, ?, ?, ?)', id, isDate(body.first_date) ? body.first_date : today(), qty, v.supplier ?? null, user.id);
   return { ok: true, id };
 }, OM);
 route('PATCH', '/api/catalog/:id', async ({ db, body, params }) => {
@@ -3180,6 +3182,60 @@ route('PATCH', '/api/catalog/:id', async ({ db, body, params }) => {
   await q.run(db, `UPDATE books SET ${BOOK_FIELDS.map((f) => `${f} = ?`).join(', ')} WHERE id = ?`, ...BOOK_FIELDS.map((f) => v[f] ?? null), cur.id);
   return { ok: true };
 }, OM);
+// ── 교재 종료: ① 입고 0 · 배부 0 (한 번도 안 쓴 교재) 또는 ② 재고 0 · 배부된 교재가 모두 완납
+const BOOK_END_REASONS = ['사용안함', '교재리뉴얼'];
+// 학생마다 교재비 낸 돈을 오래된 배부부터 채워서, 배부 한 건마다 남은 돈을 구해요 (청구서와 같은 방식)
+async function deliveryUnpaid(db, studentIds) {
+  const out = new Map();
+  if (!studentIds.length) return out;
+  const ph = studentIds.map(() => '?').join(',');
+  const dels = await q.all(db, `SELECT id, student_id, IFNULL(price, 0) * qty AS amount FROM book_deliveries WHERE student_id IN (${ph}) ORDER BY student_id, date, id`, ...studentIds);
+  const paid = new Map((await q.all(db, `SELECT student_id, IFNULL(SUM(amount), 0) AS n FROM payments WHERE kind = '교재비' AND student_id IN (${ph}) GROUP BY student_id`, ...studentIds)).map((r) => [r.student_id, r.n]));
+  const left = new Map(paid);
+  for (const d of dels) {
+    const have = left.get(d.student_id) || 0;
+    const use = Math.min(have, d.amount);
+    left.set(d.student_id, have - use);
+    out.set(d.id, d.amount - use);
+  }
+  return out;
+}
+async function bookEndCheck(db, bookId) {
+  const b = await q.first(db, `SELECT bk.id, bk.name, bk.active, ${BOOK_STOCK_SQL} FROM books bk WHERE bk.id = ?`, Number(bookId));
+  if (!b) fail(404, '교재를 찾을 수 없어요');
+  const stock = b.stock_in - b.delivered;
+  const dels = await q.all(db, `SELECT d.id, d.student_id, d.qty, IFNULL(d.price, 0) * d.qty AS amount, s.name AS student_name FROM book_deliveries d LEFT JOIN students s ON s.id = d.student_id WHERE d.book_id = ?`, b.id);
+  const unpaidMap = await deliveryUnpaid(db, [...new Set(dels.map((d) => d.student_id))]);
+  const byStu = new Map();
+  for (const d of dels) { const u = unpaidMap.get(d.id) || 0; if (u <= 0) continue; const x = byStu.get(d.student_id) || { student_name: d.student_name, unpaid: 0 }; x.unpaid += u; byStu.set(d.student_id, x); }
+  const unpaid = [...byStu.values()];
+  const neverUsed = b.stock_in === 0 && b.delivered === 0;
+  const allPaid = stock <= 0 && unpaid.length === 0;
+  const can = neverUsed || allPaid;
+  const why = can ? '' : stock > 0 ? `재고가 ${stock}권 남아 있어요` : `아직 교재비를 다 내지 않은 학생이 ${unpaid.length}명 있어요`;
+  return { stock_in: b.stock_in, delivered: b.delivered, stock, unpaid, unpaid_amount: unpaid.reduce((a, x) => a + x.unpaid, 0), never_used: neverUsed, all_paid: allPaid, can, why };
+}
+route('GET', '/api/catalog/:id/end-check', async ({ db, params }) => bookEndCheck(db, params.id), OM);
+route('POST', '/api/catalog/:id/end', async ({ db, body, params }) => {
+  if (!BOOK_END_REASONS.includes(body.reason)) fail(400, '종료 이유를 골라 주세요 (사용안함 / 교재리뉴얼)');
+  const c = await bookEndCheck(db, params.id);
+  if (!c.can) fail(400, `아직 종료할 수 없어요 · ${c.why}`);
+  await q.run(db, `UPDATE books SET active = 0, end_reason = ?, ended_at = datetime('now') WHERE id = ?`, body.reason, Number(params.id));
+  return { ok: true };
+}, OM);
+route('POST', '/api/catalog/:id/reopen', async ({ db, params }) => {
+  await q.run(db, `UPDATE books SET active = 1, end_reason = NULL, ended_at = NULL WHERE id = ?`, Number(params.id));
+  return { ok: true };
+}, OM);
+// 완전 삭제: 종료된 교재 중 입고·배부 기록이 하나도 없는 것만
+route('DELETE', '/api/catalog/:id', async ({ db, params }) => {
+  const b = await q.first(db, `SELECT bk.id, bk.active, ${BOOK_STOCK_SQL}, (SELECT COUNT(*) FROM book_stock st WHERE st.book_id = bk.id) AS st_n, (SELECT COUNT(*) FROM book_deliveries d WHERE d.book_id = bk.id) AS d_n FROM books bk WHERE bk.id = ?`, Number(params.id));
+  if (!b) fail(404, '교재를 찾을 수 없어요');
+  if (b.active) fail(400, '먼저 교재를 종료해 주세요');
+  if (b.st_n || b.d_n) fail(400, '입고·배부 기록이 있는 교재는 지울 수 없어요 (종료된 교재로 남겨 둬요)');
+  await q.run(db, 'DELETE FROM books WHERE id = ?', b.id);
+  return { ok: true };
+}, OWNER);
 route('PUT', '/api/catalog/:id/image', async ({ db, body, params }) => {
   const data = String(body.data || '');
   if (!/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(data)) fail(400, '사진 파일(jpg, png)만 올릴 수 있어요');
@@ -4768,7 +4824,7 @@ async function hwRefInfo(db, sid, ref) {
   const st = await q.first(db, 'SELECT grade FROM students WHERE id = ?', sid);
   return { ref, kind: 'word', course_id: w.course_id, course_name: w.course_name, word_test_id: w.id, item_text: wordHwText(w, await getSettings(db), isElemGrade(st && st.grade) || isElemCourseName(w.course_name)), date: w.date };
 }
-const hwpPhotos = (db, subIds) => (subIds.length ? q.all(db, `SELECT id, sub_id, created_at FROM hw_photos WHERE deleted_at IS NULL AND sub_id IN (${subIds.map(() => '?').join(',')}) ORDER BY id`, ...subIds) : Promise.resolve([]));
+const hwpPhotos = (db, subIds) => (subIds.length ? q.all(db, `SELECT id, sub_id, created_at, marked_at FROM hw_photos WHERE deleted_at IS NULL AND sub_id IN (${subIds.map(() => '?').join(',')}) ORDER BY id`, ...subIds) : Promise.resolve([]));
 
 route('POST', '/api/student/hw-photos', async ({ env, db, user, request, query }) => {
   if (!env.REC) fail(503, '사진 저장소가 아직 준비되지 않았어요. 선생님께 말씀해 주세요');
@@ -4807,9 +4863,14 @@ route('DELETE', '/api/student/hw-photos/:id', async ({ env, db, user, params }) 
   return { ok: true };
 }, { roles: ['student'] });
 
-async function hwpImage(env, p) {
+async function hwpImage(env, p, orig = false) {
   if (!p || p.deleted_at) fail(404, '사진이 없어요 (60일이 지나 지워졌을 수 있어요)');
   if (!env.REC) fail(503, '사진 저장소가 아직 준비되지 않았어요');
+  // 선생님이 전자펜으로 채점한 사진이 있으면 그걸 보여 줘요 (orig=1 이면 원본)
+  if (p.marked_key && !orig) {
+    const mk = await env.REC.get(p.marked_key);
+    if (mk) return new Response(mk.body, { headers: { 'content-type': 'image/jpeg', 'cache-control': 'private, no-cache' } });
+  }
   const obj = await env.REC.get(p.r2_key);
   if (!obj) fail(404, '사진이 없어요');
   return new Response(obj.body, { headers: { 'content-type': p.mime || 'image/jpeg', 'cache-control': 'private, max-age=86400' } });
@@ -4818,10 +4879,30 @@ route('GET', '/api/student/hw-photos/:id', async ({ env, db, user, params }) => 
   const p = await q.first(db, `SELECT p.* FROM hw_photos p JOIN hwi_subs s ON s.id = p.sub_id WHERE p.id = ? AND s.student_id = ?`, Number(params.id), user.student_id);
   return hwpImage(env, p);
 }, { roles: ['student'] });
-route('GET', '/api/hw-photos/:id', async ({ env, db, user, params }) => {
+route('GET', '/api/hw-photos/:id', async ({ env, db, user, params, query }) => {
   const p = await q.first(db, `SELECT p.*, s.course_id, s.student_id FROM hw_photos p JOIN hwi_subs s ON s.id = p.sub_id WHERE p.id = ?`, Number(params.id));
   if (p) { if (p.course_id) await mustSeeCourse(db, user, p.course_id); else await mustSeeStudent(db, user, p.student_id); }
-  return hwpImage(env, p);
+  return hwpImage(env, p, query.orig === '1');
+});
+// ✏️ 전자펜 채점: 사진 위에 그린 그림을 저장해요 (원본은 그대로 두고 채점본을 따로)
+route('PUT', '/api/hw-photos/:id/marked', async ({ env, db, user, params, body }) => {
+  const p = await q.first(db, `SELECT p.*, s.course_id, s.student_id FROM hw_photos p JOIN hwi_subs s ON s.id = p.sub_id WHERE p.id = ? AND p.deleted_at IS NULL`, Number(params.id));
+  if (!p) fail(404, '사진을 찾을 수 없어요');
+  if (p.course_id) await mustSeeCourse(db, user, p.course_id); else await mustSeeStudent(db, user, p.student_id);
+  if (!env.REC) fail(503, '사진 저장소가 아직 준비되지 않았어요');
+  if (body.clear) {
+    if (p.marked_key) await env.REC.delete(p.marked_key);
+    await q.run(db, 'UPDATE hw_photos SET marked_key = NULL, marked_at = NULL, marked_by = NULL WHERE id = ?', p.id);
+    return { ok: true };
+  }
+  const m = String(body.data || '').match(/^data:image\/jpeg;base64,([A-Za-z0-9+/=]+)$/);
+  if (!m) fail(400, '채점 그림을 읽지 못했어요');
+  const bin = Uint8Array.from(atob(m[1]), (c) => c.charCodeAt(0));
+  if (bin.byteLength > HWP_MAX) fail(400, '그림이 너무 커요');
+  const key = p.r2_key.replace(/\.[a-z]+$/, '') + '-marked.jpg';
+  await env.REC.put(key, bin, { httpMetadata: { contentType: 'image/jpeg' } });
+  await q.run(db, `UPDATE hw_photos SET marked_key = ?, marked_at = datetime('now'), marked_by = ? WHERE id = ?`, key, user.id, p.id);
+  return { ok: true };
 });
 
 // 선생님: 낸 숙제 사진 목록 (채점 전 먼저) · 한 줄 = 숙제 한 건
@@ -4845,7 +4926,7 @@ route('GET', '/api/hw-subs', async ({ db, user, query }) => {
     today: today(), todo: todo.n, courses, keep_days: HWP_KEEP_DAYS,
     subs: list.map((r) => ({ id: r.id, ref: r.ref, kind: r.kind, kind_label: KIND[r.kind] || '숙제', log_id: r.log_id, course_id: r.course_id, course_name: r.course_name, student_id: r.student_id, student_name: r.student_name, grade: r.grade, student_photo_v: r.student_photo_v,
       log_date: r.log_date || r.word_date, items: [r.item_text || '숙제'], item_text: r.item_text, submitted_at: r.submitted_at, status: r.status, score: r.score, comment: r.comment, checked_at: r.checked_at, checker_name: r.checker_name,
-      photos: photos.filter((p) => p.sub_id === r.id).map((p) => p.id) })),
+      photos: photos.filter((p) => p.sub_id === r.id).map((p) => p.id), marked: photos.filter((p) => p.sub_id === r.id && p.marked_at).map((p) => p.id) })),
   };
 });
 
@@ -4899,9 +4980,9 @@ async function runHwPhotoCleanup(env) {
   if (!env.REC) return { deleted: 0 };
   const db = env.DB;
   await ensureSchema(db);
-  const old = await q.all(db, `SELECT id, r2_key FROM hw_photos WHERE deleted_at IS NULL AND created_at < datetime('now', ?) LIMIT 200`, `-${HWP_KEEP_DAYS} days`);
+  const old = await q.all(db, `SELECT id, r2_key, marked_key FROM hw_photos WHERE deleted_at IS NULL AND created_at < datetime('now', ?) LIMIT 200`, `-${HWP_KEEP_DAYS} days`);
   if (!old.length) return { deleted: 0 };
-  await env.REC.delete(old.map((o) => o.r2_key));
+  await env.REC.delete(old.flatMap((o) => [o.r2_key, o.marked_key].filter(Boolean)));
   await db.batch(old.map((o) => db.prepare(`UPDATE hw_photos SET deleted_at = datetime('now') WHERE id = ?`).bind(o.id)));
   return { deleted: old.length };
 }

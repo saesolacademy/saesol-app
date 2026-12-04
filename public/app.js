@@ -3139,6 +3139,78 @@
     };
   }
   // ───────── 선생님 시간표 (원장 전용) ─────────
+  // ✏️ 전자펜 채점: 사진 위에 펜으로 동그라미·체크를 그리고 저장해요 (원본은 그대로 남아요)
+  function penMarkModal(photoId, sub, onDone) {
+    const COLORS = [['#e02424', '빨강'], ['#1d4ed8', '파랑'], ['#15803d', '초록'], ['#111827', '검정']];
+    const SIZES = [[3, '가늘게'], [6, '보통'], [12, '굵게']];
+    const st = { color: COLORS[0][0], size: 6, stamp: '', strokes: [], fromOrig: false };
+    modal({
+      title: `✏️ 펜으로 채점${sub ? ` · ${sub.student_name}` : ''}`, wide: true, submitText: sub ? '저장하고 피드백 보내기' : '채점 그림 저장',
+      body: `<div class="pen-bar">
+          <div class="seg sm" id="penColor">${COLORS.map(([c, n]) => `<button type="button" data-c="${c}" title="${n}" class="${c === st.color ? 'on' : ''}"><span class="pen-dot" style="background:${c}"></span></button>`).join('')}</div>
+          <div class="seg sm" id="penSize">${SIZES.map(([z, n]) => `<button type="button" data-z="${z}" class="${z === st.size ? 'on' : ''}">${n}</button>`).join('')}</div>
+          <div class="seg sm" id="penStamp">${['○', '✓', '✗', '★'].map((k) => `<button type="button" data-k="${k}" title="누른 자리에 찍어요">${k}</button>`).join('')}</div>
+          <button type="button" class="btn sm" id="penUndo">↶ 되돌리기</button><button type="button" class="btn sm" id="penClear">🧽 다 지우기</button>
+          <button type="button" class="btn sm" id="penOrig" title="전에 그린 채점을 지우고 원본에서 다시 시작">원본에서 다시</button>
+        </div>
+        <div class="pen-wrap"><canvas id="penCv"></canvas><div class="pen-loading">사진 불러오는 중…</div></div>
+        <div class="small muted">펜·손가락으로 그려요 · 펜을 쓰면 손바닥 닿는 건 무시해요 · 도장을 고르고 누르면 그 자리에 찍혀요</div>
+        ${sub ? `<div class="pen-fb mt-s"><div class="seg" id="penMark">${['○', '△', '×'].map((m) => `<button type="button" data-m="${m}" class="${sub.status === m ? 'on' : ''}">${{ '○': '○ 다 함', '△': '△ 덜 함', '×': '× 안 함' }[m]}</button>`).join('')}</div>
+          <input type="text" id="penScore" placeholder="점수 (예: 8/10)" value="${h(sub.score || '')}" style="width:120px"><input type="text" id="penCmt" placeholder="학생에게 한마디 (예: 3번 다시 풀어 보자!)" value="${h(sub.comment || '')}" style="flex:1;min-width:180px"></div>` : ''}`,
+      onOpen: (f) => {
+        const cv = $('#penCv', f), ctx = cv.getContext('2d');
+        let img = null, penSeen = false, cur = null;
+        const load = (orig) => new Promise((res) => {
+          const im = new Image();
+          im.onload = () => { img = im; const k = Math.min(1, 1600 / Math.max(im.naturalWidth, im.naturalHeight)); cv.width = Math.round(im.naturalWidth * k); cv.height = Math.round(im.naturalHeight * k); const ld = $('.pen-loading', f); if (ld) ld.style.display = 'none'; redraw(); res(); };
+          im.onerror = () => { $('.pen-loading', f).textContent = '사진을 불러오지 못했어요'; res(); };
+          im.src = `/api/hw-photos/${photoId}?${orig ? 'orig=1&' : ''}t=${Date.now()}`;
+        });
+        const scale = () => cv.width / cv.getBoundingClientRect().width;
+        const drawStroke = (s2) => {
+          if (s2.stamp) { ctx.fillStyle = s2.color; ctx.font = `bold ${Math.round(cv.width / 9)}px sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(s2.stamp, s2.pts[0][0], s2.pts[0][1]); return; }
+          ctx.strokeStyle = s2.color; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+          for (let i = 1; i < s2.pts.length; i++) { const [x0, y0, p0] = s2.pts[i - 1], [x1, y1, p1] = s2.pts[i]; ctx.lineWidth = s2.size * (cv.width / 800) * (0.5 + ((p0 + p1) / 2)); ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke(); }
+          if (s2.pts.length === 1) { const [x, y] = s2.pts[0]; ctx.fillStyle = s2.color; ctx.beginPath(); ctx.arc(x, y, s2.size * (cv.width / 800) / 2, 0, Math.PI * 2); ctx.fill(); }
+        };
+        const redraw = () => { if (!img) return; ctx.drawImage(img, 0, 0, cv.width, cv.height); st.strokes.forEach(drawStroke); };
+        const pt = (e) => { const r = cv.getBoundingClientRect(), k = scale(); return [(e.clientX - r.left) * k, (e.clientY - r.top) * k, e.pressure && e.pointerType === 'pen' ? e.pressure : 0.5]; };
+        cv.addEventListener('pointerdown', (e) => {
+          if (e.pointerType === 'pen') penSeen = true;
+          if (penSeen && e.pointerType === 'touch') return; // 펜을 쓰면 손바닥은 무시
+          e.preventDefault();
+          if (st.stamp) { st.strokes.push({ stamp: st.stamp, color: st.color, pts: [pt(e)] }); redraw(); return; }
+          cur = { color: st.color, size: st.size, pts: [pt(e)] }; st.strokes.push(cur); cv.setPointerCapture(e.pointerId); redraw();
+        });
+        cv.addEventListener('pointermove', (e) => { if (!cur) return; if (penSeen && e.pointerType === 'touch') return; e.preventDefault(); const evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [e]; for (const ev of evs) cur.pts.push(pt(ev)); const n = cur.pts.length; drawStroke({ ...cur, pts: cur.pts.slice(Math.max(0, n - evs.length - 1)) }); });
+        const end = () => { cur = null; };
+        cv.addEventListener('pointerup', end); cv.addEventListener('pointercancel', end); cv.addEventListener('pointerleave', end);
+        const segPick = (id, key, fn) => $$(`#${id} button`, f).forEach((b) => (b.onclick = () => { const was = b.classList.contains('on'); $$(`#${id} button`, f).forEach((x) => x.classList.remove('on')); if (!(id === 'penStamp' && was)) b.classList.add('on'); fn(b, was); }));
+        segPick('penColor', 'c', (b) => (st.color = b.dataset.c));
+        segPick('penSize', 'z', (b) => { st.size = Number(b.dataset.z); st.stamp = ''; $$('#penStamp button', f).forEach((x) => x.classList.remove('on')); });
+        segPick('penStamp', 'k', (b, was) => (st.stamp = was ? '' : b.dataset.k));
+        if ($('#penMark', f)) segPick('penMark', 'm', () => {});
+        $('#penUndo', f).onclick = () => { st.strokes.pop(); redraw(); };
+        $('#penClear', f).onclick = () => { if (st.strokes.length && !confirm('지금 그린 걸 모두 지울까요?')) return; st.strokes = []; redraw(); };
+        $('#penOrig', f).onclick = async () => { if (!confirm('전에 저장한 채점 그림을 빼고 원본 사진에서 다시 그릴까요?')) return; st.fromOrig = true; st.strokes = []; await load(true); };
+        st.canvas = cv;
+        load(false);
+      },
+      onSubmit: async () => {
+        const cv = st.canvas;
+        if (st.strokes.length || st.fromOrig) {
+          if (st.fromOrig && !st.strokes.length) await api('PUT', `/api/hw-photos/${photoId}/marked`, { clear: true });
+          else await api('PUT', `/api/hw-photos/${photoId}/marked`, { data: cv.toDataURL('image/jpeg', 0.85) });
+        }
+        if (sub) {
+          const on = $('#penMark button.on');
+          if (on) await api('PUT', `/api/hw-subs/${sub.id}`, { status: on.dataset.m, score: $('#penScore').value, comment: $('#penCmt').value });
+          toast(on ? '채점했어요 · 학생 앱에 그림과 피드백이 가요' : '채점 그림을 저장했어요 · ○△×를 고르면 학생에게 알림이 가요');
+        } else toast('채점 그림을 저장했어요');
+        onDone && onDone();
+      },
+    });
+  }
   // ───────── 📸 숙제 사진 채점 ─────────
   const kstTs = (t) => (t ? new Date(String(t).replace(' ', 'T') + 'Z').toLocaleString('ko-KR', { timeZone: 'Asia/Seoul', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '');
   const HWP_LBL = { '○': '○ 다 함', '△': '△ 덜 함', '×': '× 안 함' };
@@ -3159,7 +3231,7 @@
           <div class="row"><b>${h(s.student_name)}</b><span class="small muted">${h(s.grade || '')}</span><span class="chip">${h(s.course_name)}</span><span class="chip ${s.kind === 'chk' ? 'red' : s.kind === 'word' ? 'blue' : ''}">${h(s.kind_label || '숙제')}</span><span class="small muted">${s.log_date ? prettyDate(s.log_date) : ''} · 낸 때 ${h(kstTs(s.submitted_at))}</span><span class="space"></span>
             ${s.status ? `<span class="chip ${s.status === '○' ? 'green' : s.status === '△' ? 'orange' : 'red'}">${HWP_LBL[s.status]}${s.score ? ` · ${h(s.score)}` : ''}</span>` : '<span class="chip orange">채점 전</span>'}</div>
           <ol class="small hwp-items">${s.items.map((t) => `<li>${h(t)}</li>`).join('')}</ol>
-          <div class="hwp-photos">${s.photos.length ? s.photos.map((id) => `<img src="/api/hw-photos/${id}" data-big="${id}" loading="lazy" alt="숙제 사진">`).join('') : '<div class="muted small">사진이 지워졌어요</div>'}</div>
+          <div class="hwp-photos">${s.photos.length ? s.photos.map((id) => `<span class="hwp-pw">${(s.marked || []).includes(id) ? '<span class="pen-badge">✏️ 채점함</span>' : ''}<img src="/api/hw-photos/${id}?t=${Date.now()}" data-big="${id}" loading="lazy" alt="숙제 사진" title="눌러서 펜으로 채점"></span>`).join('') : '<div class="muted small">사진이 지워졌어요</div>'}</div>
           <div class="hwp-grade">
             <div class="seg" data-mark>${['○', '△', '×'].map((m) => `<button type="button" data-m="${m}" class="${s.status === m ? 'on' : ''}">${HWP_LBL[m]}</button>`).join('')}</div>
             <input type="text" data-score placeholder="점수 (예: 18/20)" value="${h(s.score || '')}" style="width:130px">
@@ -3171,7 +3243,7 @@
     $$('[data-st]', el).forEach((b) => (b.onclick = () => go({ state: b.dataset.st })));
     $('#hwpCourse', el).onchange = (e) => go({ course: e.target.value });
     $$('[data-mark]', el).forEach((seg) => $$('button', seg).forEach((b) => (b.onclick = () => { $$('button', seg).forEach((x) => x.classList.remove('on')); b.classList.add('on'); })));
-    $$('[data-big]', el).forEach((im) => (im.onclick = () => modal({ title: '숙제 사진', wide: true, body: `<img src="${im.src}" style="width:100%;height:auto;border-radius:10px">`, submitText: '닫기', onSubmit: () => {} })));
+    $$('[data-big]', el).forEach((im) => (im.onclick = () => { const sb = d.subs.find((x) => x.photos.includes(Number(im.dataset.big))); penMarkModal(Number(im.dataset.big), sb, () => router()); }));
     $$('[data-save]', el).forEach((b) => (b.onclick = async () => {
       const card = $(`#hwp-${b.dataset.save}`, el);
       const on = $('[data-mark] button.on', card);
@@ -3331,14 +3403,14 @@
     const list = d.subs.filter((x) => x.photos.length);
     if (!list.length) { box.innerHTML = ''; return; }
     const show = list.slice(0, 6);
-    box.innerHTML = `<div class="card mt hwp-dash"><div class="row"><h2 style="margin:0">📸 숙제 사진 검사 <span class="chip orange">${d.todo}건</span></h2><span class="small muted">학생이 새솔 노트로 낸 숙제예요 · 사진을 누르면 크게 보여요</span><span class="space"></span><a class="btn sm" href="#/hwphotos">전체 보기 · 점수·한마디 →</a></div>
+    box.innerHTML = `<div class="card mt hwp-dash"><div class="row"><h2 style="margin:0">📸 숙제 사진 검사 <span class="chip orange">${d.todo}건</span></h2><span class="small muted">학생이 새솔 노트로 낸 숙제예요 · 사진을 누르면 ✏️ 펜으로 채점해요</span><span class="space"></span><a class="btn sm" href="#/hwphotos">전체 보기 · 점수·한마디 →</a></div>
       <div class="hwpd-list mt-s">${show.map((s) => `<div class="hwpd-item" id="hwpd-${s.id}">
-        <div class="hwpd-ph">${s.photos.slice(0, 3).map((pid) => `<img src="/api/hw-photos/${pid}" data-hbig="${pid}" loading="lazy" alt="숙제 사진">`).join('')}${s.photos.length > 3 ? `<span class="chip">+${s.photos.length - 3}</span>` : ''}</div>
+        <div class="hwpd-ph">${s.photos.slice(0, 3).map((pid) => `<img src="/api/hw-photos/${pid}?t=${Date.now()}" data-hbig="${pid}" loading="lazy" alt="숙제 사진" title="눌러서 펜으로 채점">`).join('')}${s.photos.length > 3 ? `<span class="chip">+${s.photos.length - 3}</span>` : ''}</div>
         <div class="hwpd-txt"><b>${h(s.student_name)}</b> <span class="chip ${s.kind === 'chk' ? 'red' : s.kind === 'word' ? 'blue' : ''}">${h(s.kind_label || '숙제')}</span><div class="small">${h(s.item_text || '')}</div><div class="small muted">${h(s.course_name || '')}</div></div>
         <div class="seg sm">${['○', '△', '×'].map((m) => `<button type="button" data-hq="${s.id}" data-m="${m}">${m}</button>`).join('')}</div>
       </div>`).join('')}</div>
       ${list.length > show.length ? `<div class="small muted mt-s">나머지 ${list.length - show.length}건은 <a href="#/hwphotos">숙제 사진</a>에서 볼 수 있어요</div>` : ''}</div>`;
-    $$('[data-hbig]', box).forEach((im) => (im.onclick = () => modal({ title: '숙제 사진', wide: true, body: `<img src="${im.src}" style="width:100%;height:auto;border-radius:10px">`, submitText: '닫기', onSubmit: () => {} })));
+    $$('[data-hbig]', box).forEach((im) => (im.onclick = () => { const sb = list.find((x) => x.photos.includes(Number(im.dataset.hbig))); penMarkModal(Number(im.dataset.hbig), sb, () => renderHwpDash(box)); }));
     $$('[data-hq]', box).forEach((b) => (b.onclick = async () => {
       $$(`[data-hq="${b.dataset.hq}"]`, box).forEach((x) => (x.disabled = true));
       try {
@@ -4415,26 +4487,28 @@
   async function pageBooks(el, parts, query) {
     if (parts[0]) return pageBook(el, Number(parts[0]));
     const manage = canEditStudents();
-    const qs = new URLSearchParams(Object.entries({ level: query.level, subject: query.subject, supplier: query.supplier, q: query.q, active: query.all ? 'all' : '' }).filter(([, v]) => v)).toString();
+    const OFF = query.status === 'off';
+    const qs = new URLSearchParams(Object.entries({ level: query.level, subject: query.subject, supplier: query.supplier, q: query.q, status: OFF ? 'off' : '' }).filter(([, v]) => v)).toString();
     const d = await api('GET', '/api/catalog' + (qs ? '?' + qs : ''));
     let books = d.books;
     if (query.low) books = books.filter((b) => b.stock <= 3);
     const go = (patch) => {
-      const q2 = { level: query.level, subject: query.subject, supplier: query.supplier, q: query.q, low: query.low, all: query.all, ...patch };
+      const q2 = { level: query.level, subject: query.subject, supplier: query.supplier, q: query.q, low: query.low, status: query.status, ...patch };
       location.hash = '#/books?' + new URLSearchParams(Object.entries(q2).filter(([, v]) => v)).toString();
     };
     const tabs = (key, list, label) => `<div class="tabs"><button class="btn sm ${!query[key] ? 'primary' : ''}" data-tab="${key}" data-v="">${label}</button>${list.map((x) => `<button class="btn sm ${query[key] === x ? 'primary' : ''}" data-tab="${key}" data-v="${h(x)}">${h(x)}</button>`).join('')}</div>`;
     el.innerHTML = `
       <div class="page-head"><div><h1>교재 관리</h1><p>교재를 등록하고 입고를 기록하면 재고가 자동으로 계산돼요. 학생에게 배부하면 재고에서 빠지고 학생 카드에 기록돼요.</p></div>
         ${manage ? '<button class="btn primary" id="addBk">＋ 교재 등록</button>' : ''}</div>
-      <div class="card">
+      <div class="row"><div class="seg bk-status"><button type="button" data-bst="" class="${OFF ? '' : 'on'}">📗 사용 ${d.on_n}</button><button type="button" data-bst="off" class="${OFF ? 'on' : ''}">📕 종료 ${d.off_n}</button></div>
+        <span class="small muted">${OFF ? '종료된 교재예요 · 입고·배부는 할 수 없고 기록은 그대로 남아요' : '교재 카드 [자세히] → [종료하기]로 더 쓰지 않는 교재를 종료할 수 있어요'}</span></div>
+      <div class="card mt-s">
         ${tabs('level', d.levels, '전체 학년')}
         <div style="margin-top:6px">${tabs('subject', ['국어', '영어', '수학', '과학', '사회', '기타'], '전체 과목')}</div>
         <form class="row mt" id="bf">
           <select name="supplier" style="width:auto"><option value="">모든 거래처</option>${d.suppliers.map((x) => `<option ${query.supplier === x ? 'selected' : ''}>${h(x)}</option>`).join('')}</select>
           <input type="search" name="q" placeholder="교재명 검색" value="${h(query.q || '')}" style="width:180px">
           <label class="inline-check small"><input type="checkbox" name="low" ${query.low ? 'checked' : ''}> 재고 3권 이하만</label>
-          <label class="inline-check small"><input type="checkbox" name="all" ${query.all ? 'checked' : ''}> 판매 중지 교재도 보기</label>
           <button class="btn">찾기</button><span class="space"></span><span class="small muted">${books.length}종 · 재고 합계 ${books.reduce((a, b) => a + b.stock, 0)}권</span>
         </form>
       </div>
@@ -4446,16 +4520,42 @@
             <div class="small muted">${[b.level, b.subject, b.supplier].filter(Boolean).map(h).join(' · ')}</div>
             <div class="small" style="margin-top:4px">정가 <s class="muted">${won(b.list_price)}</s> · 판매 <b>${won(b.sale_price ?? b.list_price)}</b></div>
             <div class="row" style="margin-top:6px"><span class="chip ${b.stock <= 0 ? 'red' : b.stock <= 3 ? 'orange' : 'green'}">재고 ${b.stock}권</span><span class="small muted">입고 ${b.stock_in} · 배부 ${b.delivered}</span></div>
-            <div class="row" style="margin-top:8px">${manage ? `<button class="btn sm" data-in="${b.id}">＋ 입고</button>` : ''}<button class="btn sm" data-give="${b.id}">배부</button><a class="btn sm" href="#/books/${b.id}">내역</a></div>
+            ${b.active ? '' : `<div class="row" style="margin-top:6px"><span class="chip red">종료 · ${h(b.end_reason || '판매 중지')}</span>${b.ended_at ? `<span class="small muted">${h(String(b.ended_at).slice(0, 10))}</span>` : ''}</div>`}
+            <div class="row" style="margin-top:8px">${b.active ? `${manage ? `<button class="btn sm" data-in="${b.id}">＋ 입고</button>` : ''}<button class="btn sm" data-give="${b.id}">배부</button>` : ''}<a class="btn sm" href="#/books/${b.id}">내역</a></div>
           </div>
         </div>`).join('') || '<div class="card empty">교재가 없어요</div>'}</div>`;
     $$('[data-tab]', el).forEach((b) => (b.onclick = () => go({ [b.dataset.tab]: b.dataset.v })));
-    $('#bf').onsubmit = (e) => { e.preventDefault(); const f = Object.fromEntries(new FormData(e.target)); go({ supplier: f.supplier, q: f.q, low: f.low ? '1' : '', all: f.all ? '1' : '' }); };
+    $('#bf').onsubmit = (e) => { e.preventDefault(); const f = Object.fromEntries(new FormData(e.target)); go({ supplier: f.supplier, q: f.q, low: f.low ? '1' : '' }); };
+    $$('[data-bst]', el).forEach((b) => (b.onclick = () => go({ status: b.dataset.bst })));
     if ($('#addBk')) $('#addBk').onclick = () => bookModal(d);
     $$('[data-in]', el).forEach((b) => (b.onclick = () => stockModal(books.find((x) => x.id === Number(b.dataset.in)), d.suppliers)));
     $$('[data-give]', el).forEach((b) => (b.onclick = () => deliverModal(books.find((x) => x.id === Number(b.dataset.give)))));
   }
 
+  // 📕 교재 종료: 조건 확인 → 이유 고르기
+  async function bookEndModal(b) {
+    const c = await api('GET', `/api/catalog/${b.id}/end-check`);
+    const ok = (yes, text) => `<div class="end-cond ${yes ? 'ok' : 'no'}">${yes ? '✅' : '⛔'} ${text}</div>`;
+    modal({
+      title: `📕 ${b.name} 종료하기`, submitText: c.can ? '종료하기' : '닫기',
+      body: `<div class="small muted">아래 둘 중 하나면 종료할 수 있어요.</div>
+        <div class="end-box mt-s"><b>① 한 번도 안 쓴 교재</b>${ok(c.stock_in === 0, `입고 ${c.stock_in}권`)}${ok(c.delivered === 0, `배부 ${c.delivered}권`)}</div>
+        <div class="end-box mt-s"><b>② 다 나눠 주고 돈도 다 받은 교재</b>${ok(c.stock <= 0, `재고 ${c.stock}권`)}${ok(!c.unpaid.length, c.unpaid.length ? `교재비 덜 낸 학생 ${c.unpaid.length}명 (${c.unpaid_amount.toLocaleString('ko-KR')}원)` : '배부된 교재 모두 완납')}
+          ${c.unpaid.length ? `<div class="small muted">${c.unpaid.slice(0, 10).map((x) => `${h(x.student_name || '')} ${x.unpaid.toLocaleString('ko-KR')}원`).join(' · ')}${c.unpaid.length > 10 ? ' …' : ''}</div>` : ''}</div>
+        ${c.can ? `<div class="field mt"><span>종료 이유</span><div class="seg" id="endWhy">${['사용안함', '교재리뉴얼'].map((r) => `<button type="button" data-r="${r}">${r}</button>`).join('')}</div></div>
+          <div class="small muted">종료하면 [종료] 목록으로 옮겨지고, 입고·배부를 더 할 수 없어요. 지난 기록은 그대로 남고 [다시 사용]으로 되돌릴 수 있어요.</div>`
+          : `<div class="banner mt">아직 종료할 수 없어요 · ${h(c.why)}</div>`}`,
+      onOpen: (f) => $$('#endWhy button', f).forEach((x) => (x.onclick = () => { $$('#endWhy button', f).forEach((y) => y.classList.remove('on')); x.classList.add('on'); })),
+      onSubmit: async () => {
+        if (!c.can) return;
+        const r = $('#endWhy button.on');
+        if (!r) throw new Error('종료 이유를 골라 주세요');
+        await api('POST', `/api/catalog/${b.id}/end`, { reason: r.dataset.r });
+        toast(`종료했어요 · ${r.dataset.r}`);
+        location.hash = '#/books?status=off';
+      },
+    });
+  }
   function bookModal(meta, b = null) {
     modal({
       title: b ? '교재 고치기' : '교재 등록', wide: true,
@@ -4471,9 +4571,9 @@
         ${b ? '' : `<div class="grid g2"><label class="field"><span>처음 입고 수량 (선택)</span><input type="text" name="first_qty" inputmode="numeric" placeholder="예: 20"></label>
           <label class="field"><span>입고일</span><input type="date" name="first_date" value="${todayStr()}"></label></div>`}
         <label class="field"><span>메모</span><input type="text" name="memo" value="${h(b ? b.memo || '' : '')}"></label>
-        ${b ? `<label class="inline-check"><input type="checkbox" name="active" ${b.active ? 'checked' : ''}> 판매 중 (끄면 목록에서 숨겨져요)</label>` : '<p class="small muted">교재 사진은 저장한 다음 교재 화면에서 올릴 수 있어요.</p>'}`,
+        ${b ? '' : '<p class="small muted">교재 사진은 저장한 다음 교재 화면에서 올릴 수 있어요.</p>'}`,
       onSubmit: async (f) => {
-        const body = { ...f, ...(b ? { active: !!f.active } : {}) };
+        const body = { ...f };
         if (b) { await api('PATCH', `/api/catalog/${b.id}`, body); toast('저장했어요'); reload(); }
         else { const r = await api('POST', '/api/catalog', body); toast('교재를 등록했어요. 사진을 올려 주세요'); location.hash = `#/books/${r.id}`; }
       },
@@ -4534,13 +4634,13 @@
       <div class="card mt bookhead">
         <div class="bk-big" ${manage ? 'id="bkPhoto" title="사진 바꾸기"' : ''}>${bookImg(b.id, b.image_v, 150)}${manage ? '<span class="cam">📷</span>' : ''}</div>
         <div style="flex:1;min-width:220px">
-          <div class="row"><h1 style="margin:0">${h(b.name)}</h1>${b.active ? '' : '<span class="chip">판매 중지</span>'}</div>
+          <div class="row"><h1 style="margin:0">${h(b.name)}</h1>${b.active ? '' : `<span class="chip red">종료 · ${h(b.end_reason || '판매 중지')}</span>`}</div>
           <div class="muted">${[b.level, b.subject, b.supplier].filter(Boolean).map(h).join(' · ')}</div>
           <div class="mt">정가 <s class="muted">${won(b.list_price)}</s> · 판매가 <b style="font-size:18px">${won(b.sale_price ?? b.list_price)}</b></div>
           <div class="row mt"><span class="chip ${b.stock <= 0 ? 'red' : b.stock <= 3 ? 'orange' : 'green'}" style="font-size:15px">재고 ${b.stock}권</span><span class="muted small">입고 ${b.stock_in}권 · 배부 ${b.delivered}권</span></div>
           ${b.memo ? `<div class="small mt">📝 ${h(b.memo)}</div>` : ''}
         </div>
-        <div class="profile-actions">${manage ? '<button class="btn" id="bkIn">＋ 입고</button>' : ''}<button class="btn primary" id="bkGive">학생에게 배부</button>${manage ? '<button class="btn" id="bkEdit">고치기</button>' : ''}</div>
+        <div class="profile-actions">${b.active ? `${manage ? '<button class="btn" id="bkIn">＋ 입고</button>' : ''}<button class="btn primary" id="bkGive">학생에게 배부</button>` : ''}${manage ? '<button class="btn" id="bkEdit">고치기</button>' : ''}${manage ? (b.active ? '<button class="btn danger-ghost" id="bkEnd">📕 종료하기</button>' : `<button class="btn" id="bkReopen">📗 다시 사용</button>${isOwner() && !b.stock_in && !b.delivered ? '<button class="btn danger" id="bkDel">🗑 완전 삭제</button>' : ''}`) : ''}</div>
       </div>
       <div class="grid g2 mt">
         <div class="card"><h2>입고 내역</h2>${d.stock.length ? `<table class="list"><thead><tr><th>입고일</th><th>수량</th><th>거래처</th><th>메모</th><th></th></tr></thead><tbody>${d.stock.map((x) => `<tr><td>${h(x.date)}</td><td><b>${x.qty > 0 ? '+' : ''}${x.qty}</b></td><td>${h(x.supplier || '')}</td><td class="small">${h(x.memo || '')} <span class="muted">${h(x.created_by_name || '')}</span></td><td>${manage ? `<button class="btn sm danger" data-delst="${x.id}">삭제</button>` : ''}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">입고 기록이 없어요</div>'}</div>
@@ -4549,7 +4649,10 @@
     if ($('#bkPhoto')) $('#bkPhoto').onclick = () => pickImage(`/api/catalog/${b.id}/image`, reload, 1.3);
     if ($('#bkIn')) $('#bkIn').onclick = () => stockModal(b, meta.suppliers);
     if ($('#bkEdit')) $('#bkEdit').onclick = () => bookModal(meta, b);
-    $('#bkGive').onclick = () => deliverModal(b);
+    if ($('#bkGive')) $('#bkGive').onclick = () => deliverModal(b);
+    if ($('#bkEnd')) $('#bkEnd').onclick = () => bookEndModal(b);
+    if ($('#bkReopen')) $('#bkReopen').onclick = async () => { if (!confirm(`'${b.name}'을(를) 다시 사용할까요?`)) return; await api('POST', `/api/catalog/${b.id}/reopen`); toast('다시 사용 교재로 옮겼어요'); reload(); };
+    if ($('#bkDel')) $('#bkDel').onclick = async () => { if (!confirm(`'${b.name}'을(를) 완전히 지울까요? 되돌릴 수 없어요.`)) return; try { await api('DELETE', `/api/catalog/${b.id}`); toast('지웠어요'); location.hash = '#/books?status=off'; } catch (e) { toast(e.message); } };
     $$('[data-delst]', el).forEach((x) => (x.onclick = async () => { if (!confirm('이 입고 기록을 지울까요?')) return; await api('DELETE', `/api/book-stock/${x.dataset.delst}`); reload(); }));
     $$('[data-cdeliv]', el).forEach((x) => (x.onclick = async () => { if (!confirm('이 배부 기록을 지울까요?\n학생 명부·청구서의 교재비에서도 빠지고, 재고가 다시 늘어나요.')) return; try { await api('DELETE', `/api/deliveries/${x.dataset.cdeliv}`); toast('지웠어요'); reload(); } catch (e) { toast(e.message); } }));
   }

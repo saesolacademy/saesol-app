@@ -1,0 +1,14 @@
+# 화면 파일(js·css)은 주소 끝에 ?b=번호 가 붙어 있어서, 새 버전을 올리면 번호가 바뀌어요.
+# 그래서 폰이 한 번 받은 파일을 오래 저장해 두고 다시 받지 않아도 돼요 → 앱이 빨리 열려요.
+/app.js
+  Cache-Control: public, max-age=31536000, immutable
+/study.js
+  Cache-Control: public, max-age=31536000, immutable
+/style.css
+  Cache-Control: public, max-age=31536000, immutable
+/push-client.js
+  Cache-Control: public, max-age=31536000, immutable
+/icons/*
+  Cache-Control: public, max-age=604800
+/sw.js
+  Cache-Control: no-cache

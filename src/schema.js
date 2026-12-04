@@ -774,6 +774,11 @@ export const MIGRATIONS = [
   'ALTER TABLE word_tests ADD COLUMN kind TEXT',
   'ALTER TABLE courses ADD COLUMN track_extras TEXT',
   'ALTER TABLE word_tests ADD COLUMN tag TEXT',
+  'ALTER TABLE books ADD COLUMN end_reason TEXT',
+  'ALTER TABLE hw_photos ADD COLUMN marked_key TEXT',
+  'ALTER TABLE hw_photos ADD COLUMN marked_at TEXT',
+  'ALTER TABLE hw_photos ADD COLUMN marked_by INTEGER',
+  'ALTER TABLE books ADD COLUMN ended_at TEXT',
   // 초등 영단어는 만점이어야 통과: 예전에 90% 기준으로 '통과'가 된 초등 시험도 바로잡아요
   `UPDATE word_tests SET pass_score = total, passed = CASE WHEN score >= total THEN 1 ELSE 0 END
     WHERE (passed != CASE WHEN score >= total THEN 1 ELSE 0 END OR pass_score != total)
@@ -807,8 +812,21 @@ export const MIGRATIONS = [
 
 let initialized = false;
 
+// 표·칸 설계가 바뀌었는지 알아보는 번호 (설계 글자에서 계산해요)
+function schemaVersion() {
+  const txt = SCHEMA.join('\n') + '\n--\n' + MIGRATIONS.join('\n');
+  let h1 = 5381;
+  for (let i = 0; i < txt.length; i++) h1 = ((h1 * 33) ^ txt.charCodeAt(i)) >>> 0;
+  return `${txt.length}-${h1.toString(36)}`;
+}
 export async function ensureSchema(db) {
   if (initialized) return;
+  // 설계가 지난번과 같으면 표 만들기·칸 추가를 건너뛰어요 (앱이 처음 켜질 때 1~3초 빨라져요)
+  const ver = schemaVersion();
+  try {
+    const row = await db.prepare(`SELECT value FROM _meta WHERE key = 'schema'`).first();
+    if (row && row.value === ver) { initialized = true; return; }
+  } catch (e) { /* 처음이라 _meta 표가 없어요 */ }
   // 1) 표 만들기 (이미 있으면 그대로)
   await db.batch(SCHEMA.filter((sql) => !/CREATE INDEX/.test(sql)).map((sql) => db.prepare(sql)));
   // 2) 예전에 만든 데이터베이스에 새 칸이 없으면 추가 (이미 있으면 넘어감)
@@ -819,5 +837,7 @@ export async function ensureSchema(db) {
   for (const sql of SCHEMA.filter((x) => /CREATE INDEX/.test(x))) {
     try { await db.prepare(sql).run(); } catch (e) { console.error('index', e && e.message); }
   }
+  await db.prepare(`CREATE TABLE IF NOT EXISTS _meta (key TEXT PRIMARY KEY, value TEXT)`).run();
+  await db.prepare(`INSERT OR REPLACE INTO _meta (key, value) VALUES ('schema', ?)`).bind(ver).run();
   initialized = true;
 }

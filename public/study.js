@@ -157,7 +157,8 @@
   }
   const HW_MARK = { '○': ['다 했어요', 'ok'], '△': ['조금 덜 했어요', 'warn'], '×': ['안 했어요', 'bad'] };
   // 숙제 한 건마다: 📸 버튼 + 낸 사진
-  const hwPhotoBtn = (ref) => (ref ? `<label class="btn sm hwp-btn hwp-mini">📸 사진<input type="file" accept="image/*" multiple hidden data-hwpref="${h(ref)}"></label>` : '');
+  // 📷 찍기 = 카메라가 바로 켜져요 · 🖼️ 첨부 = 앨범에서 골라요 (여러 장)
+  const hwPhotoBtn = (ref) => (ref ? `<div class="hwp-btns"><label class="btn sm hwp-btn hwp-mini">📷 찍기<input type="file" accept="image/*" capture="environment" hidden data-hwpref="${h(ref)}"></label><label class="btn sm hwp-btn hwp-mini">🖼️ 첨부<input type="file" accept="image/*" multiple hidden data-hwpref="${h(ref)}"></label></div>` : '');
   const hwPhotoBox = (sub) => {
     const ph = sub ? sub.photos : [];
     if (!ph.length) return '';
@@ -189,6 +190,7 @@
         <div class="sum-box ${todo ? 'warn' : 'ok'}"><div class="sum-n">${todo}</div><div>할 숙제</div></div>
         <div class="sum-box ${lateN ? 'bad' : 'ok'}"><div class="sum-n">${lateN}</div><div>밀린 숙제</div></div>
         ${d.retests.length ? `<div class="sum-box warn"><div class="sum-n">${d.retests.length}</div><div>재시험</div></div>` : ''}
+        ${(d.makeups || []).length ? `<div class="sum-box warn"><div class="sum-n">${d.makeups.length}</div><div>보강</div></div>` : ''}
       </div>
 
       ${rToday.length ? `<div class="card s-alert">🔔 <b>오늘 재시험 ${rToday.length}개</b>${rToday.map((r) => `<div class="small">${h(rt(r.retest_at).replace(/^.*\) /, ''))} · ${h(r.book || '')} ${h(r.range || '')}</div>`).join('')}</div>` : ''}
@@ -205,7 +207,7 @@
         ${whNow.map((w) => whRow(w, 'warn')).join('')}
         ${d.current.map((c) => `<div class="s-grp"><div class="small muted"><b>${h(c.course_name)}</b> · ${pd(c.date)} 수업</div>${c.items.map((t, i) => `<div class="s-item"><div class="s-main">${i + 1}. ${h(t)}${hwPhotoBox((c.subs || [])[i])}</div>${hwPhotoBtn((c.refs || [])[i])}</div>`).join('')}</div>`).join('') || (whNow.length ? '' : '<div class="s-empty">지금 받은 숙제가 없어요</div>')}</div>
 
-      ${(d.hw_results || []).length ? `<div class="card"><h2>📸 숙제 채점 결과</h2>${d.hw_results.map((x) => `<div class="s-item ${HW_MARK[x.status][1]}"><div class="s-main"><b>${h(x.item_text || '숙제')}</b><div class="small muted">${h(x.course_name || '')}</div>${x.score ? ` · <b>${h(x.score)}</b>` : ''}${x.comment ? `<div class="small">💬 ${h(x.comment)}</div>` : ''}</div><span class="chip">${HW_MARK[x.status][0]}</span></div>`).join('')}</div>` : ''}
+      ${(d.hw_results || []).length ? `<div class="card"><h2>📸 숙제 채점 결과</h2>${d.hw_results.map((x) => `<div class="s-item ${HW_MARK[x.status][1]}"><div class="s-main"><b>${h(x.item_text || '숙제')}</b><div class="small muted">${h(x.course_name || '')}</div>${x.score ? ` · <b>${h(x.score)}</b>` : ''}${x.comment ? `<div class="small">💬 ${h(x.comment)}</div>` : ''}${(x.photos || []).length ? `<div class="hwp-thumbs mt-s">${x.photos.map((id) => `<span class="hwp-th">${(x.marked || []).includes(id) ? '<span class="pen-badge">✏️</span>' : ''}<img src="/api/student/hw-photos/${id}?t=${encodeURIComponent(x.checked_at || '')}" data-zoom="${id}" alt="채점된 숙제" loading="lazy"></span>`).join('')}</div>${(x.marked || []).length ? '<div class="small muted">✏️ 선생님이 사진에 채점해 주셨어요 · 눌러서 크게 보기</div>' : ''}` : ''}</div><span class="chip">${HW_MARK[x.status][0]}</span></div>`).join('')}</div>` : ''}
 
       ${(d.word_tests || []).length ? `<div class="card"><h2>🔤 내 단어시험 <span class="small muted">최근 2주 · 시험지는 2주 동안 볼 수 있어요</span></h2>
         ${d.word_tests.map((w) => `<div class="s-item ${w.passed ? 'ok' : 'bad'}"><div class="s-main"><b>${h([w.book, w.range].filter(Boolean).join(' ') || '단어시험')}</b>${w.kind ? ` <span class="chip">${h(w.kind)}</span>` : ''}

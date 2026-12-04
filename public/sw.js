@@ -1,7 +1,7 @@
 // 홈 화면 앱 + 푸시 알림("띵")을 맡는 작은 파일이에요. 화면 저장(캐시)은 하지 않아요.
+// (빈 fetch 처리기는 앱을 열 때마다 느려지게 해서 뺐어요)
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));
-self.addEventListener('fetch', () => {});
 
 // 서버가 "새 알림 있어요" 신호를 보내면 → 알림 내용을 가져와서 띄워요
 self.addEventListener('push', (e) => {
