@@ -63,7 +63,7 @@
     const r = t.riy;
     const state = t.status === '△' ? ' · 조금 덜 했어요' : t.status === '×' ? ' · 아직 안 했어요' : '';
     const when = t.due_date ? `${t.overdue ? '마감 지남 ' : '마감 '}${pd(t.due_date)}` : '';
-    if (!r) return `<div class="s-item ${t.overdue ? 'bad' : ''}"><div class="s-main"><b>${h(t.title)}</b><div class="small muted">${pd(t.assigned_date)} 과제${state}</div></div><div class="s-when">${when}</div></div>`;
+    if (!r) return `<div class="s-item ${t.overdue ? 'bad' : ''}"><div class="s-main"><b>${h(t.title)}</b><div class="small muted">${pd(t.assigned_date)} 과제${state}${when ? ` · ${when}` : ''}</div>${hwPhotoBox(t.sub)}</div>${hwPhotoBtn(t.ref)}</div>`;
     const btn = (u, label) => (u ? `<a class="riy-btn" href="${h(u)}" target="_blank" rel="noopener">${label}</a>` : '');
     const cover = r.cover_v ? `<img class="riy-cover" src="/api/riy-covers/${r.id}?v=${r.cover_v}" alt="" style="width:76px">` : '';
     return `<div class="riy ${t.overdue && !t.recording ? 'bad' : ''}" data-task="${t.id}">

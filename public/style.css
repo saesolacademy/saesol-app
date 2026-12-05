@@ -738,3 +738,18 @@ tr.cgrp td { background: #f3f8ea; border-top: 2px solid #d9ecb8; padding: 8px 10
 .bc-msg { margin-top: 8px; }
 .lib-bar input[type=text] { max-width: 220px; }
 .lib-bar select { width: auto; }
+
+/* LEDDI 반: 일주일 숙제·과제 체크 */
+.ow-row { display: flex; gap: 10px; align-items: flex-start; margin-bottom: 6px; }
+.ow-row.we .ow-day b { color: #b23b1e; }
+.ow-day { width: 54px; flex-shrink: 0; display: flex; flex-direction: column; align-items: center; padding-top: 6px; }
+.ow-row textarea { flex: 1; min-height: 44px; }
+#owDue button.on { background: var(--lime, #b6e05a); font-weight: 700; }
+.od-week { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; }
+.od-day { display: flex; flex-direction: column; align-items: center; padding: 6px 2px; border: 1px solid var(--line); border-radius: 10px; text-decoration: none; color: inherit; font-size: 13px; }
+.od-day.on { background: #eef6e0; border-color: #8dc63f; font-weight: 700; }
+.od-day.today b { color: #3b6b10; }
+.od-tbl td, .od-tbl th { vertical-align: top; }
+.od-seg button.on[data-m='○'] { background: #d9f2c2; } .od-seg button.on[data-m='△'] { background: #ffe9c2; } .od-seg button.on[data-m='×'] { background: #ffd8d0; }
+.od-ph { display: flex; gap: 4px; margin-top: 4px; align-items: center; flex-wrap: wrap; }
+.od-ph img { width: 48px; height: 48px; object-fit: cover; border-radius: 6px; cursor: pointer; border: 1px solid var(--line); }
