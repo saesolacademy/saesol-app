@@ -633,6 +633,38 @@ export const SCHEMA = [
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     deleted_at TEXT
   )`,
+  // 📖 도서 대여: 책(제목) · 한 권 한 권(바코드 번호) · 대여 기록
+  `CREATE TABLE IF NOT EXISTS lib_books (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    title TEXT NOT NULL,
+    level TEXT,
+    series TEXT,
+    isbn TEXT,
+    memo TEXT,
+    active INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  )`,
+  `CREATE TABLE IF NOT EXISTS lib_copies (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    book_id INTEGER NOT NULL,
+    code TEXT NOT NULL UNIQUE,
+    status TEXT NOT NULL DEFAULT '정상',
+    memo TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  )`,
+  `CREATE TABLE IF NOT EXISTS lib_loans (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    copy_id INTEGER NOT NULL,
+    book_id INTEGER NOT NULL,
+    student_id INTEGER NOT NULL,
+    out_at TEXT NOT NULL DEFAULT (datetime('now')),
+    due_date TEXT,
+    in_at TEXT,
+    out_by INTEGER,
+    in_by INTEGER,
+    out_via TEXT,
+    in_via TEXT
+  )`,
   `CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY,
     value TEXT
@@ -677,6 +709,10 @@ export const SCHEMA = [
   `CREATE INDEX IF NOT EXISTS idx_hwi_student ON hwi_subs (student_id, submitted_at)`,
   `CREATE INDEX IF NOT EXISTS idx_hwphoto_sub ON hw_photos (sub_id)`,
   `CREATE INDEX IF NOT EXISTS idx_push_user ON push_subs (user_id)`,
+  `CREATE INDEX IF NOT EXISTS idx_libcopy_book ON lib_copies (book_id)`,
+  `CREATE INDEX IF NOT EXISTS idx_libloan_stu ON lib_loans (student_id, out_at)`,
+  `CREATE INDEX IF NOT EXISTS idx_libloan_copy ON lib_loans (copy_id, in_at)`,
+  `CREATE INDEX IF NOT EXISTS idx_libloan_open ON lib_loans (in_at, due_date)`,
 ];
 
 export const DEFAULT_SETTINGS = {
@@ -718,6 +754,9 @@ export const DEFAULT_SETTINGS = {
   tpl_makeup: '[{학원}] {학생} 학생 보강 수업 안내\n📅 {일시}\n📚 {반} ({선생님} 선생님)\n사유: {사유}\n늦지 않게 와 주세요!',
   tpl_report: '[{학원}] {학생} 학생 {기간} 학습 보고서를 보내 드려요.\n그동안의 출결·수업·숙제·단어시험 기록과 원장 코멘트를 담았어요.\n\n{링크}',
   tpl_word_retest: '[{학원}] {학생} 영어 단어 재시험 안내\n{일시}\n범위: {교재} {범위}{메모}\n꼭 준비해서 와 주세요!',
+  // 도서 대여: 빌려 가는 날수 · 한 학생이 한 번에 빌릴 수 있는 권수
+  lib_days: '14',
+  lib_max: '3',
   bank_account: '',
   bank_account_book: '',
   tpl_bill_tuition: '[{학원}] {학생} 학생 {월}월 교육비 안내\n\n{내역}\n합계 {합계}\n\n입금 계좌: {계좌}\n이미 납부하셨다면 이 문자는 넘겨 주세요. 감사합니다.',

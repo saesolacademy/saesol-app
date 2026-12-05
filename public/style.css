@@ -712,3 +712,29 @@ tr.cgrp td { background: #f3f8ea; border-top: 2px solid #d9ecb8; padding: 8px 10
 
 .hwp-btns { display: flex; flex-direction: column; gap: 4px; flex-shrink: 0; margin-left: 6px; }
 .hwp-btns .hwp-mini { margin-left: 0; }
+
+/* ── 📖 도서 대여 ── */
+.lib-scan { font-size: 18px; padding: 12px 14px; border: 2px solid var(--lime); border-radius: 12px; flex: 1; min-width: 0; }
+.lib-scan:focus { outline: 3px solid var(--lime-soft); }
+.lib-res { margin-top: 12px; padding: 12px 14px; border-radius: 12px; background: #f6f7f3; font-size: 16px; line-height: 1.55; }
+.lib-res.ok, .lib-res.in { background: var(--green-bg); color: var(--ink); }
+.lib-res.out { background: var(--orange-bg); color: #6b3d0c; }
+.lib-res.warn { background: #fbf6e8; color: #7a5d1d; }
+.lib-res.err { background: var(--red-bg); color: #8a2e28; }
+.lib-stu-list { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.lib-sel { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; background: #fcfdf9; }
+.lib-copies { display: flex; flex-wrap: wrap; gap: 4px; }
+.lib-copies .chip { border: 0; cursor: pointer; font-family: inherit; }
+.lib-bc-view { background: #fff; padding: 8px; border: 1px solid var(--line); border-radius: 10px; margin-bottom: 10px; }
+.lib-bc-view svg { width: 100%; height: 70px; }
+.lib-shelf { display: flex; flex-wrap: wrap; gap: 6px; }
+.lib-spine { display: inline-flex; gap: 5px; align-items: baseline; background: var(--lime-soft); border-radius: 8px; padding: 4px 10px; font-size: 13px; }
+.lib-spine small { color: var(--brand); font-weight: 700; }
+.lib-spine.reading { background: var(--blue-bg); }
+.bc-modal { max-width: 460px; }
+.bc-video { position: relative; background: #000; border-radius: 12px; overflow: hidden; aspect-ratio: 4 / 3; }
+.bc-video video { width: 100%; height: 100%; object-fit: cover; display: block; }
+.bc-frame { position: absolute; left: 10%; right: 10%; top: 32%; bottom: 32%; border: 3px solid #8dc63f; border-radius: 10px; box-shadow: 0 0 0 999px rgba(0, 0, 0, 0.35); }
+.bc-msg { margin-top: 8px; }
+.lib-bar input[type=text] { max-width: 220px; }
+.lib-bar select { width: auto; }

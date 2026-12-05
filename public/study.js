@@ -166,6 +166,38 @@
       <div class="small muted">📮 ${ph.length}장 냈어요 · 선생님 확인을 기다리는 중</div></div>`;
   };
 
+  // 📚 도서 대여: 내가 빌린 책 · 읽은 책 · 카메라로 빌리기/반납하기
+  async function libBox(msg) {
+    const box = $('#libBox');
+    if (!box) return;
+    let d;
+    try { d = await api('GET', '/api/student/library'); } catch { return; }
+    const now = d.loans.filter((l) => !l.in_at), done = d.loans.filter((l) => l.in_at);
+    const seen = new Set(), read = done.filter((l) => !seen.has(l.title + '|' + (l.level || '')) && seen.add(l.title + '|' + (l.level || '')));
+    const kd = (t) => new Date(Date.parse(String(t).replace(' ', 'T') + 'Z') + 9 * 3600e3).toISOString().slice(0, 10); // 한국 날짜
+    const lv = (l) => (l.level ? `<span class="chip">${h(l.level)}</span> ` : '');
+    box.innerHTML = `<div class="card"><h2>📚 도서 대여 <span class="small muted">읽은 책 ${read.length}권</span></h2>
+      ${msg ? `<div class="lib-res ${msg.cls}">${msg.html}</div>` : ''}
+      ${now.map((l) => { const late = l.due_date < d.today; return `<div class="s-item ${late ? 'bad' : l.due_date === d.today ? 'warn' : ''}"><div class="s-main">${lv(l)}<b>${h(l.title)}</b><div class="small muted">${pd(kd(l.out_at))} 빌림</div></div><div class="s-when">${late ? '반납 날짜 지났어요!' : l.due_date === d.today ? '오늘 반납' : pd(l.due_date) + '까지'}</div></div>`; }).join('') || '<div class="s-empty">지금 빌린 책이 없어요</div>'}
+      <button class="btn primary big mt-s" id="libScan" style="width:100%">📷 책 바코드 찍어서 빌리기 · 반납하기</button>
+      <div class="small muted mt-s">한 번에 ${d.settings.max}권까지 · ${d.settings.days}일 동안 빌릴 수 있어요. 빌린 책을 다시 찍으면 반납돼요.</div>
+      ${read.length ? `<details class="mt-s"><summary class="small"><b>📖 지금까지 읽은 책 ${read.length}권 보기</b></summary>${read.map((l) => `<div class="s-item"><div class="s-main">${lv(l)}${h(l.title)}</div><div class="s-when small">${pd(kd(l.in_at))}</div></div>`).join('')}</details>` : ''}</div>`;
+    $('#libScan').onclick = () => {
+      if (!window.SaesolBarcode) return toast('잠시 뒤에 다시 눌러 주세요');
+      window.SaesolBarcode.camera({
+        title: '📷 책 바코드 찍기', hint: '책 뒤에 붙은 새솔 바코드를 네모 안에 맞춰 주세요',
+        onCode: async (code) => {
+          try {
+            const r = await api('POST', '/api/student/library/scan', { code });
+            window.SaesolBarcode.beep(true);
+            if (r.action === 'lent') libBox({ cls: 'out', html: `📕 <b>빌렸어요!</b> 「${h(r.book.title)}」<br><span class="small">${pd(r.due_date)}까지 읽고 반납해요</span>` });
+            else if (r.action === 'returned') libBox({ cls: 'in', html: `📗 <b>반납했어요!</b> 「${h(r.book.title)}」${r.late_days ? `<br><span class="small">${r.late_days}일 늦었어요</span>` : ' 👏'}<br><span class="small">책은 학원 책꽂이에 꽂아 주세요</span>` });
+            else libBox({ cls: 'warn', html: `「${h(r.book.title)}」은(는) 이미 내가 빌린 책이에요` });
+          } catch (e) { window.SaesolBarcode.beep(false); libBox({ cls: 'err', html: `😥 ${h(e.message)}` }); }
+        },
+      });
+    };
+  }
   async function home() {
     let d;
     try {
@@ -199,6 +231,8 @@
 
       ${(d.online || []).length ? `<div class="card"><h2>💻 LEDDI 숙제 <span class="${d.online.some((t) => t.overdue) ? 'red-t' : ''}">${d.online.length}</span></h2>${d.online.map((t) => onlineItem(t, d)).join('')}</div>` : ''}
 
+      <div id="libBox"></div>
+
       <div class="card"><h2>📕 밀린 숙제 <span class="${lateN ? 'red-t' : ''}">${lateN}</span></h2>${whLate.map((w) => whRow(w, 'bad')).join('')}
         ${d.late.map((x) => `<div class="s-item bad"><div class="s-main"><b>${h(x.item_text || '숙제')}</b><div class="small muted">${h(x.course_name)} · ${pd(x.src_date)} 숙제</div>${hwPhotoBox(x.sub)}</div><span class="chip ${x.status === '×' ? 'red' : 'orange'}">${x.status === '×' ? '안 함' : '덜 함'}</span>${hwPhotoBtn(x.ref)}</div>`).join('') || (whLate.length ? '' : '<div class="s-empty">밀린 숙제가 없어요 👏</div>')}
         ${d.late.length ? '<div class="small muted mt-s">다 해서 선생님께 보여 드리면 선생님이 지워 주세요.</div>' : ''}</div>
@@ -224,6 +258,7 @@
       <div class="small muted" style="text-align:center;margin:10px 0 30px">아래로 당기거나 다시 열면 새로 불러와요</div>
     </div>`;
     $('#menu').onclick = menu;
+    libBox();
     document.querySelectorAll('[data-hwpref]').forEach((inp) => (inp.onchange = () => sendPhotos(inp.dataset.hwpref, inp.files, inp.parentElement)));
     document.querySelectorAll('[data-hwpdel]').forEach((b) => (b.onclick = async () => { if (!confirm('이 사진을 지울까요?')) return; try { await api('DELETE', `/api/student/hw-photos/${b.dataset.hwpdel}`); toast('지웠어요'); home(); } catch (e) { toast(e.message); } }));
     document.querySelectorAll('[data-wph]').forEach((b) => (b.onclick = () => window.open(`/api/student/word-photos/${b.dataset.wph}`, '_blank')));

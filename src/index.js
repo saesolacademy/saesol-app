@@ -5474,3 +5474,260 @@ export default {
     }
   },
 };
+
+// ───────── 📖 도서 대여 (바코드) ─────────
+// 책(lib_books) 한 종류에 여러 권(lib_copies)이 있고, 한 권마다 6자리 숫자 바코드가 붙어요.
+//   책 바코드: 100001 ~ 899999 (번호 = 100000 + 권 번호)
+//   학생 카드: 9 + 학생 번호 5자리 (예: 900012) — 데스크에서 찍으면 그 학생이 골라져요
+// 숫자만 쓰는 이유: USB 스캐너가 한글 자판 상태에서도 글자가 깨지지 않아요.
+const LIB_COPY_STATUS = ['정상', '분실', '파손', '폐기'];
+const libCodeOfStudent = (id) => String(900000 + Number(id));
+function libSettings(s) {
+  const days = Math.max(1, Math.min(90, Math.trunc(Number(s.lib_days) || 14)));
+  const max = Math.max(1, Math.min(20, Math.trunc(Number(s.lib_max) || 3)));
+  return { days, max };
+}
+const libNorm = (code) => String(code ?? '').replace(/[^0-9]/g, '');
+async function libFindCopy(db, raw, studentId) {
+  const code = libNorm(raw);
+  if (!code) fail(400, '바코드 번호가 없어요');
+  let c = await q.first(db, `SELECT c.*, b.title, b.level, b.series FROM lib_copies c JOIN lib_books b ON b.id = c.book_id WHERE c.code = ?`, code);
+  if (c) return c;
+  // 책 뒤의 ISBN(13자리)을 찍은 경우: 그 학생이 빌린 권 → 없으면 빌릴 수 있는 권
+  if (code.length === 13 || code.length === 10) {
+    const books = await q.all(db, 'SELECT id FROM lib_books WHERE active = 1 AND isbn = ?', code);
+    if (books.length) {
+      const ids = books.map((b) => b.id);
+      const marks = ids.map(() => '?').join(',');
+      if (studentId) c = await q.first(db, `SELECT c.*, b.title, b.level, b.series FROM lib_loans l JOIN lib_copies c ON c.id = l.copy_id JOIN lib_books b ON b.id = c.book_id WHERE l.in_at IS NULL AND l.student_id = ? AND c.book_id IN (${marks}) ORDER BY l.id LIMIT 1`, studentId, ...ids);
+      if (!c) c = await q.first(db, `SELECT c.*, b.title, b.level, b.series FROM lib_copies c JOIN lib_books b ON b.id = c.book_id WHERE c.book_id IN (${marks}) AND c.status = '정상' AND NOT EXISTS (SELECT 1 FROM lib_loans l WHERE l.copy_id = c.id AND l.in_at IS NULL) ORDER BY c.id LIMIT 1`, ...ids);
+      if (!c) fail(400, '이 책은 남은 권이 없어요 (모두 빌려 갔어요)');
+      return c;
+    }
+  }
+  fail(404, `등록되지 않은 바코드예요 (${code})`);
+}
+const libOpenLoan = (db, copyId) => q.first(db, `SELECT l.*, s.name AS student_name FROM lib_loans l LEFT JOIN students s ON s.id = l.student_id WHERE l.copy_id = ? AND l.in_at IS NULL ORDER BY l.id DESC LIMIT 1`, copyId);
+const libBookOut = (c) => ({ copy_id: c.id, code: c.code, book_id: c.book_id, title: c.title, level: c.level, series: c.series });
+async function libLend(db, settings, copy, studentId, userId, via) {
+  if (copy.status !== '정상') fail(400, `이 책은 '${copy.status}'(으)로 표시되어 있어서 빌려줄 수 없어요`);
+  const st = await q.first(db, 'SELECT id, name, status FROM students WHERE id = ?', studentId);
+  if (!st) fail(404, '학생을 찾을 수 없어요');
+  const { days, max } = libSettings(settings);
+  const now = await q.first(db, 'SELECT COUNT(*) AS n FROM lib_loans WHERE student_id = ? AND in_at IS NULL', studentId);
+  if (via === 'student' && now.n >= max) fail(400, `한 번에 ${max}권까지 빌릴 수 있어요. 다 읽은 책을 먼저 반납해 주세요`);
+  const due = addDays(today(), days);
+  await q.run(db, 'INSERT INTO lib_loans (copy_id, book_id, student_id, due_date, out_by, out_via) VALUES (?, ?, ?, ?, ?, ?)', copy.id, copy.book_id, studentId, due, userId, via);
+  const before = await q.first(db, 'SELECT COUNT(*) AS n FROM lib_loans WHERE student_id = ? AND book_id = ? AND in_at IS NOT NULL', studentId, copy.book_id);
+  return { action: 'lent', book: libBookOut(copy), student: { id: st.id, name: st.name }, due_date: due, holding: now.n + 1, over_max: now.n + 1 > max, max, read_before: before.n };
+}
+async function libReturn(db, loan, copy, userId, via) {
+  await q.run(db, `UPDATE lib_loans SET in_at = datetime('now'), in_by = ?, in_via = ? WHERE id = ?`, userId, via, loan.id);
+  return { action: 'returned', book: libBookOut(copy), student: { id: loan.student_id, name: loan.student_name }, late_days: loan.due_date && loan.due_date < today() ? diffDays(today(), loan.due_date) : 0 };
+}
+
+// 데스크: 바코드 하나 찍기 → (학생 카드면 학생 고르기) / 빌려 간 책이면 반납 / 아니면 고른 학생에게 대여
+// mode: auto(자동) · out(빌려주기만) · in(반납만)
+route('POST', '/api/library/scan', async ({ db, user, body }) => {
+  const code = libNorm(body.code);
+  const mode = ['out', 'in'].includes(body.mode) ? body.mode : 'auto';
+  const sid = Number(body.student_id) || null;
+  if (/^9\d{5}$/.test(code)) {
+    const st = await q.first(db, `SELECT id, name, school, grade, status FROM students WHERE id = ?`, Number(code) - 900000);
+    if (!st) fail(404, '없는 학생 카드예요');
+    return { action: 'student', student: st };
+  }
+  const copy = await libFindCopy(db, code, sid);
+  const loan = await libOpenLoan(db, copy.id);
+  if (loan) {
+    if (mode === 'out') fail(400, `「${copy.title}」은(는) ${loan.student_name || '다른 학생'} 학생이 빌려 간 책이에요. 반납부터 해 주세요`);
+    // 스캐너가 두 번 읽히는 실수 막기: 방금(30초 안) 빌려 간 책은 자동 반납하지 않아요
+    const fresh = await q.first(db, `SELECT 1 AS y FROM lib_loans WHERE id = ? AND out_at > datetime('now', '-30 seconds')`, loan.id);
+    if (fresh && mode === 'auto') return { action: 'same', book: libBookOut(copy), student: { id: loan.student_id, name: loan.student_name } };
+    return libReturn(db, loan, copy, user.id, 'staff');
+  }
+  if (mode === 'in') fail(400, `「${copy.title}」은(는) 빌려 간 기록이 없어요 (이미 반납됐어요)`);
+  if (!sid) return { action: 'need_student', book: libBookOut(copy) };
+  return libLend(db, await getSettings(db), copy, sid, user.id, 'staff');
+});
+// 반납 버튼 (바코드 없이)
+route('POST', '/api/library/loans/:id/return', async ({ db, user, params }) => {
+  const loan = await q.first(db, `SELECT l.*, s.name AS student_name FROM lib_loans l LEFT JOIN students s ON s.id = l.student_id WHERE l.id = ?`, Number(params.id));
+  if (!loan) fail(404, '대여 기록을 찾을 수 없어요');
+  if (loan.in_at) return { ok: true, already: true };
+  const copy = await q.first(db, `SELECT c.*, b.title, b.level, b.series FROM lib_copies c JOIN lib_books b ON b.id = c.book_id WHERE c.id = ?`, loan.copy_id);
+  return libReturn(db, loan, copy, user.id, 'staff');
+});
+// 반납 날짜 바꾸기(연장)
+route('PATCH', '/api/library/loans/:id', async ({ db, body, params }) => {
+  if (!isDate(body.due_date)) fail(400, '날짜를 골라 주세요');
+  await q.run(db, 'UPDATE lib_loans SET due_date = ? WHERE id = ? AND in_at IS NULL', body.due_date, Number(params.id));
+  return { ok: true };
+});
+// 잘못 찍은 기록 지우기 / 반납 취소
+route('DELETE', '/api/library/loans/:id', async ({ db, params }) => {
+  await q.run(db, 'DELETE FROM lib_loans WHERE id = ?', Number(params.id));
+  return { ok: true };
+}, OM);
+route('POST', '/api/library/loans/:id/undo-return', async ({ db, params }) => {
+  const l = await q.first(db, 'SELECT * FROM lib_loans WHERE id = ?', Number(params.id));
+  if (!l) fail(404, '대여 기록을 찾을 수 없어요');
+  const other = await q.first(db, 'SELECT 1 AS y FROM lib_loans WHERE copy_id = ? AND in_at IS NULL AND id != ?', l.copy_id, l.id);
+  if (other) fail(400, '그 책은 이미 다른 학생이 빌려 갔어요');
+  await q.run(db, 'UPDATE lib_loans SET in_at = NULL, in_by = NULL, in_via = NULL WHERE id = ?', l.id);
+  return { ok: true };
+});
+
+const LOAN_SELECT = `SELECT l.id, l.copy_id, l.book_id, l.student_id, l.out_at, l.due_date, l.in_at, l.out_via, l.in_via,
+  c.code, b.title, b.level, b.series, s.name AS student_name, s.grade, s.school, uo.name AS out_by_name, ui.name AS in_by_name
+  FROM lib_loans l JOIN lib_copies c ON c.id = l.copy_id JOIN lib_books b ON b.id = l.book_id LEFT JOIN students s ON s.id = l.student_id
+  LEFT JOIN users uo ON uo.id = l.out_by LEFT JOIN users ui ON ui.id = l.in_by`;
+
+// 첫 화면에 필요한 것 한 번에: 설정 · 학생 목록(빌린 권수·읽은 권수) · 빌려 간 책 · 오늘 기록
+route('GET', '/api/library', async ({ db }) => {
+  const s = libSettings(await getSettings(db));
+  const students = await q.all(db, `SELECT s.id, s.name, s.school, s.grade,
+      (SELECT COUNT(*) FROM lib_loans l WHERE l.student_id = s.id AND l.in_at IS NULL) AS holding,
+      (SELECT COUNT(DISTINCT l.book_id) FROM lib_loans l WHERE l.student_id = s.id AND l.in_at IS NOT NULL) AS read_n,
+      (SELECT MAX(l.out_at) FROM lib_loans l WHERE l.student_id = s.id) AS last_out
+    FROM students s WHERE s.status = '재원' ORDER BY s.name`);
+  const out = await q.all(db, `${LOAN_SELECT} WHERE l.in_at IS NULL ORDER BY l.due_date, l.id`);
+  const recent = await q.all(db, `${LOAN_SELECT} WHERE l.out_at >= datetime('now', '-2 days') OR l.in_at >= datetime('now', '-2 days') ORDER BY MAX(l.out_at, IFNULL(l.in_at, '')) DESC LIMIT 80`);
+  const totals = await q.first(db, `SELECT (SELECT COUNT(*) FROM lib_books WHERE active = 1) AS books, (SELECT COUNT(*) FROM lib_copies c JOIN lib_books b ON b.id = c.book_id WHERE b.active = 1 AND c.status = '정상') AS copies`);
+  return { today: today(), settings: s, students, out, recent, totals };
+});
+route('PUT', '/api/library/settings', async ({ db, body }) => {
+  const v = libSettings({ lib_days: body.days, lib_max: body.max });
+  await db.batch([
+    db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').bind('lib_days', String(v.days)),
+    db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').bind('lib_max', String(v.max)),
+  ]);
+  return { ok: true, ...v };
+}, OM);
+
+// 학생 한 명의 독서(대여) 기록 — 학생 명부에서도 써요
+route('GET', '/api/library/students/:id', async ({ db, user, params }) => {
+  const st = await q.first(db, 'SELECT id, name, school, grade FROM students WHERE id = ?', Number(params.id));
+  if (!st) fail(404, '학생을 찾을 수 없어요');
+  const loans = await q.all(db, `${LOAN_SELECT} WHERE l.student_id = ? ORDER BY l.out_at DESC, l.id DESC LIMIT 500`, st.id);
+  return { student: { ...st, card: libCodeOfStudent(st.id) }, loans, today: today() };
+});
+
+// 책 목록 (권마다 지금 누가 빌려 갔는지)
+route('GET', '/api/library/books', async ({ db }) => {
+  const books = await q.all(db, `SELECT b.*, (SELECT COUNT(*) FROM lib_loans l WHERE l.book_id = b.id) AS loans_n FROM lib_books b WHERE b.active = 1 ORDER BY b.level, b.series, b.title`);
+  const copies = await q.all(db, `SELECT c.id, c.book_id, c.code, c.status, c.memo, l.id AS loan_id, l.student_id, l.due_date, s.name AS student_name
+    FROM lib_copies c JOIN lib_books b ON b.id = c.book_id AND b.active = 1
+    LEFT JOIN lib_loans l ON l.copy_id = c.id AND l.in_at IS NULL LEFT JOIN students s ON s.id = l.student_id ORDER BY c.id`);
+  const by = new Map(books.map((b) => [b.id, (b.copies = [], b)]));
+  for (const c of copies) { const b = by.get(c.book_id); if (b) b.copies.push(c); }
+  return { books, today: today() };
+});
+function libBookFields(b) {
+  const title = clean(b.title);
+  if (!title) fail(400, '책 이름을 적어 주세요');
+  const isbn = libNorm(b.isbn);
+  return { title: title.slice(0, 150), level: (clean(b.level) || '').slice(0, 30) || null, series: (clean(b.series) || '').slice(0, 60) || null, isbn: isbn.length === 10 || isbn.length === 13 ? isbn : null, memo: (clean(b.memo) || '').slice(0, 300) || null };
+}
+async function libAddCopies(db, bookId, n) {
+  n = Math.max(0, Math.min(50, Math.trunc(Number(n) || 0)));
+  if (!n) return 0;
+  const tag = 't' + newToken().slice(0, 10);
+  const stmts = [];
+  for (let i = 0; i < n; i++) stmts.push(db.prepare('INSERT INTO lib_copies (book_id, code) VALUES (?, ?)').bind(bookId, `${tag}-${i}`));
+  await db.batch(stmts);
+  await q.run(db, `UPDATE lib_copies SET code = CAST(100000 + id AS TEXT) WHERE code LIKE ?`, `${tag}-%`);
+  return n;
+}
+route('POST', '/api/library/books', async ({ db, body }) => {
+  const v = libBookFields(body);
+  const dup = await q.first(db, 'SELECT id FROM lib_books WHERE active = 1 AND title = ? AND IFNULL(level, \'\') = IFNULL(?, \'\')', v.title, v.level);
+  if (dup) fail(400, '같은 이름·레벨의 책이 이미 있어요. 그 책에서 [＋ 권 추가]를 눌러 주세요');
+  const r = await q.run(db, 'INSERT INTO lib_books (title, level, series, isbn, memo) VALUES (?, ?, ?, ?, ?)', v.title, v.level, v.series, v.isbn, v.memo);
+  const id = r.meta.last_row_id;
+  await libAddCopies(db, id, body.copies ?? 1);
+  return { ok: true, id };
+}, OM);
+route('PUT', '/api/library/books/:id', async ({ db, body, params }) => {
+  const b = await q.first(db, 'SELECT * FROM lib_books WHERE id = ?', Number(params.id));
+  if (!b) fail(404, '책을 찾을 수 없어요');
+  const v = libBookFields({ ...b, ...body });
+  await q.run(db, 'UPDATE lib_books SET title = ?, level = ?, series = ?, isbn = ?, memo = ? WHERE id = ?', v.title, v.level, v.series, v.isbn, v.memo, b.id);
+  return { ok: true };
+}, OM);
+// 지우기: 빌려 간 기록이 있으면 기록은 남기고 목록에서만 빼요
+route('DELETE', '/api/library/books/:id', async ({ db, params }) => {
+  const id = Number(params.id);
+  const open = await q.first(db, 'SELECT COUNT(*) AS n FROM lib_loans WHERE book_id = ? AND in_at IS NULL', id);
+  if (open.n) fail(400, `아직 반납 안 된 권이 ${open.n}권 있어요. 반납 뒤에 지워 주세요`);
+  const used = await q.first(db, 'SELECT COUNT(*) AS n FROM lib_loans WHERE book_id = ?', id);
+  if (used.n) await q.run(db, 'UPDATE lib_books SET active = 0 WHERE id = ?', id);
+  else await db.batch([db.prepare('DELETE FROM lib_copies WHERE book_id = ?').bind(id), db.prepare('DELETE FROM lib_books WHERE id = ?').bind(id)]);
+  return { ok: true, kept: !!used.n };
+}, OM);
+route('POST', '/api/library/books/:id/copies', async ({ db, body, params }) => {
+  const b = await q.first(db, 'SELECT id FROM lib_books WHERE id = ? AND active = 1', Number(params.id));
+  if (!b) fail(404, '책을 찾을 수 없어요');
+  const n = await libAddCopies(db, b.id, body.n ?? 1);
+  const added = await q.all(db, 'SELECT id, code FROM lib_copies WHERE book_id = ? ORDER BY id DESC LIMIT ?', b.id, n);
+  return { ok: true, added: added.reverse() };
+}, OM);
+route('PATCH', '/api/library/copies/:id', async ({ db, body, params }) => {
+  const c = await q.first(db, 'SELECT * FROM lib_copies WHERE id = ?', Number(params.id));
+  if (!c) fail(404, '책을 찾을 수 없어요');
+  const status = LIB_COPY_STATUS.includes(body.status) ? body.status : c.status;
+  await q.run(db, 'UPDATE lib_copies SET status = ?, memo = ? WHERE id = ?', status, 'memo' in body ? (clean(body.memo) || '').slice(0, 200) || null : c.memo, c.id);
+  return { ok: true };
+}, OM);
+route('DELETE', '/api/library/copies/:id', async ({ db, params }) => {
+  const id = Number(params.id);
+  const used = await q.first(db, 'SELECT COUNT(*) AS n FROM lib_loans WHERE copy_id = ?', id);
+  if (used.n) { await q.run(db, `UPDATE lib_copies SET status = '폐기' WHERE id = ?`, id); return { ok: true, kept: true }; }
+  await q.run(db, 'DELETE FROM lib_copies WHERE id = ?', id);
+  return { ok: true };
+}, OM);
+// 엑셀로 한꺼번에: [{title, level, series, isbn, copies}] — 같은 이름·레벨이 있으면 모자란 권수만 더 만들어요
+route('POST', '/api/library/books/import', async ({ db, body }) => {
+  const rows = (Array.isArray(body.rows) ? body.rows : []).slice(0, 150); // 화면에서 100줄씩 나눠 보내요
+  if (!rows.length) fail(400, '올릴 책이 없어요');
+  let added = 0, copies = 0, same = 0;
+  const errors = [];
+  for (let i = 0; i < rows.length; i++) {
+    try {
+      const v = libBookFields(rows[i]);
+      const want = Math.max(1, Math.min(50, Math.trunc(Number(rows[i].copies) || 1)));
+      const ex = await q.first(db, `SELECT id, (SELECT COUNT(*) FROM lib_copies c WHERE c.book_id = b.id AND c.status != '폐기') AS n FROM lib_books b WHERE active = 1 AND title = ? AND IFNULL(level, '') = IFNULL(?, '')`, v.title, v.level);
+      if (ex) {
+        if (ex.n < want) copies += await libAddCopies(db, ex.id, want - ex.n); else same++;
+        if (v.isbn || v.series) await q.run(db, 'UPDATE lib_books SET isbn = COALESCE(?, isbn), series = COALESCE(?, series) WHERE id = ?', v.isbn, v.series, ex.id);
+      } else {
+        const r = await q.run(db, 'INSERT INTO lib_books (title, level, series, isbn, memo) VALUES (?, ?, ?, ?, ?)', v.title, v.level, v.series, v.isbn, v.memo);
+        copies += await libAddCopies(db, r.meta.last_row_id, want);
+        added++;
+      }
+    } catch (e) { errors.push(`${i + 2}번째 줄: ${e.message}`); }
+  }
+  return { ok: true, added, copies, same, errors: errors.slice(0, 20) };
+}, OM);
+
+// ── 새솔 노트(학생): 내가 빌린 책 · 읽은 책, 카메라로 찍어 빌리기·반납하기
+route('GET', '/api/student/library', async ({ db, user }) => {
+  const s = libSettings(await getSettings(db));
+  const loans = await q.all(db, `SELECT l.id, l.out_at, l.due_date, l.in_at, c.code, b.title, b.level, b.series FROM lib_loans l JOIN lib_copies c ON c.id = l.copy_id JOIN lib_books b ON b.id = l.book_id
+    WHERE l.student_id = ? ORDER BY l.out_at DESC, l.id DESC LIMIT 300`, user.student_id);
+  return { today: today(), settings: s, loans };
+}, STUDENT);
+route('POST', '/api/student/library/scan', async ({ db, user, body }) => {
+  const sid = user.student_id;
+  const code = libNorm(body.code);
+  if (/^9\d{5}$/.test(code)) fail(400, '학생 카드 말고 책에 붙은 바코드를 찍어 주세요');
+  const copy = await libFindCopy(db, code, sid);
+  const loan = await libOpenLoan(db, copy.id);
+  if (loan) {
+    if (loan.student_id !== sid) fail(400, `「${copy.title}」은(는) 다른 친구가 빌려 간 책이에요. 선생님께 보여 드려요`);
+    if (body.mode === 'out') return { action: 'mine', book: libBookOut(copy) };
+    return libReturn(db, loan, copy, user.id, 'student');
+  }
+  if (body.mode === 'in') fail(400, `「${copy.title}」은(는) 내가 빌린 책이 아니에요`);
+  return libLend(db, await getSettings(db), copy, sid, user.id, 'student');
+}, STUDENT);

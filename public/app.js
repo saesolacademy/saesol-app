@@ -247,12 +247,12 @@
   const NAV = [
     { group: null, items: [['', '🏠', '대시보드']] },
     { group: '원장 전용', owner: true, items: [['teachers', '👥', '선생님 계정'], ['work', '🏫', '학원 접속 기록'], ['courses', '🗂️', '반 관리'], ['timetable', '📅', '선생님 시간표'], ['periods', '🗓️', '피드백 기간'], ['bills', '🧾', '청구서 보내기'], ['payimport', '💳', '결제·입금 대조'], ['finance', '💰', '매출·수익 🔒'], ['reports', '📊', '학습 보고서'], ['settings', '⚙️', '설정']] },
-    { group: '학생 관리', items: [['attendance', '✅', '출결·수업 일지'], ['makeup', '🔁', '보강 수업'], ['online', '💻', 'LEDDI 과제', 'owner'], ['word', '📝', '단어시험 채점'], ['hwphotos', '📸', '숙제 사진'], ['logs', '📒', '일지 모아 보기'], ['progress', '📈', '진도표'], ['feedback', '📝', '피드백 작성'], ['risks', '🚨', '이탈 신호 관리'], ['messages', '📨', '피드백·문자 발송 기록'], ['consultations', '💬', '상담 정리']] },
+    { group: '학생 관리', items: [['attendance', '✅', '출결·수업 일지'], ['makeup', '🔁', '보강 수업'], ['online', '💻', 'LEDDI 과제', 'owner'], ['word', '📝', '단어시험 채점'], ['library', '📖', '도서 대여'], ['hwphotos', '📸', '숙제 사진'], ['logs', '📒', '일지 모아 보기'], ['progress', '📈', '진도표'], ['feedback', '📝', '피드백 작성'], ['risks', '🚨', '이탈 신호 관리'], ['messages', '📨', '피드백·문자 발송 기록'], ['consultations', '💬', '상담 정리']] },
     { group: '기본 정보', items: [['students', '🎒', '학생 명부'], ['schools', '🏫', '영주 학교 정보'], ['books', '📚', '교재 관리'], ['courses', '🗂️', '반 학생 넣기', 'manager']] },
   ];
 
   // 감독 계정이 볼 수 있는 화면: 대시보드 · 출결 · 단어시험 채점 · 문자 발송 기록 · 학생 명부(제한)
-  const MANAGER_PAGES = ['', 'attendance', 'word', 'messages', 'students', 'schools', 'books', 'courses', 'me'];
+  const MANAGER_PAGES = ['', 'attendance', 'word', 'library', 'messages', 'students', 'schools', 'books', 'courses', 'me'];
   // 채점 전용 앱(/score): 메뉴 없이 채점 화면만
   const SCORE = window.APP_MODE === 'score';
   function renderScoreShell() {
@@ -332,7 +332,7 @@
   }
   const reload = () => router();
   // 표가 있는 화면에는 언제나 [⬇ 엑셀] 버튼을 달아요 (학생 명부·매출은 따로 있어요)
-  const XLS_TITLES = { attendance: '출결', logs: '일지모아보기', progress: '진도표', messages: '문자발송기록', consultations: '상담', books: '교재', bills: '청구서', courses: '반', teachers: '선생님', risks: '이탈신호', payimport: '입금대조', feedback: '피드백' };
+  const XLS_TITLES = { library: '도서대여', attendance: '출결', logs: '일지모아보기', progress: '진도표', messages: '문자발송기록', consultations: '상담', books: '교재', bills: '청구서', courses: '반', teachers: '선생님', risks: '이탈신호', payimport: '입금대조', feedback: '피드백' };
   function addXlsButton(main, key) {
     if (SCORE || key === 'students' || key === 'finance' || key === 'timetable' || key === 'makeup' || key === 'online' || key === 'riy' || key === 'reports' || key === 'work' || key === 'schools' || key === '' || $('#xlsBtn', main)) return;
     const head = $('.page-head', main);
@@ -3751,6 +3751,7 @@
   async function pageStudent(el, id) {
     const d = await api('GET', `/api/students/${id}`);
     const s = d.student, v = d.view, own = isOwner(), edit = canEditStudents();
+    libStudentCard(el, id); // 📖 읽은 책 카드 (화면이 그려지면 채워요)
     const LIM = !!d.limited; // 감독: 인적사항·연락처·출결·영단어·재시험만
     const tz = todayStr();
     const since30 = (() => { const t = new Date(); t.setDate(t.getDate() - 30); return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`; })();
@@ -3917,6 +3918,7 @@
       <div class="glance mt">${tiles.join('')}</div>
 
       ${limHtml}
+      <div id="libCard"></div>
       <div class="card mt" id="recCard" ${LIM ? 'hidden' : ''}>
         <div class="row"><h2 style="margin:0">학습 기록</h2><span class="space"></span>
           <div class="rtabs no-print">
@@ -5115,6 +5117,389 @@
     draw();
   }
 
+  // ───────── 📖 도서 대여 (바코드) ─────────
+  // 책마다 6자리 바코드 스티커를 붙이고, USB 스캐너(또는 카메라)로 찍어서 빌려주고 돌려받아요.
+  const BC = () => window.SaesolBarcode;
+  const libDue = (l, today) => (l.in_at ? '' : l.due_date && l.due_date < today ? `<span class="chip red">연체 ${Math.round((new Date(today) - new Date(l.due_date)) / 864e5)}일</span>` : l.due_date === today ? '<span class="chip orange">오늘까지</span>' : '');
+  const libBookName = (x) => `${x.level ? `<span class="chip">${h(x.level)}</span> ` : ''}<b>${h(x.title)}</b>${x.series ? ` <span class="small muted">${h(x.series)}</span>` : ''}`;
+  const libVia = (v) => (v === 'student' ? ' <span class="small muted" title="학생이 새솔 노트에서 직접">📱</span>' : '');
+  const LIB_LAYOUTS = {
+    '4x10': { cols: 4, rows: 10, label: 'A4 4칸 × 10줄 (40칸 · 작은 스티커)' },
+    '3x8': { cols: 3, rows: 8, label: 'A4 3칸 × 8줄 (24칸 · 보통)' },
+    '2x7': { cols: 2, rows: 7, label: 'A4 2칸 × 7줄 (14칸 · 크게)' },
+    '2x5': { cols: 2, rows: 5, label: 'A4 2칸 × 5줄 (10칸 · 학생 카드 크기)' },
+  };
+  // 스티커 인쇄: items = [{ code, top, title }]
+  function libPrintModal(items, { kind = 'book' } = {}) {
+    if (!items.length) return toast('인쇄할 것을 골라 주세요');
+    const def = kind === 'student' ? '2x5' : '4x10';
+    modal({
+      title: kind === 'student' ? `🪪 학생 도서 카드 인쇄 (${items.length}장)` : `🏷 바코드 스티커 인쇄 (${items.length}장)`,
+      submitText: '🖨️ 인쇄 화면 열기',
+      body: `<label class="field"><span>종이 (라벨지 칸 수)</span><select name="layout">${Object.entries(LIB_LAYOUTS).map(([k, v]) => `<option value="${k}" ${k === def ? 'selected' : ''}>${h(v.label)}</option>`).join('')}</select></label>
+        <label class="field"><span>앞에서 비울 칸 수 <span class="small muted">(쓰다 남은 라벨지에 이어서 뽑을 때)</span></span><input type="number" name="skip" value="0" min="0" max="60"></label>
+        <div class="small muted">💡 처음에는 <b>보통 종이에 한 번 뽑아서</b> 라벨지 위에 겹쳐 보고 칸이 맞는지 확인해 주세요. 인쇄 창에서 <b>배율 100% · 여백 없음</b>으로 해 주세요. 스티커는 책 <b>뒤표지 아래쪽</b>에 붙이면 찍기 편해요.</div>`,
+      onSubmit: async (v) => {
+        const L = LIB_LAYOUTS[v.layout] || LIB_LAYOUTS[def];
+        const skip = Math.max(0, Math.min(60, Number(v.skip) || 0));
+        const mx = 8, my = 12; // mm
+        const cw = (210 - mx * 2) / L.cols, ch = (297 - my * 2) / L.rows;
+        const cells = [...Array(skip).fill(null), ...items];
+        const pages = [];
+        for (let i = 0; i < cells.length; i += L.cols * L.rows) pages.push(cells.slice(i, i + L.cols * L.rows));
+        const big = L.cols <= 2;
+        const cell = (it) => !it ? '<div class="lb"></div>' : `<div class="lb"><div class="lb-top">${h(it.top || '')}</div><div class="lb-title">${h(it.title || '')}</div><div class="lb-bc">${BC().svg(it.code, { height: 40 })}</div></div>`;
+        const html = `<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8"><title>바코드 인쇄</title><style>
+          @page { size: A4; margin: 0; }
+          * { box-sizing: border-box; } body { margin: 0; font-family: 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif; }
+          .page { width: 210mm; height: 297mm; padding: ${my}mm ${mx}mm; display: grid; grid-template-columns: repeat(${L.cols}, ${cw}mm); grid-template-rows: repeat(${L.rows}, ${ch}mm); page-break-after: always; break-after: page; }
+          .page:last-child { page-break-after: auto; break-after: auto; }
+          .lb { padding: ${big ? '3mm 5mm' : '1.5mm 2.5mm'}; display: flex; flex-direction: column; overflow: hidden; outline: 0.2mm dashed #ddd; }
+          .lb-top { font-size: ${big ? 9 : 6.5}pt; color: #555; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+          .lb-title { font-size: ${big ? 12 : 7.5}pt; font-weight: 700; line-height: 1.15; max-height: 2.3em; overflow: hidden; margin: 0.3mm 0 0.8mm; }
+          .lb-bc { flex: 1; min-height: 0; display: flex; } .lb-bc svg { width: 100%; height: 100%; }
+          @media print { .lb { outline: none; } .tip { display: none; } }
+          .tip { position: fixed; top: 6px; right: 6px; background: #eaf5d6; padding: 8px 12px; border-radius: 8px; font-size: 13px; }
+        </style></head><body><div class="tip">인쇄 창이 안 뜨면 Ctrl+P (휴대폰은 메뉴 → 인쇄)</div>${pages.map((p) => `<div class="page">${p.map(cell).join('')}</div>`).join('')}
+        <script>setTimeout(function(){ window.print(); }, 400);<\/script></body></html>`;
+        const w = window.open('', '_blank');
+        if (!w) throw new Error('팝업이 막혀 있어요. 브라우저 주소창 옆에서 팝업을 허용해 주세요');
+        w.document.open(); w.document.write(html); w.document.close();
+      },
+    });
+  }
+  const libStudentItem = (s) => ({ code: String(900000 + s.id), top: `${state.academy} 도서 대여 카드`, title: `${s.name} ${s.grade || ''}`.trim() });
+  const libCopyItem = (b, c) => ({ code: c.code, top: `${state.academy}${b.level ? ' · ' + b.level : ''}${b.series ? ' · ' + b.series : ''}`, title: b.title });
+
+  // 학생 한 명 독서 기록 (창)
+  async function libStudentModal(sid) {
+    const d = await api('GET', `/api/library/students/${sid}`);
+    const done = d.loans.filter((l) => l.in_at), now = d.loans.filter((l) => !l.in_at);
+    const kinds = new Set(done.map((l) => l.book_id)).size;
+    modal({
+      title: `📖 ${d.student.name} 독서(대여) 기록`, wide: true,
+      body: `<div class="rp-sum"><div><b>${kinds}</b><span>읽은 책 (종)</span></div><div><b>${done.length}</b><span>반납한 횟수</span></div><div><b>${now.length}</b><span>지금 빌린 책</span></div><div><b>${done.filter((l) => l.due_date && l.in_at.slice(0, 10) > l.due_date).length}</b><span>늦게 반납</span></div></div>
+        ${d.loans.length ? `<div class="table-wrap mt"><table class="list" id="libHist"><thead><tr><th>책</th><th>빌린 날</th><th>반납</th><th>바코드</th></tr></thead><tbody>${d.loans.map((l) => `<tr><td>${libBookName(l)}</td><td style="white-space:nowrap">${prettyTime(l.out_at)}${libVia(l.out_via)}</td><td style="white-space:nowrap">${l.in_at ? prettyTime(l.in_at) + libVia(l.in_via) : `<span class="chip blue">읽는 중</span> ${libDue(l, d.today)}<div class="small muted">${prettyDate(l.due_date)}까지</div>`}</td><td class="small muted">${h(l.code)}</td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">아직 빌린 책이 없어요</div>'}`,
+      foot: `<button type="button" class="btn" id="lhCard">🪪 도서 카드 인쇄</button>${d.loans.length ? '<button type="button" class="btn" id="lhXls">⬇ 엑셀</button>' : ''}`,
+      onOpen: (form) => {
+        $('#lhCard', form).onclick = () => libPrintModal([libStudentItem(d.student)], { kind: 'student' });
+        const x = $('#lhXls', form);
+        if (x) x.onclick = () => downloadXlsx(`${d.student.name}_독서기록_${todayStr()}.xlsx`, [{ name: '독서기록', rows: [['레벨', '책 이름', '시리즈', '빌린 날', '반납 예정', '반납한 날', '바코드'], ...d.loans.map((l) => [l.level || '', l.title, l.series || '', prettyTime(l.out_at), l.due_date || '', l.in_at ? prettyTime(l.in_at) : '읽는 중', l.code])] }]);
+      },
+    });
+  }
+  // 학생 명부 화면 안의 '📖 읽은 책' 카드
+  async function libStudentCard(el, sid) {
+    let d;
+    try { d = await api('GET', `/api/library/students/${sid}`); } catch { return; }
+    let box = null;
+    for (let i = 0; i < 30 && !(box = $('#libCard', el)); i++) await new Promise((r) => setTimeout(r, 100));
+    if (!box || !d.loans.length) return;
+    const now = d.loans.filter((l) => !l.in_at), kinds = new Set(d.loans.filter((l) => l.in_at).map((l) => l.book_id)).size;
+    box.innerHTML = `<div class="card mt"><div class="row"><h2 style="margin:0">📖 읽은 책 <span class="small muted">빌려 읽고 반납한 책 ${kinds}권${now.length ? ` · 지금 ${now.length}권 읽는 중` : ''}</span></h2><span class="space"></span><button class="btn sm no-print" id="libAll">전체 기록</button></div>
+      <div class="lib-shelf mt-s">${d.loans.slice(0, 12).map((l) => `<span class="lib-spine ${l.in_at ? '' : 'reading'}" title="${h(prettyTime(l.out_at))}">${l.level ? `<small>${h(l.level)}</small>` : ''}${h(l.title)}${l.in_at ? '' : ' 📖'}</span>`).join('')}${d.loans.length > 12 ? `<span class="small muted">외 ${d.loans.length - 12}건</span>` : ''}</div></div>`;
+    $('#libAll', box).onclick = () => libStudentModal(sid);
+  }
+
+  async function pageLibrary(el, _parts, query) {
+    const tab = ['desk', 'out', 'books', 'students'].includes(query.tab) ? query.tab : 'desk';
+    const d = await api('GET', '/api/library');
+    const today = d.today;
+    const late = d.out.filter((l) => l.due_date && l.due_date < today);
+    const canEdit = isOwner() || isManager();
+    el.innerHTML = `
+      <div class="page-head"><div><h1>📖 도서 대여</h1><p>책 ${d.totals.books}종 · ${d.totals.copies}권 · 지금 빌려 간 책 <b id="libOutN">${d.out.length}</b>권${late.length ? ` · <b class="red-t">연체 ${late.length}권</b>` : ''} · 빌려 가는 기간 ${d.settings.days}일</p></div>
+        <div class="row">${canEdit ? '<button class="btn" id="libSet">⚙️ 대여 규칙</button>' : ''}</div></div>
+      <div class="tabs" style="margin-bottom:12px">
+        <a class="btn ${tab === 'desk' ? 'primary' : ''}" href="#/library">🔖 빌려주기·반납</a>
+        <a class="btn ${tab === 'out' ? 'primary' : ''}" href="#/library?tab=out">📤 빌려 간 책 <span class="small">${d.out.length}</span>${late.length ? ` <span class="chip red" style="padding:0 6px">연체 ${late.length}</span>` : ''}</a>
+        <a class="btn ${tab === 'books' ? 'primary' : ''}" href="#/library?tab=books">📚 책 목록·스티커</a>
+        <a class="btn ${tab === 'students' ? 'primary' : ''}" href="#/library?tab=students">🎒 학생별 독서 기록</a>
+      </div>
+      <div id="libBody"></div>`;
+    const body = $('#libBody', el);
+    const sb = $('#libSet', el);
+    if (sb) sb.onclick = () => modal({
+      title: '⚙️ 대여 규칙',
+      body: `<label class="field"><span>빌려 가는 기간 (일)</span><input type="number" name="days" min="1" max="90" value="${d.settings.days}"></label>
+        <label class="field"><span>한 학생이 한 번에 빌릴 수 있는 책 (권)</span><input type="number" name="max" min="1" max="20" value="${d.settings.max}"></label>
+        <div class="small muted">학생이 새솔 노트로 직접 빌릴 때는 이 권수를 넘으면 막아요. 선생님이 빌려줄 때는 알려 주기만 해요.</div>`,
+      onSubmit: async (v) => { await api('PUT', '/api/library/settings', v); toast('저장했어요'); router(); },
+    });
+    if (tab === 'desk') return libDesk(body, d);
+    if (tab === 'out') return libOut(body, d);
+    if (tab === 'books') return libBooks(body, canEdit);
+    return libStudents(body, d);
+  }
+
+  // 🔖 데스크: 바코드 찍기
+  function libDesk(el, d) {
+    const st = (state.libDesk = state.libDesk || { sid: null, mode: 'auto', pending: null });
+    if (st.sid && !d.students.some((s) => s.id === st.sid)) st.sid = null;
+    const MODES = { auto: ['🔄 자동', '빌려 간 책이면 반납, 아니면 고른 학생에게 대여'], out: ['📕 빌려주기만', ''], in: ['📗 반납만', '학생을 안 골라도 돼요'] };
+    el.innerHTML = `
+      <div class="grid g2 lib-desk">
+        <div>
+          <div class="card">
+            <div class="row" style="gap:6px">${Object.entries(MODES).map(([k, [l]]) => `<button type="button" class="btn sm ${st.mode === k ? 'primary' : ''}" data-lmode="${k}">${l}</button>`).join('')}<span class="small muted">${h(MODES[st.mode][1])}</span></div>
+            <form id="lbF" class="row mt" style="gap:6px;flex-wrap:nowrap"><input type="text" id="lbScan" class="lib-scan" inputmode="numeric" autocomplete="off" placeholder="🔖 여기를 누르고 바코드를 찍어 주세요"><button class="btn primary">확인</button><button type="button" class="btn" id="lbCam" title="휴대폰·태블릿 카메라로 찍기">📷</button></form>
+            <div id="lbRes" class="lib-res"><div class="small muted">USB 스캐너로 <b>학생 카드</b>나 <b>책 바코드</b>를 찍으면 바로 처리돼요. 스캐너가 없으면 📷 카메라나 숫자 입력도 돼요.</div></div>
+          </div>
+          <div class="card mt">
+            <div class="row lib-bar"><h2 style="margin:0">🎒 학생</h2><span class="space"></span><input type="text" id="lbStuQ" placeholder="이름으로 찾기" autocomplete="off" style="max-width:180px"></div>
+            <div id="lbStuList" class="lib-stu-list"></div>
+            <div id="lbSel" class="mt-s"></div>
+          </div>
+        </div>
+        <div class="card"><h2>🕘 최근 기록 <span class="small muted">오늘·어제</span></h2><div id="lbRecent"></div></div>
+      </div>
+      <details class="card mt small"><summary><b>처음 시작하는 순서</b></summary>
+        <ol style="margin:8px 0 0;padding-left:20px;line-height:1.9">
+          <li><a href="#/library?tab=books">📚 책 목록</a>에서 책을 넣어요 (엑셀 양식으로 한꺼번에 넣을 수 있어요). 같은 책이 여러 권이면 권수를 적으면 권마다 번호가 따로 생겨요.</li>
+          <li>책을 고르고 <b>🏷 스티커 인쇄</b> → 라벨지에 뽑아서 책 뒤표지에 붙여요.</li>
+          <li><a href="#/library?tab=students">🎒 학생별 독서 기록</a>에서 <b>🪪 학생 카드</b>를 뽑아 두면, 학생 카드 찍기 → 책 찍기 두 번으로 끝나요. (카드 없이 이름으로 골라도 돼요)</li>
+          <li>USB 바코드 스캐너를 컴퓨터에 꽂고, 위 칸을 한 번 누른 다음 찍으면 돼요. 반납은 책만 찍으면 저절로 돼요.</li>
+          <li>학생은 새솔 노트에서 <b>📚 도서 대여</b> → 카메라로 책 바코드를 찍어 직접 빌리고 반납할 수 있어요.</li>
+        </ol></details>`;
+    const scan = $('#lbScan', el), res = $('#lbRes', el);
+    const show = (cls, html) => { res.className = `lib-res ${cls}`; res.innerHTML = html; };
+    const stuOf = (id) => d.students.find((s) => s.id === id);
+    const refresh = async () => {
+      try { const nd = await api('GET', '/api/library'); Object.assign(d, nd); const n = $('#libOutN'); if (n) n.textContent = d.out.length; } catch {}
+      drawSel(); drawRecent();
+    };
+    function drawSel() {
+      const box = $('#lbSel', el);
+      const s = st.sid && stuOf(st.sid);
+      if (!s) { box.innerHTML = '<div class="small muted">학생 카드를 찍거나, 위에서 이름을 찾아 골라 주세요.</div>'; return; }
+      const mine = d.out.filter((l) => l.student_id === s.id);
+      box.innerHTML = `<div class="lib-sel"><div class="row"><b style="font-size:18px">${h(s.name)}</b><span class="small muted">${h(s.school || '')} ${h(s.grade || '')}</span><span class="space"></span><button type="button" class="btn sm" id="lbHist">📖 읽은 책 ${s.read_n}권</button><button type="button" class="btn sm" id="lbClr">✕ 선택 해제</button></div>
+        ${mine.length ? mine.map((l) => `<div class="s-item"><div class="s-main">${libBookName(l)}<div class="small muted">${prettyTime(l.out_at)} 빌림 · ${prettyDate(l.due_date)}까지 ${libDue(l, d.today)}</div></div><button type="button" class="btn sm" data-lret="${l.id}">반납</button></div>`).join('') : '<div class="small muted mt-s">지금 빌린 책이 없어요. 책 바코드를 찍으면 빌려줘요.</div>'}</div>`;
+      $('#lbClr', box).onclick = () => { st.sid = null; st.pending = null; drawSel(); scan.focus(); };
+      $('#lbHist', box).onclick = () => libStudentModal(s.id);
+      $$('[data-lret]', box).forEach((b) => (b.onclick = async () => { try { const r = await api('POST', `/api/library/loans/${b.dataset.lret}/return`); BC().beep(true); show('in', `📗 <b>반납</b> 「${h(r.book ? r.book.title : '')}」`); refresh(); } catch (e) { toast(e.message); } scan.focus(); }));
+    }
+    function drawRecent() {
+      const box = $('#lbRecent', el);
+      const ev = [];
+      for (const l of d.recent) {
+        if (l.in_at) ev.push({ t: l.in_at, kind: 'in', l });
+        ev.push({ t: l.out_at, kind: 'out', l });
+      }
+      ev.sort((a, b) => (a.t < b.t ? 1 : -1));
+      const since = new Date(Date.now() - 2 * 864e5).toISOString().replace('T', ' ').slice(0, 19);
+      const list = ev.filter((e) => e.t >= since).slice(0, 60);
+      box.innerHTML = list.length ? list.map((e) => `<div class="s-item"><span class="chip ${e.kind === 'out' ? 'orange' : 'green'}">${e.kind === 'out' ? '대여' : '반납'}</span><div class="s-main"><b>${h(e.l.student_name || '')}</b> · ${h(e.l.title)}<div class="small muted">${prettyTime(e.t)}${libVia(e.kind === 'out' ? e.l.out_via : e.l.in_via)} · ${h((e.kind === 'out' ? e.l.out_by_name : e.l.in_by_name) || '')}</div></div>
+        <button type="button" class="btn sm" data-lundo="${e.kind}:${e.l.id}" title="잘못 찍었으면 취소">취소</button></div>`).join('') : '<div class="empty">아직 기록이 없어요</div>';
+      $$('[data-lundo]', box).forEach((b) => (b.onclick = async () => {
+        const [k, id] = b.dataset.lundo.split(':');
+        if (!confirm(k === 'out' ? '이 대여 기록을 지울까요? (잘못 찍었을 때)' : '반납을 취소할까요? (다시 빌려 간 상태가 돼요)')) return;
+        try { await api(k === 'out' ? 'DELETE' : 'POST', k === 'out' ? `/api/library/loans/${id}` : `/api/library/loans/${id}/undo-return`); toast('취소했어요'); refresh(); } catch (e) { toast(e.message); }
+      }));
+    }
+    const pick = async (id) => {
+      st.sid = id; $('#lbStuQ', el).value = ''; $('#lbStuList', el).innerHTML = '';
+      drawSel();
+      if (st.pending) { const c = st.pending; st.pending = null; await doScan(c); }
+      scan.focus();
+    };
+    async function doScan(code) {
+      code = String(code || '').trim();
+      if (!code) return;
+      try {
+        const r = await api('POST', '/api/library/scan', { code, student_id: st.sid, mode: st.mode });
+        if (r.action === 'student') {
+          BC().beep(true);
+          const s = stuOf(r.student.id);
+          if (!s) return show('err', `🎒 ${h(r.student.name)} 학생은 재원생이 아니에요 (${h(r.student.status)})`);
+          show('ok', `🎒 <b>${h(r.student.name)}</b> 학생을 골랐어요. 이제 책 바코드를 찍어 주세요`);
+          return pick(s.id);
+        }
+        if (r.action === 'need_student') {
+          BC().beep(false); st.pending = code;
+          show('warn', `📕 「<b>${h(r.book.title)}</b>」 — 누가 빌려 가나요? <b>학생 카드를 찍거나 이름을 골라 주세요.</b> 고르면 바로 빌려줘요`);
+          $('#lbStuQ', el).focus(); return;
+        }
+        if (r.action === 'same') { BC().beep(false); return show('warn', `「${h(r.book.title)}」은(는) 방금 ${h(r.student.name)} 학생에게 빌려줬어요 (두 번 찍혔어요). 반납하려면 위에서 <b>📗 반납만</b>을 누르고 찍어 주세요`); }
+        BC().beep(true);
+        if (r.action === 'lent') show('out', `📕 <b>대여</b> 「<b>${h(r.book.title)}</b>」 → ${h(r.student.name)} <span class="small">· ${prettyDate(r.due_date)}까지</span>${r.read_before ? `<div class="small">🔁 전에도 ${r.read_before}번 빌려 읽은 책이에요</div>` : ''}${r.over_max ? `<div class="small">⚠️ 지금 ${r.holding}권 빌렸어요 (규칙 ${r.max}권)</div>` : ''}`);
+        if (r.action === 'returned') show('in', `📗 <b>반납</b> 「<b>${h(r.book.title)}</b>」 ← ${h(r.student.name)}${r.late_days ? ` <span class="chip red">${r.late_days}일 늦음</span>` : ''}`);
+        refresh();
+      } catch (e) { BC().beep(false); show('err', `😥 ${h(e.message)}`); }
+    }
+    $('#lbF', el).onsubmit = (e) => { e.preventDefault(); const v = scan.value; scan.value = ''; doScan(v); scan.focus(); };
+    $('#lbCam', el).onclick = () => BC().camera({ title: '📷 학생 카드·책 바코드 찍기', hint: '찍을 때마다 바로 처리돼요. 다 하면 [닫기]', continuous: true, onCode: (c) => doScan(c) });
+    $$('[data-lmode]', el).forEach((b) => (b.onclick = () => { st.mode = b.dataset.lmode; libDesk(el, d); }));
+    const q = $('#lbStuQ', el);
+    q.oninput = () => {
+      const t = q.value.trim();
+      const list = t ? d.students.filter((s) => s.name.includes(t)).slice(0, 8) : [];
+      $('#lbStuList', el).innerHTML = list.map((s) => `<button type="button" class="btn sm" data-lpick="${s.id}">${h(s.name)} <span class="small muted">${h(s.grade || '')}</span>${s.holding ? ` <span class="chip orange" style="padding:0 6px">${s.holding}권</span>` : ''}</button>`).join('') || (t ? '<span class="small muted">찾는 학생이 없어요</span>' : '');
+      $$('[data-lpick]', el).forEach((b) => (b.onclick = () => pick(Number(b.dataset.lpick))));
+    };
+    q.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); const b = $('[data-lpick]', el); if (b) b.click(); else if (/^\d{6,}$/.test(q.value.trim())) { const v = q.value; q.value = ''; doScan(v); } } };
+    // 다른 곳을 누른 상태에서 스캐너로 찍어도 바코드 칸으로 들어가게
+    const onKey = (e) => {
+      if (!document.body.contains(scan)) return document.removeEventListener('keydown', onKey);
+      const a = document.activeElement;
+      if (/^\d$/.test(e.key) && !(a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) && !$('.modal-back')) scan.focus();
+    };
+    document.addEventListener('keydown', onKey);
+    drawSel(); drawRecent();
+    setTimeout(() => scan.focus(), 50);
+  }
+
+  // 📤 빌려 간 책
+  function libOut(el, d) {
+    const only = state.libLateOnly;
+    const list = d.out.filter((l) => !only || (l.due_date && l.due_date < d.today)).sort((a, b) => String(a.due_date).localeCompare(String(b.due_date)));
+    el.innerHTML = `<div class="card"><div class="row"><label class="inline-check"><input type="checkbox" id="loLate" ${only ? 'checked' : ''}> 연체만 보기</label><span class="space"></span><span class="small muted">${list.length}권</span></div>
+      ${list.length ? `<div class="table-wrap mt-s"><table class="list"><thead><tr><th>학생</th><th>책</th><th>바코드</th><th>빌린 날</th><th>반납 예정</th><th></th></tr></thead><tbody>${list.map((l) => `<tr>
+        <td style="white-space:nowrap"><a href="#" data-lhist="${l.student_id}"><b>${h(l.student_name || '')}</b></a> <span class="small muted">${h(l.grade || '')}</span></td><td>${libBookName(l)}</td><td class="small muted">${h(l.code)}</td>
+        <td style="white-space:nowrap">${prettyTime(l.out_at)}${libVia(l.out_via)}</td><td style="white-space:nowrap">${prettyDate(l.due_date)} ${libDue(l, d.today)}</td>
+        <td style="white-space:nowrap;text-align:right"><button class="btn sm" data-lext="${l.id}" data-due="${h(l.due_date || '')}">연장</button> <button class="btn sm primary" data-lret="${l.id}">반납</button></td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">빌려 간 책이 없어요 👏</div>'}</div>`;
+    $('#loLate', el).onchange = (e) => { state.libLateOnly = e.target.checked; libOut(el, d); };
+    $$('[data-lhist]', el).forEach((a) => (a.onclick = (e) => { e.preventDefault(); libStudentModal(Number(a.dataset.lhist)); }));
+    $$('[data-lret]', el).forEach((b) => (b.onclick = async () => { try { await api('POST', `/api/library/loans/${b.dataset.lret}/return`); toast('반납했어요'); router(); } catch (e) { toast(e.message); } }));
+    $$('[data-lext]', el).forEach((b) => (b.onclick = () => {
+      const base = b.dataset.due && b.dataset.due > d.today ? b.dataset.due : d.today;
+      const nd = new Date(base + 'T00:00:00'); nd.setDate(nd.getDate() + 7);
+      const def = `${nd.getFullYear()}-${String(nd.getMonth() + 1).padStart(2, '0')}-${String(nd.getDate()).padStart(2, '0')}`;
+      modal({ title: '반납 날짜 바꾸기', body: `<label class="field"><span>언제까지</span><input type="date" name="due_date" value="${def}"></label>`, onSubmit: async (v) => { await api('PATCH', `/api/library/loans/${b.dataset.lext}`, v); toast('바꿨어요'); router(); } });
+    }));
+  }
+
+  // 📚 책 목록 · 스티커
+  async function libBooks(el, canEdit) {
+    const d = await api('GET', '/api/library/books');
+    const f = (state.libBookF = state.libBookF || { q: '', level: '' });
+    const levels = [...new Set(d.books.map((b) => b.level).filter(Boolean))].sort((a, b) => String(a).localeCompare(String(b), 'ko', { numeric: true }));
+    const picked = (state.libPicked = state.libPicked || new Set());
+    const draw = () => {
+      const t = f.q.trim().toLowerCase();
+      const list = d.books.filter((b) => (!f.level || b.level === f.level) && (!t || `${b.title} ${b.series || ''} ${b.copies.map((c) => c.code).join(' ')}`.toLowerCase().includes(t)));
+      const COPY_CLS = { 분실: 'red', 파손: 'orange', 폐기: '' };
+      $('#lbList', el).innerHTML = list.length ? `<div class="table-wrap"><table class="list"><thead><tr><th><input type="checkbox" id="lbAllChk" title="모두 고르기" ${list.every((b) => picked.has(b.id)) ? 'checked' : ''}></th><th>레벨</th><th>책 이름</th><th>권 (바코드)</th><th>빌려 감</th><th>누적</th>${canEdit ? '<th></th>' : ''}</tr></thead><tbody>${list.map((b) => {
+        const live = b.copies.filter((c) => c.status !== '폐기'), outN = b.copies.filter((c) => c.loan_id).length;
+        return `<tr><td><input type="checkbox" data-lbpick="${b.id}" ${picked.has(b.id) ? 'checked' : ''}></td><td>${h(b.level || '')}</td>
+          <td><b>${h(b.title)}</b>${b.series ? `<div class="small muted">${h(b.series)}</div>` : ''}${b.isbn ? `<div class="small muted">ISBN ${h(b.isbn)}</div>` : ''}</td>
+          <td><div class="lib-copies">${b.copies.filter((c) => c.status !== '폐기').map((c) => `<button type="button" class="chip ${c.loan_id ? 'orange' : COPY_CLS[c.status] ?? 'green'}" data-lbcopy="${c.id}" title="${c.loan_id ? h(c.student_name + ' · ' + c.due_date + '까지') : h(c.status)}">${h(c.code)}${c.loan_id ? ` · ${h(c.student_name || '')}` : c.status !== '정상' ? ` · ${h(c.status)}` : ''}</button>`).join('')}</div></td>
+          <td>${outN}/${live.length}</td><td>${b.loans_n}</td>
+          ${canEdit ? `<td style="white-space:nowrap;text-align:right"><button class="btn sm" data-lbadd="${b.id}">＋권</button> <button class="btn sm" data-lbedit="${b.id}">고치기</button> <button class="btn sm danger-ghost" data-lbdel="${b.id}">✕</button></td>` : ''}</tr>`;
+      }).join('')}</tbody></table></div>` : `<div class="empty">${d.books.length ? '찾는 책이 없어요' : '아직 책이 없어요. [＋ 책 넣기]나 엑셀로 넣어 주세요'}</div>`;
+      $('#lbPickN', el).textContent = picked.size ? `${picked.size}종 고름` : '';
+      $$('[data-lbpick]', el).forEach((c) => (c.onchange = () => { c.checked ? picked.add(Number(c.dataset.lbpick)) : picked.delete(Number(c.dataset.lbpick)); $('#lbPickN', el).textContent = picked.size ? `${picked.size}종 고름` : ''; }));
+      const all = $('#lbAllChk', el);
+      if (all) all.onchange = () => { list.forEach((b) => (all.checked ? picked.add(b.id) : picked.delete(b.id))); draw(); };
+      $$('[data-lbcopy]', el).forEach((b) => (b.onclick = () => copyModal(Number(b.dataset.lbcopy))));
+      $$('[data-lbadd]', el).forEach((b) => (b.onclick = () => modal({ title: '＋ 권 추가', body: '<label class="field"><span>몇 권 더?</span><input type="number" name="n" value="1" min="1" max="50"></label><label class="inline-check"><input type="checkbox" name="print" checked> 새 권 스티커 바로 인쇄</label>', onSubmit: async (v) => { const r = await api('POST', `/api/library/books/${b.dataset.lbadd}/copies`, { n: v.n }); toast(`${r.added.length}권 추가했어요`); const bk = d.books.find((x) => x.id === Number(b.dataset.lbadd)); if (v.print) libPrintModal(r.added.map((c) => libCopyItem(bk, c))); reload(); } })));
+      $$('[data-lbedit]', el).forEach((b) => (b.onclick = () => bookModal(d.books.find((x) => x.id === Number(b.dataset.lbedit)))));
+      $$('[data-lbdel]', el).forEach((b) => (b.onclick = async () => { const bk = d.books.find((x) => x.id === Number(b.dataset.lbdel)); if (!confirm(`「${bk.title}」을(를) 목록에서 지울까요?\n학생들이 빌렸던 기록은 남아요.`)) return; try { await api('DELETE', `/api/library/books/${bk.id}`); picked.delete(bk.id); toast('지웠어요'); reload(); } catch (e) { toast(e.message); } }));
+    };
+    const reload = () => libBooks(el, canEdit);
+    function bookModal(b) {
+      modal({
+        title: b ? '책 고치기' : '＋ 책 넣기',
+        body: `<label class="field"><span>책 이름 *</span><input type="text" name="title" value="${h(b ? b.title : '')}" required placeholder="예: The Gingerbread Man"></label>
+          <div class="grid g2"><label class="field"><span>레벨</span><input type="text" name="level" value="${h(b ? b.level || '' : '')}" placeholder="예: 1, 2, AR 1.5" list="lbLv"><datalist id="lbLv">${levels.map((l) => `<option value="${h(l)}">`).join('')}</datalist></label>
+          <label class="field"><span>시리즈</span><input type="text" name="series" value="${h(b ? b.series || '' : '')}" placeholder="예: Read It Yourself"></label></div>
+          <div class="grid g2">${b ? '' : '<label class="field"><span>몇 권 있나요?</span><input type="number" name="copies" value="1" min="1" max="50"></label>'}
+          <label class="field"><span>ISBN <span class="small muted">(선택 · 책 뒤 바코드 13자리)</span></span><input type="text" name="isbn" inputmode="numeric" value="${h(b ? b.isbn || '' : '')}"></label></div>
+          <label class="field"><span>메모</span><input type="text" name="memo" value="${h(b ? b.memo || '' : '')}"></label>
+          ${b ? '' : '<label class="inline-check"><input type="checkbox" name="print" checked> 넣고 나서 스티커 바로 인쇄</label>'}`,
+        onSubmit: async (v) => {
+          if (b) { await api('PUT', `/api/library/books/${b.id}`, v); toast('저장했어요'); return reload(); }
+          const r = await api('POST', '/api/library/books', v);
+          toast('넣었어요');
+          if (v.print) { const nd = await api('GET', '/api/library/books'); const bk = nd.books.find((x) => x.id === r.id); if (bk) libPrintModal(bk.copies.map((c) => libCopyItem(bk, c))); }
+          reload();
+        },
+      });
+    }
+    async function copyModal(cid) {
+      const b = d.books.find((x) => x.copies.some((c) => c.id === cid)), c = b.copies.find((x) => x.id === cid);
+      modal({
+        title: `${b.title} · ${c.code}`,
+        body: `<div class="lib-bc-view">${BC().svg(c.code, { height: 36 })}</div>
+          ${c.loan_id ? `<div class="banner info">📖 <b>${h(c.student_name)}</b> 학생이 빌려 갔어요 · ${prettyDate(c.due_date)}까지</div>` : ''}
+          ${canEdit ? `<label class="field"><span>상태</span><select name="status">${['정상', '분실', '파손', '폐기'].map((s) => `<option ${s === c.status ? 'selected' : ''}>${s}</option>`).join('')}</select></label>
+          <label class="field"><span>메모</span><input type="text" name="memo" value="${h(c.memo || '')}" placeholder="예: 표지 찢어짐"></label>` : ''}`,
+        foot: `<button type="button" class="btn" id="cpPrint">🏷 이 권 스티커 다시 인쇄</button>${canEdit ? '<button type="button" class="btn danger-ghost" id="cpDel">이 권 지우기</button>' : ''}`,
+        onSubmit: canEdit ? async (v) => { await api('PATCH', `/api/library/copies/${cid}`, v); toast('저장했어요'); reload(); } : null,
+        onOpen: (form, close) => {
+          $('#cpPrint', form).onclick = () => { close(); libPrintModal([libCopyItem(b, c)]); };
+          const del = $('#cpDel', form);
+          if (del) del.onclick = async () => { if (!confirm(`${c.code} 한 권을 지울까요?`)) return; try { const r = await api('DELETE', `/api/library/copies/${cid}`); toast(r.kept ? '빌린 기록이 있어서 "폐기"로 바꿨어요' : '지웠어요'); close(); reload(); } catch (e) { toast(e.message); } };
+        },
+      });
+    }
+    el.innerHTML = `<div class="card">
+        <div class="row lib-bar" style="gap:6px"><input type="text" id="lbQ" placeholder="🔍 책 이름·바코드 찾기" value="${h(f.q)}" style="max-width:220px"><select id="lbLvF"><option value="">레벨 전체</option>${levels.map((l) => `<option ${l === f.level ? 'selected' : ''}>${h(l)}</option>`).join('')}</select><span class="space"></span>
+          <span class="small muted" id="lbPickN"></span><button class="btn" id="lbPrint">🏷 고른 책 스티커 인쇄</button>
+          ${canEdit ? '<button class="btn" id="lbTpl">⬇ 엑셀 양식</button><label class="btn">⬆ 엑셀로 넣기<input type="file" id="lbFile" accept=".xlsx,.csv" hidden></label><button class="btn primary" id="lbNew">＋ 책 넣기</button>' : ''}</div>
+        <div id="lbList" class="mt"></div></div>
+      <div class="small muted mt-s">초록 = 빌려줄 수 있음 · 주황 = 빌려 감 · 빨강 = 분실. 바코드 번호를 누르면 상태를 바꾸거나 스티커를 다시 뽑을 수 있어요.</div>`;
+    $('#lbQ', el).oninput = (e) => { f.q = e.target.value; draw(); };
+    $('#lbLvF', el).onchange = (e) => { f.level = e.target.value; draw(); };
+    $('#lbPrint', el).onclick = () => {
+      const items = [];
+      for (const b of d.books) if (picked.has(b.id)) for (const c of b.copies) if (c.status === '정상') items.push(libCopyItem(b, c));
+      if (!items.length) return toast('왼쪽 칸에서 인쇄할 책을 골라 주세요');
+      libPrintModal(items);
+    };
+    if (canEdit) {
+      $('#lbNew', el).onclick = () => bookModal(null);
+      $('#lbTpl', el).onclick = () => downloadXlsx('도서대여_책목록_양식.xlsx', [{ name: '책 목록', rows: [['책 이름', '레벨', '시리즈', '권수', 'ISBN(선택)'], ...(d.books.length ? d.books.map((b) => [b.title, b.level || '', b.series || '', b.copies.filter((c) => c.status !== '폐기').length, b.isbn || '']) : [['(예) The Gingerbread Man', '1', 'Read It Yourself', 2, '']])] }]);
+      $('#lbFile', el).onchange = async (e) => {
+        const file = e.target.files[0]; if (!file) return;
+        try {
+          const grid = /\.csv$/i.test(file.name) ? (await file.text()).replace(/^﻿/, '').split(/\r?\n/).map((l) => l.split(',')) : await readXlsx(file);
+          const rows = grid.slice(1).filter((r) => r && String(r[0] || '').trim() && !/^\(예\)/.test(String(r[0]))).map((r) => ({ title: String(r[0]).trim(), level: String(r[1] ?? '').trim(), series: String(r[2] ?? '').trim(), copies: Number(String(r[3] ?? '').replace(/\D/g, '')) || 1, isbn: String(r[4] ?? '').trim() }));
+          if (!rows.length) return toast('넣을 책이 없어요. 양식 2번째 줄부터 적어 주세요');
+          let added = 0, copies = 0, same = 0; const errors = [];
+          for (let i = 0; i < rows.length; i += 100) {
+            toast(`올리는 중… ${Math.min(i + 100, rows.length)}/${rows.length}`);
+            const r = await api('POST', '/api/library/books/import', { rows: rows.slice(i, i + 100) });
+            added += r.added; copies += r.copies; same += r.same; errors.push(...r.errors.map((x) => x.replace(/^(\d+)번째/, (_, n) => `${Number(n) + i}번째`)));
+          }
+          toast(`새 책 ${added}종 · 새 바코드 ${copies}권${same ? ` · 이미 있음 ${same}종` : ''}`);
+          if (errors.length) alert(`못 넣은 줄이 있어요:\n${errors.slice(0, 20).join('\n')}`);
+          reload();
+        } catch (err) { toast(err.message); }
+        e.target.value = '';
+      };
+    }
+    draw();
+  }
+
+  // 🎒 학생별 독서 기록 · 학생 카드
+  function libStudents(el, d) {
+    const picked = new Set();
+    const f = (state.libStuF = state.libStuF || { q: '', sort: 'name' });
+    const draw = () => {
+      const t = f.q.trim();
+      let list = d.students.filter((s) => !t || s.name.includes(t) || String(s.grade || '').includes(t) || String(s.school || '').includes(t));
+      if (f.sort === 'read') list = [...list].sort((a, b) => b.read_n - a.read_n || a.name.localeCompare(b.name, 'ko'));
+      if (f.sort === 'recent') list = [...list].sort((a, b) => String(b.last_out || '').localeCompare(String(a.last_out || '')));
+      $('#lsList', el).innerHTML = list.length ? `<div class="table-wrap"><table class="list"><thead><tr><th><input type="checkbox" id="lsAll" ${list.every((x) => picked.has(x.id)) ? 'checked' : ''}></th><th>이름</th><th>학교·학년</th><th>지금 빌림</th><th>읽은 책</th><th>최근 대여</th><th></th></tr></thead><tbody>${list.map((s) => `<tr>
+        <td><input type="checkbox" data-lspick="${s.id}" ${picked.has(s.id) ? 'checked' : ''}></td><td><b>${h(s.name)}</b></td><td class="small">${h(s.school || '')} ${h(s.grade || '')}</td>
+        <td>${s.holding ? `<span class="chip orange">${s.holding}권</span>` : '<span class="muted">-</span>'}</td><td><b>${s.read_n}</b>권</td><td class="small">${s.last_out ? prettyTime(s.last_out) : '-'}</td>
+        <td style="white-space:nowrap;text-align:right"><button class="btn sm" data-lshist="${s.id}">📖 기록</button></td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">학생이 없어요</div>';
+      $$('[data-lspick]', el).forEach((c) => (c.onchange = () => (c.checked ? picked.add(Number(c.dataset.lspick)) : picked.delete(Number(c.dataset.lspick)))));
+      $('#lsAll', el) && ($('#lsAll', el).onchange = (e) => { list.forEach((s) => (e.target.checked ? picked.add(s.id) : picked.delete(s.id))); draw(); });
+      $$('[data-lshist]', el).forEach((b) => (b.onclick = () => libStudentModal(Number(b.dataset.lshist))));
+    };
+    el.innerHTML = `<div class="card"><div class="row lib-bar" style="gap:6px"><input type="text" id="lsQ" placeholder="🔍 이름·학교·학년" value="${h(f.q)}" style="max-width:200px">
+        <select id="lsSort"><option value="name">이름순</option><option value="read" ${f.sort === 'read' ? 'selected' : ''}>많이 읽은 순</option><option value="recent" ${f.sort === 'recent' ? 'selected' : ''}>최근 빌린 순</option></select>
+        <span class="space"></span><button class="btn" id="lsCard">🪪 고른 학생 도서 카드 인쇄</button></div>
+      <div id="lsList" class="mt"></div></div>
+      <div class="small muted mt-s">🪪 도서 카드: 학생마다 바코드 카드를 뽑아 두면, 카드 찍기 → 책 찍기로 바로 빌려줄 수 있어요. 읽은 책 = 빌려 가서 반납까지 한 책(같은 책은 1권으로 셈).</div>`;
+    $('#lsQ', el).oninput = (e) => { f.q = e.target.value; draw(); };
+    $('#lsSort', el).onchange = (e) => { f.sort = e.target.value; draw(); };
+    $('#lsCard', el).onclick = () => libPrintModal(d.students.filter((s) => picked.has(s.id)).map(libStudentItem), { kind: 'student' });
+    draw();
+  }
+
   const PAGES = {
     '': { render: pageDashboard },
     attendance: { render: pageAttendance },
@@ -5142,6 +5527,7 @@
     logs: { render: pageLogs },
     word: { render: pageWord },
     progress: { render: pageProgress },
+    library: { render: pageLibrary },
     me: { render: pageMe },
   };
 
