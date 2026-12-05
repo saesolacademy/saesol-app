@@ -5212,7 +5212,7 @@
         <div class="row">${canEdit ? '<button class="btn" id="libSet">⚙️ 대여 규칙</button>' : ''}</div></div>
       <div class="tabs" style="margin-bottom:12px">
         <a class="btn ${tab === 'desk' ? 'primary' : ''}" href="#/library">🔖 빌려주기·반납</a>
-        <a class="btn ${tab === 'out' ? 'primary' : ''}" href="#/library?tab=out">📤 빌려 간 책 <span class="small">${d.out.length}</span>${late.length ? ` <span class="chip red" style="padding:0 6px">연체 ${late.length}</span>` : ''}</a>
+        <a class="btn ${tab === 'out' ? 'primary' : ''}" href="#/library?tab=out">📤 빌려 간 책 <span class="small" id="libOutTab">${d.out.length}</span>${late.length ? ` <span class="chip red" style="padding:0 6px">연체 ${late.length}</span>` : ''}</a>
         <a class="btn ${tab === 'books' ? 'primary' : ''}" href="#/library?tab=books">📚 책 목록·스티커</a>
         <a class="btn ${tab === 'students' ? 'primary' : ''}" href="#/library?tab=students">🎒 학생별 독서 기록</a>
       </div>
@@ -5265,7 +5265,7 @@
     const show = (cls, html) => { res.className = `lib-res ${cls}`; res.innerHTML = html; };
     const stuOf = (id) => d.students.find((s) => s.id === id);
     const refresh = async () => {
-      try { const nd = await api('GET', '/api/library'); Object.assign(d, nd); const n = $('#libOutN'); if (n) n.textContent = d.out.length; } catch {}
+      try { const nd = await api('GET', '/api/library'); Object.assign(d, nd); for (const n of [$('#libOutN'), $('#libOutTab')]) if (n) n.textContent = d.out.length; } catch {}
       drawSel(); drawRecent();
     };
     function drawSel() {
