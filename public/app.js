@@ -843,7 +843,7 @@
     };
     const opt = (v, cur, label) => `<option value="${h(v)}" ${v === cur ? 'selected' : ''}>${h(label || v)}</option>`;
     const bookOpts = (cur) => `${toc.length ? `<optgroup label="📗 목차가 있는 교재">${toc.map((b2) => opt(`toc:${b2.key}`, cur, `${b2.book} ${b2.subject}`)).join('')}</optgroup>` : ''}
-      ${progBooks.length ? `<optgroup label="📚 교재 관리의 교재">${progBooks.map((n) => opt(`free:${n}`, cur, n)).join('')}</optgroup>` : ''}
+      ${progBooks.length ? `<optgroup label="📚 이 반에 등록한 교재">${progBooks.map((n) => opt(`free:${n}`, cur, n)).join('')}</optgroup>` : ''}
       <option value="free:" ${cur === 'free:' ? 'selected' : ''}>✏️ 직접 적기</option>`;
     const tocSelHtml = (t, x) => {
       const uniq = (a) => [...new Set(a)];
@@ -858,7 +858,7 @@
       const freeBook = t ? '' : x.book || '';
       const cur = t ? `toc:${t.key}` : progBooks.includes(freeBook) ? `free:${freeBook}` : 'free:';
       return `<div class="lesson-card tocline" data-tkey="${h(t ? t.key : '')}">
-        <div class="row" style="gap:6px"><select data-tbook style="width:auto;max-width:100%">${bookOpts(cur)}</select>
+        <div class="row" style="gap:6px"><select data-tbook style="width:auto;max-width:100%" ${toc.length || progBooks.length ? '' : 'hidden'}>${bookOpts(cur)}</select>
           <input type="text" data-tfree value="${h(cur === 'free:' ? freeBook : '')}" placeholder="교재 이름" style="flex:1;min-width:120px" ${cur === 'free:' ? '' : 'hidden'}>
           <span class="space"></span><button type="button" class="btn sm" data-tdel>✕</button></div>
         <div class="toc-sel mt-s" ${t ? '' : 'hidden'}>${t ? tocSelHtml(t, x) : ''}</div>
@@ -4653,6 +4653,41 @@
 
 
   // ───────── 교재 관리 ─────────
+  // 📥 예전 프로그램(아이키즈 등) 배부 내역 옮기기: 엑셀 → 미리보기 → 가져오기
+  function importDeliveriesModal() {
+    let rows = [];
+    const HEAD = ['날짜', '학생', '교재', '권수', '금액(1권)', '메모'];
+    modal({
+      title: '📥 배부 내역 가져오기', wide: true, submitText: '가져오기',
+      body: `<p class="small">예전 프로그램에서 배부했지만 <b>아직 돈을 안 받은 교재</b>를 옮겨요. 줄마다 <b>그날 입고 → 같은 날 배부</b>로 기록해서 재고 숫자는 그대로이고, 금액은 <b>청구서 교재비</b>에 들어가요.</p>
+        <div class="row mt-s"><button type="button" class="btn sm" id="idTpl">⬇ 엑셀 양식</button><label class="btn sm primary" style="cursor:pointer">📂 엑셀 파일 고르기<input type="file" id="idFile" accept=".xlsx,.csv" hidden></label><span class="small muted">첫 줄: ${HEAD.join(' · ')}</span></div>
+        <div id="idPrev" class="mt"></div>`,
+      onOpen: (f) => {
+        $('#idTpl', f).onclick = () => downloadXlsx('배부내역_가져오기_양식.xlsx', [{ name: '배부', rows: [HEAD, ['2026-11-07', '(예) 홍길동', '(예) 교재 이름', 1, 20000, '아이키즈']] }]);
+        $('#idFile', f).onchange = async (e) => {
+          const file = e.target.files[0]; if (!file) return;
+          const box = $('#idPrev', f); box.innerHTML = '<div class="small muted">읽는 중…</div>';
+          try {
+            const grid = /\.csv$/i.test(file.name) ? (await file.text()).replace(/^﻿/, '').split(/\r?\n/).map((l) => l.split(',')) : await readXlsx(file);
+            const body = grid.slice(1).filter((r) => r && r.some((c) => String(c ?? '').trim()));
+            const dateOf = (v) => (/^\d{5}(\.\d+)?$/.test(String(v ?? '').trim()) && Number(v) > 30000 ? new Date(Date.UTC(1899, 11, 30) + v * 86400000).toISOString().slice(0, 10) : String(v ?? '').trim());
+            rows = body.filter((r) => !/^\(예\)/.test(String(r[1] || ''))).map((r) => ({ date: dateOf(r[0]), student: r[1], book: r[2], qty: r[3], price: String(r[4] ?? '').replace(/[^\d]/g, ''), memo: r[5] }));
+            const d = await api('POST', '/api/catalog/import-deliveries', { rows, dry: true });
+            box.innerHTML = `<div class="row small"><span class="chip green">가져올 줄 ${d.ok_n}</span>${d.err_n ? `<span class="chip red">못 가져오는 줄 ${d.err_n}</span>` : ''}${d.new_books.length ? `<span class="chip orange">새로 만들 교재 ${d.new_books.length}종</span>` : ''}</div>
+              <div class="table-wrap mt-s" style="max-height:340px;overflow:auto"><table class="list"><thead><tr><th>날짜</th><th>학생</th><th>교재</th><th>권수</th><th>금액</th><th>확인</th></tr></thead><tbody>
+              ${d.rows.map((o) => `<tr><td>${h(o.date)}</td><td>${h(o.student)}</td><td>${h(o.book)}${o.new_book && !o.error ? ' <span class="chip orange">새 교재</span>' : ''}</td><td>${o.qty}</td><td>${o.price != null ? won(o.price * o.qty) : '-'}</td><td>${o.error ? `<span class="red-t small">${h(o.error)}</span>` : '✅'}</td></tr>`).join('')}</tbody></table></div>
+              ${d.err_n ? '<div class="small muted mt-s">빨간 줄은 빼고 가져와요. 엑셀을 고쳐서 다시 고르면 돼요.</div>' : ''}`;
+          } catch (err) { box.innerHTML = `<div class="red-t small">${h(err.message)}</div>`; rows = []; }
+        };
+      },
+      onSubmit: async () => {
+        if (!rows.length) throw new Error('먼저 엑셀 파일을 골라 주세요');
+        const r = await api('POST', '/api/catalog/import-deliveries', { rows });
+        toast(`${r.count}건을 가져왔어요${r.skipped ? ` · ${r.skipped}건은 건너뛰었어요` : ''}`);
+        router();
+      },
+    });
+  }
   async function pageBooks(el, parts, query) {
     if (parts[0]) return pageBook(el, Number(parts[0]));
     const manage = canEditStudents();
@@ -4668,7 +4703,7 @@
     const tabs = (key, list, label) => `<div class="tabs"><button class="btn sm ${!query[key] ? 'primary' : ''}" data-tab="${key}" data-v="">${label}</button>${list.map((x) => `<button class="btn sm ${query[key] === x ? 'primary' : ''}" data-tab="${key}" data-v="${h(x)}">${h(x)}</button>`).join('')}</div>`;
     el.innerHTML = `
       <div class="page-head"><div><h1>교재 관리</h1><p>교재를 등록하고 입고를 기록하면 재고가 자동으로 계산돼요. 학생에게 배부하면 재고에서 빠지고 학생 카드에 기록돼요.</p></div>
-        ${manage ? '<button class="btn primary" id="addBk">＋ 교재 등록</button>' : ''}</div>
+        ${manage ? `<div class="row">${isOwner() || isManager() ? '<button class="btn" id="impDel">📥 배부 내역 가져오기</button>' : ''}<button class="btn primary" id="addBk">＋ 교재 등록</button></div>` : ''}</div>
       <div class="row"><div class="seg bk-status"><button type="button" data-bst="" class="${OFF ? '' : 'on'}">📗 사용 ${d.on_n}</button><button type="button" data-bst="off" class="${OFF ? 'on' : ''}">📕 종료 ${d.off_n}</button></div>
         <span class="small muted">${OFF ? '종료된 교재예요 · 입고·배부는 할 수 없고 기록은 그대로 남아요' : '교재 카드 [자세히] → [종료하기]로 더 쓰지 않는 교재를 종료할 수 있어요'}</span></div>
       <div class="card mt-s">
@@ -4697,6 +4732,7 @@
     $('#bf').onsubmit = (e) => { e.preventDefault(); const f = Object.fromEntries(new FormData(e.target)); go({ supplier: f.supplier, q: f.q, low: f.low ? '1' : '' }); };
     $$('[data-bst]', el).forEach((b) => (b.onclick = () => go({ status: b.dataset.bst })));
     if ($('#addBk')) $('#addBk').onclick = () => bookModal(d);
+    if ($('#impDel')) $('#impDel').onclick = () => importDeliveriesModal();
     $$('[data-in]', el).forEach((b) => (b.onclick = () => stockModal(books.find((x) => x.id === Number(b.dataset.in)), d.suppliers)));
     $$('[data-give]', el).forEach((b) => (b.onclick = () => deliverModal(books.find((x) => x.id === Number(b.dataset.give)))));
   }

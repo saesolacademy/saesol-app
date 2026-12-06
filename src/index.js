@@ -3338,6 +3338,54 @@ route('POST', '/api/catalog/:id/deliver', async ({ db, user, body, params }) => 
   return { ok: true, count: ids.length };
 });
 
+// ── 예전 프로그램(아이키즈 등) 배부 내역 옮기기: 줄마다 그날 입고 → 같은 날 배부 (재고는 그대로, 안 받은 돈은 청구서로)
+route('POST', '/api/catalog/import-deliveries', async ({ db, user, body }) => {
+  const rows = Array.isArray(body.rows) ? body.rows.slice(0, 2000) : [];
+  if (!rows.length) fail(400, '가져올 줄이 없어요');
+  const studs = await q.all(db, `SELECT id, name, status FROM students WHERE id > 0`);
+  const books = await q.all(db, `SELECT id, name, subject, supplier, sale_price, list_price FROM books`);
+  const bookBy = new Map(books.map((b) => [normName(b.name), b]));
+  const out = [];
+  for (const [i, r] of rows.entries()) {
+    const o = { i, date: String(r.date || '').trim(), student: String(r.student || '').trim(), book: String(r.book || '').trim(), qty: Math.max(1, Math.min(99, Number(r.qty) || 1)), price: r.price === '' || r.price == null ? null : money(r.price), memo: clean(r.memo) };
+    if (/^\d{4}[.\/]\d{1,2}[.\/]\d{1,2}$/.test(o.date)) { const [y, m, d] = o.date.split(/[.\/]/); o.date = `${y}-${m.padStart(2, '0')}-${d.padStart(2, '0')}`; }
+    if (!isDate(o.date)) { out.push({ ...o, error: '날짜를 읽을 수 없어요 (예: 2026-11-07)' }); continue; }
+    if (!o.student || !o.book) { out.push({ ...o, error: '학생 또는 교재 이름이 비었어요' }); continue; }
+    let ss = studs.filter((s) => normName(s.name) === normName(o.student));
+    if (ss.length > 1) { const on = ss.filter((s) => s.status === '재원'); if (on.length === 1) ss = on; }
+    if (!ss.length) { out.push({ ...o, error: '학생 명부에 없는 이름이에요' }); continue; }
+    if (ss.length > 1) { out.push({ ...o, error: '같은 이름 학생이 여러 명이에요' }); continue; }
+    o.student_id = ss[0].id;
+    const bk = bookBy.get(normName(o.book));
+    o.book_id = bk ? bk.id : null;
+    o.new_book = !bk;
+    if (o.price == null) o.price = bk ? bk.sale_price ?? bk.list_price ?? null : null;
+    if (o.price == null) { out.push({ ...o, error: '금액이 없어요 (새 교재는 금액을 꼭 적어 주세요)' }); continue; }
+    if (o.book_id && (await q.first(db, 'SELECT id FROM book_deliveries WHERE student_id = ? AND book_id = ? AND date = ?', o.student_id, o.book_id, o.date))) { out.push({ ...o, error: '이미 가져온 배부예요 (같은 날 같은 교재)' }); continue; }
+    out.push(o);
+  }
+  const good = out.filter((o) => !o.error);
+  if (body.dry) return { rows: out, ok_n: good.length, err_n: out.length - good.length, new_books: [...new Set(good.filter((o) => o.new_book).map((o) => o.book))] };
+  // 새 교재 만들기 (교재 관리에 새로 생겨요)
+  for (const o of good.filter((x) => x.new_book)) {
+    const k = normName(o.book);
+    if (!bookBy.has(k)) {
+      const r = await q.run(db, 'INSERT INTO books (name, sale_price, memo) VALUES (?, ?, ?)', o.book, o.price, '예전 배부 내역 옮기며 만든 교재');
+      bookBy.set(k, { id: r.meta.last_row_id, name: o.book, subject: null });
+    }
+    o.book_id = bookBy.get(k).id;
+  }
+  const memo = clean(body.memo) || '아이키즈에서 옮김';
+  const stmts = [];
+  for (const o of good) {
+    const bk = bookBy.get(normName(o.book));
+    stmts.push(db.prepare('INSERT INTO book_stock (book_id, date, qty, supplier, memo, created_by) VALUES (?, ?, ?, ?, ?, ?)').bind(o.book_id, o.date, o.qty, bk.supplier || null, memo, user.id));
+    stmts.push(db.prepare('INSERT INTO book_deliveries (student_id, book_id, date, title, subject, qty, price, memo, given_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').bind(o.student_id, o.book_id, o.date, bk.name, bk.subject || null, o.qty, o.price, o.memo || memo, user.id));
+  }
+  for (let i = 0; i < stmts.length; i += 80) await db.batch(stmts.slice(i, i + 80));
+  return { ok: true, count: good.length, skipped: out.length - good.length, rows: out };
+}, OM);
+
 // ───────── 청구서 ─────────
 // 계좌 글: 청구하는 항목에 맞는 계좌만 넣어요 (교육비 계좌 / 교재비 계좌)
 function accountText(settings, hasTuition, hasBook) {
@@ -3637,9 +3685,8 @@ route('GET', '/api/classlog', async ({ db, user, query }) => {
   }
   const hwChecks = hwSrc ? await q.all(db, 'SELECT id, item_idx, student_id, status, check_date, done_at FROM hw_checks WHERE src_log_id = ?', hwSrc.log_id) : [];
   const hwOpen = await q.all(db, `SELECT h.student_id, COUNT(*) AS n FROM hw_checks h JOIN enrollments e ON e.student_id = h.student_id AND e.course_id = ? WHERE h.done_at IS NULL AND h.status IN ('△', '×') AND h.check_date < ? GROUP BY h.student_id`, course.id, date);
-  // 교재별 진도: 초등 반이 아니면 교재 관리의 교재(같은 학년·과목)를 골라 진도를 적을 수 있어요
-  const lvName = /고\s?[1-3]|고등|HM|수능/i.test(course.name || '') ? '고등' : /중\s?[1-3]|중등|MM|몬스터/i.test(course.name || '') ? '중등' : '';
-  const progBooks = isElemCourseName(course.name) ? [] : (await q.all(db, `SELECT name FROM books WHERE active = 1 ${lvName ? 'AND level = ?' : ''} ${course.subject ? 'AND (subject = ? OR IFNULL(subject, \'\') = \'\')' : ''} ORDER BY name`, ...(lvName ? [lvName] : []), ...(course.subject ? [course.subject] : []))).map((b) => b.name);
+  // 교재별 진도: 그 반의 [📚 교재·일지]에 등록한 교재만 골라요 (등록 안 한 반은 직접 적기)
+  const progBooks = isElemCourseName(course.name) ? [] : (await q.all(db, `SELECT book, MIN(id) AS o FROM course_units WHERE course_id = ? AND IFNULL(TRIM(book), '') != '' GROUP BY book ORDER BY o`, course.id)).map((b) => b.book);
   return { prog_books: progBooks, hw_pick: hwPickCourse(course), log, notes, recent, units, hw_miss: hwMiss, fields: parseFields(course.log_fields), words, tracks: courseTracks(await applyTrackExtras(db, course)), moods: MOODS, hw_src: hwSrc, hw_checks: hwChecks, hw_open: hwOpen, toc: await courseToc(db, course), indiv, indiv_src: indivSrc, indiv_checks: indivChecks, last_book: lastBook, prev_lessons: prevL ? prevL.lessons : null, last_hw_books: lastHwBook };
 });
 
