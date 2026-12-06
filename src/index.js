@@ -3714,10 +3714,21 @@ route('PUT', '/api/classlog', async ({ env, db, user, body }) => {
     for (const uid of unitIds) stmts.push(db.prepare('UPDATE course_units SET done_date = ?, done_log_id = ? WHERE id = ? AND course_id = ? AND (done_log_id IS NULL OR done_log_id = ?)').bind(date, log.id, uid, course.id, log.id));
   }
   if (stmts.length) await db.batch(stmts);
+  await fillWordFromLog(db, course, date, lessons);
   await deriveHw(db, course.id, date);
   await hwNotify(env, db, course, log.id);
   return { ok: true, id: log.id };
 });
+// 일지 Voca(교재·UNIT·시험 유형)를 그날 단어시험 기록의 빈칸에 채워요 (이미 적힌 건 그대로)
+async function fillWordFromLog(db, course, date, lessonsJson) {
+  let ls = []; try { ls = lessonsJson ? JSON.parse(lessonsJson) : []; } catch {}
+  const v = ls.find((x) => isVocaTrack(x.area) && (x.book || x.unit || x.kind));
+  if (!v) return;
+  const book = (isElemCourseName(course.name) && vocaSeries(v.book)) || v.book || null;
+  const range = v.unit ? `UNIT ${String(v.unit).padStart(2, '0')}` : null;
+  await q.run(db, `UPDATE word_tests SET book = CASE WHEN IFNULL(book, '') = '' THEN ? ELSE book END, range = CASE WHEN IFNULL(range, '') = '' THEN ? ELSE range END, kind = IFNULL(kind, ?)
+    WHERE course_id = ? AND date = ? AND (IFNULL(book, '') = '' OR IFNULL(range, '') = '' OR kind IS NULL)`, book, range, v.kind || null, course.id, date);
+}
 
 
 
