@@ -265,13 +265,19 @@
     document.querySelectorAll('[data-zoom]').forEach((im) => (im.onclick = () => window.open(im.src, '_blank')));
     document.querySelectorAll('[data-rec]').forEach((b) => (b.onclick = () => recorder(d.online.find((t) => t.id === Number(b.dataset.rec)))));
     if (window.SaesolPush) SaesolPush.state().then((st) => {
-      let later = false; try { later = localStorage.getItem('pushAskLater') > String(Date.now()); } catch {}
-      if (!['off', 'need-install'].includes(st) || later || !$('.study-sum')) return;
+      // [켜기]를 누른 폰에는 다시 안 보여요 · [나중에]를 누르면 다음 날 다시 물어봐요
+      let later = false, done = false; try { later = Number(localStorage.getItem('pushAskLater') || 0) > Date.now(); done = localStorage.getItem('pushAskDone') === '1'; } catch {}
+      if (!['off', 'need-install'].includes(st) || later || done || !$('.study-sum')) return;
       const c = document.createElement('div'); c.className = 'card push-ask';
       c.innerHTML = `<span style="font-size:22px">🔔</span><div style="flex:1"><b>알림 켜기</b><div class="small muted">새 숙제·재시험·보강을 "띵" 하고 알려 줘요</div></div><button class="btn primary sm" id="pa">켜기</button><button class="btn sm" id="pl">나중에</button>`;
       $('.study-sum').after(c);
-      c.querySelector('#pa').onclick = () => menu();
-      c.querySelector('#pl').onclick = () => { try { localStorage.setItem('pushAskLater', String(Date.now() + 7 * 864e5)); } catch {} c.remove(); };
+      c.querySelector('#pa').onclick = async () => {
+        try { localStorage.setItem('pushAskDone', '1'); } catch {}
+        c.remove();
+        if (st === 'need-install') return menu();
+        try { await SaesolPush.enable(); toast('알림을 켰어요 🔔'); } catch (e) { toast(e.message || '알림을 켜지 못했어요'); menu(); }
+      };
+      c.querySelector('#pl').onclick = () => { try { localStorage.setItem('pushAskLater', String(Date.now() + 864e5)); } catch {} c.remove(); };
     }).catch(() => {});
   }
   // 🔔 숙제·재시험·보강이 생기면 휴대폰으로 "띵"

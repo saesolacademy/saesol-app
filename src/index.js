@@ -3443,6 +3443,14 @@ const RI_BOOKS = ELEM_ENG_TRACKS.find((t) => t.name === 'Reading').books;
 const SL_BOOKS = [...rng(3).map((n) => `Subject Link Starter ${n}`), ...rng(9).map((n) => `Subject Link ${n}`)];
 // 초등영어 반 Voca 교재는 4권으로만
 const ELEM_VOCA4 = ['Read It_Key Word', 'Read It_Word', 'Listening Stage', 'SubjectLink'];
+// 초등 단어 교재는 시리즈 이름으로 묶어요: 'Listening Stage 3' → 'Listening Stage', 'Read It 60-2 키워드' → 'Read It_Key Word'
+function vocaSeries(name) {
+  const n = String(name || '');
+  if (/listening\s*stage|리스닝\s*스테이지/i.test(n)) return 'Listening Stage';
+  if (/subject\s*link|서브젝트?\s*링크/i.test(n)) return 'SubjectLink';
+  if (/read\s*it|리드\s*잇/i.test(n)) return /key\s*word|키\s*워드/i.test(n) ? 'Read It_Key Word' : /word|워드|단어/i.test(n) ? 'Read It_Word' : null;
+  return null;
+}
 function vocaDefaults(courseName) {
   return /초등\s*영어/i.test(String(courseName || '')) ? [...ELEM_VOCA4] : [];
 }
@@ -3898,8 +3906,16 @@ route('GET', '/api/word/class', async ({ db, user, query }) => {
   const settings = await getSettings(db);
   const units = await q.all(db, 'SELECT book, title FROM course_units WHERE course_id = ? ORDER BY seq, id', course.id);
   const last = await q.first(db, 'SELECT book, range, total, kind FROM word_tests WHERE course_id = ? ORDER BY id DESC LIMIT 1', course.id);
+  // 오늘 수업 일지의 Voca(교재·UNIT·시험 유형)를 채점 화면에 미리 넣어 줘요
+  let fromLog = null;
+  {
+    const lg = await q.first(db, 'SELECT lessons FROM class_logs WHERE course_id = ? AND date = ?', course.id, date);
+    let ls = []; try { ls = lg && lg.lessons ? JSON.parse(lg.lessons) : []; } catch {}
+    const v = ls.find((x) => isVocaTrack(x.area) && (x.book || x.unit || x.kind));
+    if (v) fromLog = { book: (isElemCourseName(course.name) && vocaSeries(v.book)) || v.book || '', range: v.unit ? `UNIT ${String(v.unit).padStart(2, '0')}` : '', kind: v.kind || '' };
+  }
   return {
-    course, date, units, last, voca_books: (courseTracks(await applyTrackExtras(db, course)).find((t) => isVocaTrack(t.name)) || {}).books || [], kinds: VOCA_KINDS,
+    course, date, units, last, from_log: fromLog, voca_books: (courseTracks(await applyTrackExtras(db, course)).find((t) => isVocaTrack(t.name)) || {}).books || [], kinds: VOCA_KINDS,
     students: students.map((s) => ({ id: s.id, name: s.name, school: s.school, grade: s.grade, photo_v: s.photo_v, has_phone: !!s.student_phone })),
     tests: tests.map(wordPublic), pending: pending.map(wordPublic), word_hw: wordHw.map((t) => ({ ...wordPublic(t), hw_text: wordHwText(t, settings, isElemGrade((students.find((x) => x.id === t.student_id) || {}).grade) || isElemCourseName(course.name)) })),
     pass_pct: isElemCourseName(course.name) ? 100 : Number(settings.word_pass_pct) || 90, word_books: wordBooks(settings), teacher_has_phone: !!(await q.first(db, 'SELECT phone FROM users WHERE id = ?', course.teacher_id || user.id) || {}).phone,
@@ -3936,7 +3952,7 @@ route('POST', '/api/word/tests', async ({ db, env, user, body, url }) => {
   const date = isDate(body.date) ? body.date : today();
   const r = await q.run(db, `INSERT INTO word_tests (student_id, course_id, teacher_id, date, book, range, total, score, pass_score, passed, attempt, parent_id, memo, photo, photo_v, token, kind, tag)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    sid, course ? course.id : null, user.id, date, clean(body.book) || (prevTest && prevTest.book) || null, clean(body.range) || (prevTest && prevTest.range) || null, total, score, pass, score >= pass ? 1 : 0, attempt, parentId, clean(body.memo), photo, photo ? Date.now() : null, token, VOCA_KINDS.includes(body.kind) ? body.kind : (prevTest && prevTest.kind) || null, score === 0 && ZERO_TAGS.includes(body.tag) ? body.tag : null);
+    sid, course ? course.id : null, user.id, date, (elemTest && vocaSeries(body.book)) || clean(body.book) || (prevTest && prevTest.book) || null, clean(body.range) || (prevTest && prevTest.range) || null, total, score, pass, score >= pass ? 1 : 0, attempt, parentId, clean(body.memo), photo, photo ? Date.now() : null, token, VOCA_KINDS.includes(body.kind) ? body.kind : (prevTest && prevTest.kind) || null, score === 0 && ZERO_TAGS.includes(body.tag) ? body.tag : null);
   const id = r.meta.last_row_id;
   if (score < total) await notifySafe(env, db, await studentUserIds(db, [sid]), { title: '🔤 단어 숙제', body: `틀린 ${total - score}개 — ${elemTest ? WORD_HW_ELEM : settings.word_hw_text || WORD_HW_DEFAULT}`, url: '/study', dedupe: `whw|${id}` });
   // 보내기: 학생 + 담당 선생님 (사진이 있거나 보내기를 골랐을 때)

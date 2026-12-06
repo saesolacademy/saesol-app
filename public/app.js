@@ -1472,6 +1472,8 @@
     const refresh = () => { renderWordClass(box, courseId, date); window.__wordRefreshRt && window.__wordRefreshRt().catch(() => {}); };
     const lastOk = d.last && d.last.book && !/^\s*초등\s*\)/.test(d.last.book);
     const st = { book: lastOk ? d.last.book : '', range: lastOk ? d.last.range || '' : '', total: (d.last && d.last.total) || 20, kind: (d.last && d.last.kind) || '' };
+    // 오늘 수업 일지에 Voca 교재·UNIT·시험 유형을 적었으면 그걸 먼저 써요
+    if (d.from_log) { if (d.from_log.book) { st.book = d.from_log.book; st.range = d.from_log.range || ''; } else if (d.from_log.range) st.range = d.from_log.range; if (d.from_log.kind) st.kind = d.from_log.kind; }
     // 예전에 쓰던 "초등) …" 교재는 목록에 안 보여요
     const books = [...new Set([...(d.voca_books || []), ...d.units.map((u) => u.book).filter(Boolean), ...d.word_books.map((b) => b.name)])].filter((b) => !/^\s*초등\s*\)/.test(b));
     const byStu = new Map();
