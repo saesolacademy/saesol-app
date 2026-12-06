@@ -59,6 +59,8 @@
     return data;
   }
 
+  // 버튼을 눌렀는데 오류가 나면 조용히 멈추지 않고 화면에 알려 줘요
+  window.addEventListener('unhandledrejection', (e) => { const m = e.reason && e.reason.message; if (m) try { toast('오류: ' + m); } catch {} });
   function toast(msg) {
     const box = $('#toast');
     const d = document.createElement('div');
@@ -4357,7 +4359,15 @@
     }));
     $$('[data-stu]', el).forEach((b) => (b.onclick = async () => {
       const c = byId.get(Number(b.dataset.stu));
-      const [{ students }, cur] = await Promise.all([api('GET', '/api/students?status=재원'), api('GET', `/api/courses/${c.id}`)]);
+      if (!c) return toast('반 정보를 찾지 못했어요. 새로고침해 주세요');
+      let students, cur;
+      b.disabled = true;
+      try {
+        const r = await api('GET', `/api/courses/${c.id}/pick`);
+        students = (r.all || []).map((s) => ({ ...s, name: s.name || '(이름 없음)' }));
+        cur = { students: (r.students || []).map((s) => ({ ...s, name: s.name || '(이름 없음)' })) };
+      } catch (e) { b.disabled = false; return toast('학생 목록을 못 불러왔어요: ' + e.message); }
+      b.disabled = false;
       const info = new Map(students.map((s) => [s.id, s]));
       cur.students.forEach((s) => { if (!info.has(s.id)) info.set(s.id, s); }); // 휴원·퇴원생도 이 반에 있으면 빼기에 보여요
       const orig = new Set(cur.students.map((s) => s.id));

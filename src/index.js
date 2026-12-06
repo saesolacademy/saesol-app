@@ -2705,6 +2705,16 @@ route('GET', '/api/courses/:id', async ({ db, user, params }) => {
   return { course, students };
 });
 
+// 학생 넣기·빼기 창: 가벼운 재원생 목록 (수납·교재 계산 없이 이름·학교·학년만)
+route('GET', '/api/courses/:id/pick', async ({ db, user, params }) => {
+  const course = await mustSeeCourse(db, user, Number(params.id));
+  const [cur, all] = await Promise.all([
+    q.all(db, `SELECT s.id, s.name, s.school, s.grade, s.status FROM enrollments e JOIN students s ON s.id = e.student_id WHERE e.course_id = ? ORDER BY s.name`, course.id),
+    q.all(db, `SELECT s.id, s.name, s.school, s.grade, s.status FROM students s WHERE s.status = '재원' ORDER BY s.name`),
+  ]);
+  return { students: cur, all };
+}, OM);
+
 // 요일별 수업 시간: { "월": { start: "18:00", end: "20:00" }, "수": { start: "19:00", end: "21:00" } }
 const isTime = (t) => /^([01]\d|2[0-3]):[0-5]\d$/.test(String(t || ''));
 function parseTimes(raw) {
@@ -2795,15 +2805,18 @@ route(
     const course = await q.first(db, 'SELECT subject FROM courses WHERE id = ?', id);
     const before = new Set((await q.all(db, 'SELECT student_id FROM enrollments WHERE course_id = ?', id)).map((r) => r.student_id));
     const added = ids.filter((sid) => !before.has(sid));
+    const keep = new Set(ids);
+    const removed = [...before].filter((sid) => !keep.has(sid));
     const t = today();
+    // 뺀 학생만 지우고 새 학생만 넣어요 (남는 학생의 개별 수강료는 그대로)
     await db.batch([
-      db.prepare('DELETE FROM enrollments WHERE course_id = ?').bind(id),
-      ...ids.map((sid) => db.prepare('INSERT OR IGNORE INTO enrollments (course_id, student_id) VALUES (?, ?)').bind(id, sid)),
+      ...removed.map((sid) => db.prepare('DELETE FROM enrollments WHERE course_id = ? AND student_id = ?').bind(id, sid)),
+      ...added.map((sid) => db.prepare('INSERT OR IGNORE INTO enrollments (course_id, student_id) VALUES (?, ?)').bind(id, sid)),
       // 새로 들어온 학생: 그 과목 등록일이 없거나 퇴원했던 경우 오늘로 다시 등록
       ...added.map((sid) => db.prepare(`INSERT INTO student_subjects (student_id, subject, start_date) VALUES (?, ?, ?)
         ON CONFLICT (student_id, subject) DO UPDATE SET start_date = CASE WHEN student_subjects.end_date IS NOT NULL OR student_subjects.start_date IS NULL THEN excluded.start_date ELSE student_subjects.start_date END, end_date = NULL`).bind(sid, course.subject, t)),
     ]);
-    return { ok: true, count: ids.length, added: added.length };
+    return { ok: true, count: ids.length, added: added.length, removed: removed.length };
   },
   OM
 );
