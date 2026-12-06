@@ -64,7 +64,8 @@ function cookieValue(request, name) {
 // 이 요청이 학생 앱(새솔 노트)에서 온 건지
 function fromStudentApp(request) {
   const url = new URL(request.url);
-  if (url.pathname.startsWith('/api/student')) return true;
+  // /api/student/… 만 학생 앱이에요 (/api/students 학생 명부는 선생님 화면)
+  if (/^\/api\/student(\/|$)/.test(url.pathname)) return true;
   const ref = request.headers.get('referer') || '';
   try { const r = new URL(ref); return r.host === url.host && r.pathname.startsWith('/study'); } catch { return false; }
 }
