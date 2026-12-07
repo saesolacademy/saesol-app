@@ -159,11 +159,25 @@
   // 숙제 한 건마다: 📸 버튼 + 낸 사진
   // 📷 찍기 = 카메라가 바로 켜져요 · 🖼️ 첨부 = 앨범에서 골라요 (여러 장)
   const hwPhotoBtn = (ref) => (ref ? `<div class="hwp-btns"><label class="btn sm hwp-btn hwp-mini">📷 찍기<input type="file" accept="image/*" capture="environment" hidden data-hwpref="${h(ref)}"></label><label class="btn sm hwp-btn hwp-mini">🖼️ 첨부<input type="file" accept="image/*" multiple hidden data-hwpref="${h(ref)}"></label></div>` : '');
+  let rotT = Date.now();
+  // 옆으로 찍힌 사진을 오른쪽으로 90도 돌려요
+  const rotateImgUrl = (url) => new Promise((res, rej) => {
+    const im = new Image();
+    im.onload = () => {
+      const k = Math.min(1, 2400 / Math.max(im.naturalWidth, im.naturalHeight));
+      const w = Math.round(im.naturalWidth * k), hh = Math.round(im.naturalHeight * k);
+      const cv = document.createElement('canvas'); cv.width = hh; cv.height = w;
+      const c = cv.getContext('2d'); c.translate(hh / 2, w / 2); c.rotate(Math.PI / 2); c.drawImage(im, -w / 2, -hh / 2, w, hh);
+      res(cv.toDataURL('image/jpeg', 0.88));
+    };
+    im.onerror = () => rej(new Error('사진을 불러오지 못했어요'));
+    im.src = url;
+  });
   const hwPhotoBox = (sub) => {
     const ph = sub ? sub.photos : [];
     if (!ph.length) return '';
-    return `<div class="hwp-box"><div class="hwp-thumbs">${ph.map((id) => `<span class="hwp-th"><img src="/api/student/hw-photos/${id}" data-zoom="${id}" alt="숙제 사진" loading="lazy"><button type="button" data-hwpdel="${id}" aria-label="사진 지우기">✕</button></span>`).join('')}</div>
-      <div class="small muted">📮 ${ph.length}장 냈어요 · 선생님 확인을 기다리는 중</div></div>`;
+    return `<div class="hwp-box"><div class="hwp-thumbs">${ph.map((id) => `<span class="hwp-th"><img src="/api/student/hw-photos/${id}?t=${rotT}" data-zoom="${id}" alt="숙제 사진" loading="lazy"><button type="button" data-hwpdel="${id}" aria-label="사진 지우기">✕</button><button type="button" class="hwp-rot" data-hwprot="${id}" aria-label="사진 돌리기">↻</button></span>`).join('')}</div>
+      <div class="small muted">📮 ${ph.length}장 냈어요 · 선생님 확인을 기다리는 중 · 옆으로 누웠으면 ↻를 눌러요</div></div>`;
   };
 
   // 📚 도서 대여: 내가 빌린 책 · 읽은 책 · 카메라로 빌리기/반납하기
@@ -260,6 +274,10 @@
     $('#menu').onclick = menu;
     libBox();
     document.querySelectorAll('[data-hwpref]').forEach((inp) => (inp.onchange = () => sendPhotos(inp.dataset.hwpref, inp.files, inp.parentElement)));
+    document.querySelectorAll('[data-hwprot]').forEach((b) => (b.onclick = async () => {
+      b.disabled = true; b.textContent = '…';
+      try { const id = b.dataset.hwprot; await api('PUT', `/api/student/hw-photos/${id}/rotate`, { orig: await rotateImgUrl(`/api/student/hw-photos/${id}?t=${Date.now()}`) }); rotT = Date.now(); home(); } catch (e) { toast(e.message); b.disabled = false; b.textContent = '↻'; }
+    }));
     document.querySelectorAll('[data-hwpdel]').forEach((b) => (b.onclick = async () => { if (!confirm('이 사진을 지울까요?')) return; try { await api('DELETE', `/api/student/hw-photos/${b.dataset.hwpdel}`); toast('지웠어요'); home(); } catch (e) { toast(e.message); } }));
     document.querySelectorAll('[data-wph]').forEach((b) => (b.onclick = () => window.open(`/api/student/word-photos/${b.dataset.wph}`, '_blank')));
     document.querySelectorAll('[data-zoom]').forEach((im) => (im.onclick = () => window.open(im.src, '_blank')));

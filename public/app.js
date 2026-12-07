@@ -3299,6 +3299,21 @@
   }
   // ───────── 선생님 시간표 (원장 전용) ─────────
   // ✏️ 전자펜 채점: 사진 위에 펜으로 동그라미·체크를 그리고 저장해요 (원본은 그대로 남아요)
+  // 사진을 90도 돌린 jpeg(dataURL)로 만들어요 (긴 쪽 2400px까지)
+  function rotateImgUrl(url, deg) {
+    return new Promise((res, rej) => {
+      const im = new Image();
+      im.onload = () => {
+        const k = Math.min(1, 2400 / Math.max(im.naturalWidth, im.naturalHeight));
+        const w = Math.round(im.naturalWidth * k), hh = Math.round(im.naturalHeight * k);
+        const cv = document.createElement('canvas'); cv.width = hh; cv.height = w;
+        const c = cv.getContext('2d'); c.translate(hh / 2, w / 2); c.rotate((deg * Math.PI) / 180); c.drawImage(im, -w / 2, -hh / 2, w, hh);
+        res(cv.toDataURL('image/jpeg', 0.88));
+      };
+      im.onerror = () => rej(new Error('사진을 불러오지 못했어요'));
+      im.src = url;
+    });
+  }
   function penMarkModal(photoId, sub, onDone) {
     const COLORS = [['#e02424', '빨강'], ['#1d4ed8', '파랑'], ['#15803d', '초록'], ['#111827', '검정']];
     const SIZES = [[3, '가늘게'], [6, '보통'], [12, '굵게']];
@@ -3311,6 +3326,7 @@
           <div class="seg sm" id="penStamp">${['○', '✓', '✗', '★'].map((k) => `<button type="button" data-k="${k}" title="누른 자리에 찍어요">${k}</button>`).join('')}</div>
           <button type="button" class="btn sm" id="penUndo">↶ 되돌리기</button><button type="button" class="btn sm" id="penClear">🧽 다 지우기</button>
           <button type="button" class="btn sm" id="penOrig" title="전에 그린 채점을 지우고 원본에서 다시 시작">원본에서 다시</button>
+          <button type="button" class="btn sm" id="penRotL" title="왼쪽으로 90도 돌려서 저장">↺</button><button type="button" class="btn sm" id="penRotR" title="오른쪽으로 90도 돌려서 저장">↻ 돌리기</button>
         </div>
         <div class="pen-wrap"><canvas id="penCv"></canvas><div class="pen-loading">사진 불러오는 중…</div></div>
         <div class="small muted">펜·손가락으로 그려요 · 펜을 쓰면 손바닥 닿는 건 무시해요 · 도장을 고르고 누르면 그 자리에 찍혀요</div>
@@ -3352,6 +3368,17 @@
         $('#penUndo', f).onclick = () => { st.strokes.pop(); redraw(); };
         $('#penClear', f).onclick = () => { if (st.strokes.length && !confirm('지금 그린 걸 모두 지울까요?')) return; st.strokes = []; redraw(); };
         $('#penOrig', f).onclick = async () => { if (!confirm('전에 저장한 채점 그림을 빼고 원본 사진에서 다시 그릴까요?')) return; st.fromOrig = true; st.strokes = []; await load(true); };
+        const rot = async (deg) => {
+          if (st.strokes.length && !confirm('사진을 돌리면 지금 그린 건 지워져요. 돌릴까요?')) return;
+          const ld = $('.pen-loading', f); if (ld) { ld.style.display = ''; ld.textContent = '돌리는 중…'; }
+          try {
+            const [o, m] = await Promise.all([rotateImgUrl(`/api/hw-photos/${photoId}?orig=1&t=${Date.now()}`, deg), rotateImgUrl(`/api/hw-photos/${photoId}?t=${Date.now()}`, deg)]);
+            await api('PUT', `/api/hw-photos/${photoId}/rotate`, { orig: o, marked: m });
+            st.strokes = []; await load(st.fromOrig); onDone && onDone();
+          } catch (e) { toast(e.message); if (ld) ld.style.display = 'none'; }
+        };
+        $('#penRotL', f).onclick = () => rot(-90);
+        $('#penRotR', f).onclick = () => rot(90);
         st.canvas = cv;
         load(false);
       },

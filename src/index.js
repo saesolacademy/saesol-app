@@ -5101,7 +5101,7 @@ async function hwpImage(env, p, orig = false) {
   }
   const obj = await env.REC.get(p.r2_key);
   if (!obj) fail(404, '사진이 없어요');
-  return new Response(obj.body, { headers: { 'content-type': p.mime || 'image/jpeg', 'cache-control': 'private, max-age=86400' } });
+  return new Response(obj.body, { headers: { 'content-type': p.mime || 'image/jpeg', 'cache-control': 'private, no-cache' } });
 }
 route('GET', '/api/student/hw-photos/:id', async ({ env, db, user, params }) => {
   const p = await q.first(db, `SELECT p.* FROM hw_photos p JOIN hwi_subs s ON s.id = p.sub_id WHERE p.id = ? AND s.student_id = ?`, Number(params.id), user.student_id);
@@ -5112,6 +5112,37 @@ route('GET', '/api/hw-photos/:id', async ({ env, db, user, params, query }) => {
   if (p) { if (p.course_id) await mustSeeCourse(db, user, p.course_id); else await mustSeeStudent(db, user, p.student_id); }
   return hwpImage(env, p, query.orig === '1');
 });
+// ↻ 사진 돌리기: 앱에서 90도 돌린 사진을 받아 원본(과 채점본)을 바꿔 저장해요
+const jpegOf = (data) => {
+  const m = String(data || '').match(/^data:image\/jpeg;base64,([A-Za-z0-9+/=]+)$/);
+  if (!m) fail(400, '돌린 사진을 읽지 못했어요');
+  const bin = Uint8Array.from(atob(m[1]), (c) => c.charCodeAt(0));
+  if (bin.byteLength > HWP_MAX) fail(400, '사진이 너무 커요');
+  return bin;
+};
+async function hwpRotateSave(env, db, p, body) {
+  if (!env.REC) fail(503, '사진 저장소가 아직 준비되지 않았어요');
+  const orig = jpegOf(body.orig);
+  const marked = p.marked_key && body.marked ? jpegOf(body.marked) : null;
+  const key = p.r2_key.replace(/(-r\d+)?\.[a-z]+$/, '') + `-r${Date.now()}.jpg`;
+  await env.REC.put(key, orig, { httpMetadata: { contentType: 'image/jpeg' } });
+  if (marked) await env.REC.put(p.marked_key, marked, { httpMetadata: { contentType: 'image/jpeg' } });
+  await q.run(db, 'UPDATE hw_photos SET r2_key = ?, mime = ?, size = ? WHERE id = ?', key, 'image/jpeg', orig.byteLength, p.id);
+  if (key !== p.r2_key) await env.REC.delete(p.r2_key);
+  return { ok: true };
+}
+route('PUT', '/api/hw-photos/:id/rotate', async ({ env, db, user, params, body }) => {
+  const p = await q.first(db, `SELECT p.*, s.course_id, s.student_id FROM hw_photos p JOIN hwi_subs s ON s.id = p.sub_id WHERE p.id = ? AND p.deleted_at IS NULL`, Number(params.id));
+  if (!p) fail(404, '사진을 찾을 수 없어요');
+  if (p.course_id) await mustSeeCourse(db, user, p.course_id); else await mustSeeStudent(db, user, p.student_id);
+  return hwpRotateSave(env, db, p, body);
+});
+route('PUT', '/api/student/hw-photos/:id/rotate', async ({ env, db, user, params, body }) => {
+  const p = await q.first(db, `SELECT p.*, s.status, s.student_id FROM hw_photos p JOIN hwi_subs s ON s.id = p.sub_id WHERE p.id = ? AND p.deleted_at IS NULL`, Number(params.id));
+  if (!p || p.student_id !== user.student_id) fail(404, '사진을 찾을 수 없어요');
+  if (p.status || p.marked_key) fail(400, '선생님이 채점한 사진은 돌릴 수 없어요');
+  return hwpRotateSave(env, db, p, { orig: body.orig });
+}, { roles: ['student'] });
 // ✏️ 전자펜 채점: 사진 위에 그린 그림을 저장해요 (원본은 그대로 두고 채점본을 따로)
 route('PUT', '/api/hw-photos/:id/marked', async ({ env, db, user, params, body }) => {
   const p = await q.first(db, `SELECT p.*, s.course_id, s.student_id FROM hw_photos p JOIN hwi_subs s ON s.id = p.sub_id WHERE p.id = ? AND p.deleted_at IS NULL`, Number(params.id));
