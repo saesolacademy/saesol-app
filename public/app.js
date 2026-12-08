@@ -5668,15 +5668,24 @@
   async function libBooks(el, canEdit) {
     const d = await api('GET', '/api/library/books');
     const f = (state.libBookF = state.libBookF || { q: '', level: '' });
+    if (!f.sort) try { f.sort = localStorage.getItem('libSort') || 'num'; } catch { f.sort = 'num'; }
     const levels = [...new Set(d.books.map((b) => b.level).filter(Boolean))].sort((a, b) => String(a).localeCompare(String(b), 'ko', { numeric: true }));
     const picked = (state.libPicked = state.libPicked || new Set());
     const draw = () => {
       const t = f.q.trim().toLowerCase();
       const list = d.books.filter((b) => (!f.level || b.level === f.level) && (!t || `${b.title} ${b.series || ''} ${b.copies.map((c) => c.code).join(' ')}`.toLowerCase().includes(t)));
+      // 정렬: 번호순 = 책 이름 옆 (00001) 번호, 없으면 첫 바코드 번호
+      const numOf = (b) => { const m = String(b.title || '').match(/\((\d{1,7})\)/) || String(b.title || '').match(/^\s*(\d{1,7})\b/); return m ? Number(m[1]) : 1e9 + Number((b.copies[0] || {}).code || 0); };
+      const ko = (a, b) => String(a || '').localeCompare(String(b || ''), 'ko', { numeric: true });
+      const SORTS = { num: (a, b) => numOf(a) - numOf(b) || ko(a.title, b.title), series: (a, b) => (!a.series - !b.series) || ko(a.series, b.series) || numOf(a) - numOf(b) || ko(a.title, b.title), level: (a, b) => ko(a.level, b.level) || ko(a.series, b.series) || ko(a.title, b.title), title: (a, b) => ko(a.title, b.title) };
+      list.sort(SORTS[f.sort] || SORTS.num);
+      d.books.sort(SORTS[f.sort] || SORTS.num); // 스티커도 이 순서로 뽑혀요
       const COPY_CLS = { 분실: 'red', 파손: 'orange', 폐기: '' };
-      $('#lbList', el).innerHTML = list.length ? `<div class="table-wrap"><table class="list"><thead><tr><th><input type="checkbox" id="lbAllChk" title="모두 고르기" ${list.every((b) => picked.has(b.id)) ? 'checked' : ''}></th><th>레벨</th><th>책 이름</th><th>권 (바코드)</th><th>빌려 감</th><th>누적</th>${canEdit ? '<th></th>' : ''}</tr></thead><tbody>${list.map((b) => {
+      $('#lbList', el).innerHTML = list.length ? `<div class="table-wrap"><table class="list"><thead><tr><th><input type="checkbox" id="lbAllChk" title="모두 고르기" ${list.every((b) => picked.has(b.id)) ? 'checked' : ''}></th><th>레벨</th><th>책 이름</th><th>권 (바코드)</th><th>빌려 감</th><th>누적</th>${canEdit ? '<th></th>' : ''}</tr></thead><tbody>${list.map((b, bi) => {
+        const grp = f.sort === 'series' && (bi === 0 || (list[bi - 1].series || '') !== (b.series || '')) ? `<tr class="lib-grp"><td colspan="9">📚 ${h(b.series || '시리즈 없음')} <span class="small muted">${list.filter((x) => (x.series || '') === (b.series || '')).length}종</span></td></tr>` : '';
+        
         const live = b.copies.filter((c) => c.status !== '폐기'), outN = b.copies.filter((c) => c.loan_id).length;
-        return `<tr><td><input type="checkbox" data-lbpick="${b.id}" ${picked.has(b.id) ? 'checked' : ''}></td><td>${h(b.level || '')}</td>
+        return grp + `<tr><td><input type="checkbox" data-lbpick="${b.id}" ${picked.has(b.id) ? 'checked' : ''}></td><td>${h(b.level || '')}</td>
           <td><b>${h(b.title)}</b>${b.series ? `<div class="small muted">${h(b.series)}</div>` : ''}${b.isbn ? `<div class="small muted">ISBN ${h(b.isbn)}</div>` : ''}</td>
           <td><div class="lib-copies">${b.copies.filter((c) => c.status !== '폐기').map((c) => `<button type="button" class="chip ${c.loan_id ? 'orange' : COPY_CLS[c.status] ?? 'green'}" data-lbcopy="${c.id}" title="${c.loan_id ? h(c.student_name + ' · ' + c.due_date + '까지') : h(c.status)}">${h(c.code)}${c.loan_id ? ` · ${h(c.student_name || '')}` : c.status !== '정상' ? ` · ${h(c.status)}` : ''}</button>`).join('')}</div></td>
           <td>${outN}/${live.length}</td><td>${b.loans_n}</td>
@@ -5729,13 +5738,14 @@
       });
     }
     el.innerHTML = `<div class="card">
-        <div class="row lib-bar" style="gap:6px"><input type="text" id="lbQ" placeholder="🔍 책 이름·바코드 찾기" value="${h(f.q)}" style="max-width:220px"><select id="lbLvF"><option value="">레벨 전체</option>${levels.map((l) => `<option ${l === f.level ? 'selected' : ''}>${h(l)}</option>`).join('')}</select><span class="space"></span>
+        <div class="row lib-bar" style="gap:6px"><input type="text" id="lbQ" placeholder="🔍 책 이름·바코드 찾기" value="${h(f.q)}" style="max-width:220px"><select id="lbLvF"><option value="">레벨 전체</option>${levels.map((l) => `<option ${l === f.level ? 'selected' : ''}>${h(l)}</option>`).join('')}</select><select id="lbSort" title="정렬">${[['num', '번호순'], ['series', '시리즈별'], ['level', '레벨순'], ['title', '제목 가나다순']].map(([k, n]) => `<option value="${k}" ${(f.sort || 'num') === k ? 'selected' : ''}>↕ ${n}</option>`).join('')}</select><span class="space"></span>
           <span class="small muted" id="lbPickN"></span><button class="btn" id="lbPrint">🏷 고른 책 스티커 인쇄</button>
           ${canEdit ? '<button class="btn" id="lbTpl">⬇ 엑셀 양식</button><label class="btn">⬆ 엑셀로 넣기<input type="file" id="lbFile" accept=".xlsx,.csv" hidden></label><button class="btn primary" id="lbNew">＋ 책 넣기</button>' : ''}</div>
         <div id="lbList" class="mt"></div></div>
       <div class="small muted mt-s">초록 = 빌려줄 수 있음 · 주황 = 빌려 감 · 빨강 = 분실. 바코드 번호를 누르면 상태를 바꾸거나 스티커를 다시 뽑을 수 있어요.</div>`;
     $('#lbQ', el).oninput = (e) => { f.q = e.target.value; draw(); };
     $('#lbLvF', el).onchange = (e) => { f.level = e.target.value; draw(); };
+    $('#lbSort', el).onchange = (e) => { f.sort = e.target.value; try { localStorage.setItem('libSort', f.sort); } catch {} draw(); };
     $('#lbPrint', el).onclick = () => {
       const items = [];
       for (const b of d.books) if (picked.has(b.id)) for (const c of b.copies) if (c.status === '정상') items.push(libCopyItem(b, c));
