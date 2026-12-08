@@ -4952,9 +4952,39 @@ route('GET', '/api/settings', async ({ db, env, user }) => {
   return { ...s, mottos: parseMottos(s), teacher_view: view, teacher_view_labels: TEACHER_VIEW_LABELS, solapi_ready: solapiReady(env), discount_items: discountItems(s), extra_items: extraItems(s), book_suppliers: suppliersOf(s), log_remind: remindSettings(s), word_books: wordBooks(s) };
 });
 
+// 📒 교습비등 영수증 원부 (학원 보관용): 교육비 수납 기록으로 원할 때 출력해요
+route('GET', '/api/receipts', async ({ db, query }) => {
+  const from = isDate(query.from) ? query.from : today().slice(0, 7) + '-01';
+  const to = isDate(query.to) ? query.to : today();
+  const set = await getSettings(db);
+  // 일련번호는 수납한 달 안에서 날짜 순서로 매겨요 (예: 2026-10-012)
+  const rows = await q.all(db, `SELECT p.id, p.student_id, p.month, p.amount, p.paid_date, p.method, s.name, s.birth_date, s.grade,
+      (SELECT COUNT(*) FROM payments p2 WHERE p2.kind = '교육비' AND p2.amount > 0 AND substr(p2.paid_date, 1, 7) = substr(p.paid_date, 1, 7) AND (p2.paid_date < p.paid_date OR (p2.paid_date = p.paid_date AND p2.id <= p.id))) AS seq
+    FROM payments p JOIN students s ON s.id = p.student_id
+    WHERE p.kind = '교육비' AND p.amount > 0 AND p.paid_date BETWEEN ? AND ? ORDER BY p.paid_date, p.id`, from, to);
+  const sids = [...new Set(rows.map((r) => r.student_id))];
+  const subs = sids.length ? await q.all(db, `SELECT student_id, subject, start_date, end_date FROM student_subjects WHERE student_id IN (${sids.map(() => '?').join(',')})`, ...sids) : [];
+  const enr = sids.length ? await q.all(db, `SELECT DISTINCT e.student_id, c.subject FROM enrollments e JOIN courses c ON c.id = e.course_id WHERE IFNULL(c.subject, '') != '' AND e.student_id IN (${sids.map(() => '?').join(',')})`, ...sids) : [];
+  const level = (g) => (/^(초|유)/.test(g || '') ? '초등' : /^중/.test(g || '') ? '중등' : /^고/.test(g || '') ? '고등' : '');
+  const out = rows.map((r) => {
+    let sj = subs.filter((x) => x.student_id === r.student_id && (!x.start_date || x.start_date <= r.paid_date) && (!x.end_date || x.end_date >= r.paid_date)).map((x) => x.subject);
+    if (!sj.length) sj = enr.filter((x) => x.student_id === r.student_id).map((x) => x.subject);
+    const ym = /^\d{4}-\d{2}$/.test(r.month || '') ? r.month : r.paid_date.slice(0, 7);
+    return { id: r.id, serial: `${r.paid_date.slice(0, 7)}-${String(r.seq).padStart(3, '0')}`, ym, name: r.name, birth: r.birth_date || '', subject: [level(r.grade), [...new Set(sj)].join('·')].filter(Boolean).join(' '), tuition: r.amount, other: 0, paid_date: r.paid_date, method: r.method || '' };
+  });
+  return { from, to, rows: out, regno: set.receipt_regno || '제751호', academy: set.academy_name || '', stamp: set.receipt_stamp || '' };
+}, OWNER);
+
 route('PUT', '/api/settings', async ({ db, env, body }) => {
   const set = [];
   if ('academy_name' in body) set.push(['academy_name', need(body.academy_name, '학원 이름')]);
+  if ('receipt_regno' in body) set.push(['receipt_regno', clean(body.receipt_regno) || '제751호']);
+  if ('receipt_stamp' in body) {
+    const v = String(body.receipt_stamp || '');
+    if (v && !/^data:image\/(png|jpeg);base64,[A-Za-z0-9+/=]+$/.test(v)) fail(400, '도장 사진을 읽지 못했어요');
+    if (v.length > 400000) fail(400, '도장 사진이 너무 커요');
+    set.push(['receipt_stamp', v]);
+  }
   if ('mottos' in body) set.push(['mottos', JSON.stringify((body.mottos || []).map((m) => String(m).trim()).filter(Boolean).slice(0, 3))]);
   if ('tpl_attendance' in body) set.push(['tpl_attendance', need(body.tpl_attendance, '출결 문자 문구')]);
   if ('tpl_feedback' in body) set.push(['tpl_feedback', need(body.tpl_feedback, '피드백 문자 문구')]);

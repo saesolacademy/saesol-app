@@ -755,3 +755,5 @@ tr.cgrp td { background: #f3f8ea; border-top: 2px solid #d9ecb8; padding: 8px 10
 .od-ph img { width: 48px; height: 48px; object-fit: cover; border-radius: 6px; cursor: pointer; border: 1px solid var(--line); }
 
 .hwp-th .hwp-rot { top: auto; bottom: -6px; right: -6px; background: #4d7c0f; font-size: 13px; }
+
+.rc-seal-prev { display: inline-flex; width: 44px; height: 44px; } .rc-seal-prev svg, .rc-seal-prev img { width: 100%; height: 100%; object-fit: contain; }

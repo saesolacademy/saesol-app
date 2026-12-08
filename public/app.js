@@ -248,7 +248,7 @@
   // ───────── 메뉴 ─────────
   const NAV = [
     { group: null, items: [['', '🏠', '대시보드']] },
-    { group: '원장 전용', owner: true, items: [['teachers', '👥', '선생님 계정'], ['work', '🏫', '학원 접속 기록'], ['courses', '🗂️', '반 관리'], ['timetable', '📅', '선생님 시간표'], ['periods', '🗓️', '피드백 기간'], ['bills', '🧾', '청구서 보내기'], ['payimport', '💳', '결제·입금 대조'], ['finance', '💰', '매출·수익 🔒'], ['reports', '📊', '학습 보고서'], ['settings', '⚙️', '설정']] },
+    { group: '원장 전용', owner: true, items: [['teachers', '👥', '선생님 계정'], ['work', '🏫', '학원 접속 기록'], ['courses', '🗂️', '반 관리'], ['timetable', '📅', '선생님 시간표'], ['periods', '🗓️', '피드백 기간'], ['bills', '🧾', '청구서 보내기'], ['receipts', '📒', '영수증 원부'], ['payimport', '💳', '결제·입금 대조'], ['finance', '💰', '매출·수익 🔒'], ['reports', '📊', '학습 보고서'], ['settings', '⚙️', '설정']] },
     { group: '학생 관리', items: [['attendance', '✅', '출결·수업 일지'], ['makeup', '🔁', '보강 수업'], ['online', '💻', 'LEDDI 과제', 'owner'], ['word', '📝', '단어시험 채점'], ['library', '📖', '도서 대여'], ['hwphotos', '📸', '숙제 사진'], ['logs', '📒', '일지 모아 보기'], ['progress', '📈', '진도표'], ['feedback', '📝', '피드백 작성'], ['risks', '🚨', '이탈 신호 관리'], ['messages', '📨', '피드백·문자 발송 기록'], ['consultations', '💬', '상담 정리']] },
     { group: '기본 정보', items: [['students', '🎒', '학생 명부'], ['schools', '🏫', '영주 학교 정보'], ['books', '📚', '교재 관리'], ['courses', '🗂️', '반 학생 넣기', 'manager']] },
   ];
@@ -5138,6 +5138,92 @@
   }
 
   // ───────── 영주사랑 결제 대조 (원장) ─────────
+  // 📒 교습비등 영수증 원부 (학원 보관용) — 교육비 수납 기록으로 원할 때 A4 가로 8장씩 출력
+  const SEAL_SVG = (name) => {
+    const t = (String(name || '새솔학원').replace(/\s/g, '') + '학원인').slice(0, 4).split('');
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect x="5" y="5" width="90" height="90" rx="8" fill="none" stroke="#d42020" stroke-width="6"/><g fill="#d42020" font-family="'Batang','Nanum Myeongjo',serif" font-weight="700" font-size="36" text-anchor="middle"><text x="70" y="46">${t[0] || ''}</text><text x="70" y="84">${t[1] || ''}</text><text x="30" y="46">${t[2] || ''}</text><text x="30" y="84">${t[3] || ''}</text></g></svg>`;
+  };
+  // 도장 사진: 흰 바탕은 투명하게, 크기는 작게
+  const stampFromFile = (file) => new Promise((res, rej) => {
+    const im = new Image();
+    im.onload = () => {
+      const k = Math.min(1, 320 / Math.max(im.naturalWidth, im.naturalHeight));
+      const cv = document.createElement('canvas'); cv.width = Math.round(im.naturalWidth * k); cv.height = Math.round(im.naturalHeight * k);
+      const c = cv.getContext('2d'); c.drawImage(im, 0, 0, cv.width, cv.height);
+      const d = c.getImageData(0, 0, cv.width, cv.height);
+      for (let i = 0; i < d.data.length; i += 4) { const [r, g, b] = [d.data[i], d.data[i + 1], d.data[i + 2]]; if (r > 200 && g > 190 && b > 190) d.data[i + 3] = 0; else if (r - Math.max(g, b) < 40) d.data[i + 3] = Math.min(d.data[i + 3], 60); }
+      c.putImageData(d, 0, 0); URL.revokeObjectURL(im.src); res(cv.toDataURL('image/png'));
+    };
+    im.onerror = () => rej(new Error('사진을 읽지 못했어요'));
+    im.src = URL.createObjectURL(file);
+  });
+  async function pageReceipts(el, parts, query) {
+    const t = todayStr();
+    const from = query.from || t.slice(0, 7) + '-01', to = query.to || t;
+    const d = await api('GET', `/api/receipts?from=${from}&to=${to}`);
+    const fmt = (n) => (n ? Number(n).toLocaleString() : '');
+    const seal = d.stamp ? `<img src="${d.stamp}" alt="도장">` : SEAL_SVG(d.academy);
+    el.innerHTML = `
+      <div class="page-head"><div><h1>📒 영수증 원부</h1><p>교육비를 받으면 원부가 저절로 쌓여요. 교육청 점검 때처럼 필요할 때 기간을 골라 <b>A4 가로에 8장씩</b> 출력해요 (학원 보관용).</p></div>
+        <button class="btn primary" id="rcPrint" ${d.rows.length ? '' : 'disabled'}>🖨️ 인쇄 (${d.rows.length}장)</button></div>
+      <div class="card"><div class="row">
+        <span class="small">받은 날</span><input type="date" id="rcFrom" value="${from}" style="width:auto"> ~ <input type="date" id="rcTo" value="${to}" style="width:auto">
+        <button class="btn" id="rcGo">보기</button>
+        <span class="seg sm">${[['이번 달', t.slice(0, 7) + '-01', t], ['올해', t.slice(0, 4) + '-01-01', t], ['작년', (+t.slice(0, 4) - 1) + '-01-01', (+t.slice(0, 4) - 1) + '-12-31']].map(([n, a, b]) => `<button type="button" data-rq="${a}|${b}">${n}</button>`).join('')}</span>
+      </div>
+      <div class="row mt">
+        <span class="small">학원 등록번호</span><input type="text" id="rcReg" value="${h(d.regno)}" style="width:110px"><button class="btn sm" id="rcRegSave">저장</button>
+        <span class="rc-seal-prev">${seal}</span>
+        <label class="btn sm" style="cursor:pointer">📷 도장 사진 올리기<input type="file" id="rcStamp" accept="image/*" hidden></label>
+        ${d.stamp ? '<button class="btn sm" id="rcStampDel">기본 도장으로</button>' : '<span class="small muted">지금은 자동 도장이에요. 흰 종이에 찍은 실제 도장 사진을 올리면 그걸로 찍혀요</span>'}
+      </div></div>
+      <div class="card"><div class="table-wrap"><table class="list"><thead><tr><th>일련번호</th><th>연월</th><th>성명</th><th>생년월일</th><th>교습과목</th><th>교습비</th><th>기타경비</th><th>받은 날</th></tr></thead><tbody>
+        ${d.rows.map((r) => `<tr><td>${r.serial}</td><td>${r.ym.replace('-', '년 ')}월</td><td>${h(r.name)}</td><td>${h(r.birth.replace(/-/g, '.')) || '<span class="red-t small">없음</span>'}</td><td>${h(r.subject)}</td><td>${fmt(r.tuition)}</td><td>${fmt(r.other)}</td><td>${r.paid_date}</td></tr>`).join('') || '<tr><td colspan="8" class="muted">이 기간에 받은 교육비가 없어요</td></tr>'}
+      </tbody></table></div>
+      ${d.rows.some((r) => !r.birth) ? '<div class="small muted mt-s">생년월일이 "없음"인 학생은 학생 명부에서 생일을 넣으면 원부에 같이 나와요.</div>' : ''}</div>`;
+    const go = (a, b) => (location.hash = `#/receipts?from=${a}&to=${b}`);
+    $('#rcGo').onclick = () => go($('#rcFrom').value, $('#rcTo').value);
+    $$('[data-rq]').forEach((b) => (b.onclick = () => go(...b.dataset.rq.split('|'))));
+    $('#rcRegSave').onclick = async () => { await api('PUT', '/api/settings', { receipt_regno: $('#rcReg').value }); toast('저장했어요'); router(); };
+    $('#rcStamp').onchange = async (e) => { const f = e.target.files[0]; if (!f) return; try { await api('PUT', '/api/settings', { receipt_stamp: await stampFromFile(f) }); toast('도장을 바꿨어요'); router(); } catch (err) { toast(err.message); } };
+    if ($('#rcStampDel')) $('#rcStampDel').onclick = async () => { await api('PUT', '/api/settings', { receipt_stamp: '' }); router(); };
+    $('#rcPrint').onclick = () => {
+      const PER = 8, pages = [];
+      for (let i = 0; i < d.rows.length; i += PER) pages.push(d.rows.slice(i, i + PER));
+      const ymd = (x) => { const [y, m, dd] = x.split('-'); return `${y} 년 &nbsp;${+m} 월 &nbsp;${+dd} 일`; };
+      const card = (r) => `<div class="rc"><div class="rc-t">교습비등 영수증 원부</div>
+        <table><colgroup><col style="width:13%"><col style="width:10%"><col style="width:10%"><col style="width:10%"><col style="width:12%"><col style="width:13%"><col style="width:11%"><col style="width:10%"><col style="width:11%"></colgroup>
+        <tr><th rowspan="2">일련번호</th><th rowspan="2">연월<br>(분기)</th><th colspan="4">납 부 자</th><th colspan="3">납 부 명 세</th></tr>
+        <tr><th>등록(신고)<br>번호</th><th>성명</th><th>생년월일</th><th>교습과목</th><th>교습비</th><th>기타경비</th><th>합계</th></tr>
+        <tr class="v"><td>${r.serial}</td><td>${r.ym.slice(0, 4)}년<br>${+r.ym.slice(5)}월</td><td>${h(d.regno)}</td><td>${h(r.name)}</td><td>${h(r.birth.replace(/-/g, '.'))}</td><td>${h(r.subject)}</td><td>${fmt(r.tuition)}</td><td>${fmt(r.other)}</td><td>${fmt(r.tuition + r.other)}</td></tr></table>
+        <div class="rc-f"><div>위와 같이 영수하였음을 증명합니다.</div><div class="rc-d">${ymd(r.paid_date)}</div>
+        <div class="rc-s">학원설립·운영자 또는 교습자 &nbsp;<b>${h(d.academy)}</b> &nbsp;(서명 또는 날인)<span class="rc-seal">${seal}</span></div></div>
+        <div class="rc-n">※ 학원 보관용</div></div>`;
+      const html = `<!doctype html><html><head><meta charset="utf-8"><title>교습비등 영수증 원부 ${from} ~ ${to}</title><style>
+        @page { size: A4 landscape; margin: 0; }
+        * { box-sizing: border-box; } body { margin: 0; font-family: 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif; color: #111; }
+        .page { width: 297mm; height: 210mm; padding: 6mm 7mm; display: grid; grid-template-columns: repeat(2, 1fr); grid-template-rows: repeat(4, 1fr); gap: 3mm 5mm; page-break-after: always; break-after: page; }
+        .page:last-child { page-break-after: auto; break-after: auto; }
+        .rc { border: 0.4mm solid #222; padding: 1.6mm 2.2mm 1.2mm; display: flex; flex-direction: column; position: relative; overflow: hidden; }
+        .rc-t { text-align: center; font-weight: 800; font-size: 10.5pt; letter-spacing: 0.5mm; margin-bottom: 1mm; }
+        table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 6.6pt; }
+        th, td { border: 0.25mm solid #333; text-align: center; padding: 0.5mm 0.4mm; line-height: 1.2; word-break: keep-all; overflow-wrap: anywhere; }
+        th { font-weight: 600; background: #f4f4f4; } tr.v td { font-size: 7.4pt; height: 7.5mm; }
+        .rc-f { text-align: center; font-size: 7.6pt; margin-top: 1.2mm; line-height: 1.55; }
+        .rc-d { font-weight: 600; }
+        .rc-s { position: relative; display: inline-block; padding-right: 9mm; }
+        .rc-seal { position: absolute; right: -1mm; top: 50%; transform: translateY(-50%); width: 11mm; height: 11mm; opacity: 0.9; }
+        .rc-seal svg, .rc-seal img { width: 100%; height: 100%; object-fit: contain; }
+        .rc-n { position: absolute; right: 2mm; bottom: 1mm; font-size: 5.8pt; color: #666; }
+        @media print { .tip { display: none; } }
+        .tip { position: fixed; top: 6px; right: 6px; background: #eaf5d6; padding: 8px 12px; border-radius: 8px; font-size: 13px; }
+      </style></head><body><div class="tip">인쇄 설정에서 용지 방향 "가로", 배율 "100%"(기본)로 해 주세요 · 인쇄 창이 안 뜨면 Ctrl+P</div>${pages.map((p) => `<div class="page">${p.map(card).join('')}</div>`).join('')}
+      <script>setTimeout(function(){ window.print(); }, 500);<\/script></body></html>`;
+      const w = window.open('', '_blank');
+      if (!w) return toast('팝업이 막혀 있어요. 주소창 옆에서 팝업을 허용해 주세요');
+      w.document.open(); w.document.write(html); w.document.close();
+    };
+  }
   async function pagePayImport(el) {
     el.innerHTML = `
       <div class="page-head"><div><h1>결제·입금 대조</h1><p>영주사랑 결제 엑셀이나 은행 입출금 내역 엑셀을 올리면, 학부모 이름·핸드폰 뒷자리·입금자명·메모로 학생을 찾아 수납 기록을 넣어 드려요.</p></div></div>
@@ -5699,6 +5785,7 @@
     teachers: { render: pageTeachers, owner: true },
     settings: { render: pageSettings, owner: true },
     payimport: { render: pagePayImport, owner: true },
+    receipts: { render: pageReceipts, owner: true },
     bills: { render: pageBills, owner: true },
     finance: { render: pageFinance, owner: true },
     timetable: { render: pageTimetable, owner: true },
