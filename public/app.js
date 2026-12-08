@@ -5395,38 +5395,61 @@
   const libDue = (l, today) => (l.in_at ? '' : l.due_date && l.due_date < today ? `<span class="chip red">연체 ${Math.round((new Date(today) - new Date(l.due_date)) / 864e5)}일</span>` : l.due_date === today ? '<span class="chip orange">오늘까지</span>' : '');
   const libBookName = (x) => `${x.level ? `<span class="chip">${h(x.level)}</span> ` : ''}<b>${h(x.title)}</b>${x.series ? ` <span class="small muted">${h(x.series)}</span>` : ''}`;
   const libVia = (v) => (v === 'student' ? ' <span class="small muted" title="학생이 새솔 노트에서 직접">📱</span>' : '');
+  // 라벨지: 칸 크기(mm)와 첫 칸까지 여백(mm). 원마크 GS 시리즈는 판매처 표기 크기
   const LIB_LAYOUTS = {
-    '4x10': { cols: 4, rows: 10, label: 'A4 4칸 × 10줄 (40칸 · 작은 스티커)' },
-    '3x8': { cols: 3, rows: 8, label: 'A4 3칸 × 8줄 (24칸 · 보통)' },
-    '2x7': { cols: 2, rows: 7, label: 'A4 2칸 × 7줄 (14칸 · 크게)' },
-    '2x5': { cols: 2, rows: 5, label: 'A4 2칸 × 5줄 (10칸 · 학생 카드 크기)' },
+    gs1040: { cols: 4, rows: 10, w: 52.5, h: 29.7, label: '원마크 GS-1040 · 40칸 (52.5×29.7mm)' },
+    gs1124: { cols: 3, rows: 8, w: 70, h: 33.8, label: '원마크 GS-1124 · 24칸 (70×33.8mm)' },
+    gs1008: { cols: 2, rows: 4, w: 97, h: 67.7, label: '원마크 GS-1008 · 8칸 (97×67.7mm)' },
+    gs1004: { cols: 2, rows: 2, w: 105, h: 148, label: '원마크 GS-1004 · 4칸 (105×148mm)' },
+    '2x7': { cols: 2, rows: 7, w: 97, h: 38.1, label: 'A4 2칸 × 7줄 (14칸)' },
+    '2x5': { cols: 2, rows: 5, w: 97, h: 54.6, label: 'A4 2칸 × 5줄 (10칸 · 학생 카드 크기)' },
+    custom: { label: '✏️ 직접 입력 (라벨지 상자에 적힌 크기)' },
+  };
+  const libLayoutOf = (key, v) => {
+    if (key !== 'custom') {
+      const L = { ...(LIB_LAYOUTS[key] || LIB_LAYOUTS.gs1040) };
+      L.top = (297 - L.h * L.rows) / 2; L.left = (210 - L.w * L.cols) / 2; L.gx = 0; L.gy = 0;
+      return L;
+    }
+    const n = (x, d) => (Number.isFinite(Number(x)) && String(x).trim() !== '' ? Number(x) : d);
+    return { cols: Math.max(1, Math.min(8, n(v.c_cols, 4))), rows: Math.max(1, Math.min(20, n(v.c_rows, 10))), w: n(v.c_w, 52.5), h: n(v.c_h, 29.7), top: n(v.c_top, 0), left: n(v.c_left, 0), gx: n(v.c_gx, 0), gy: n(v.c_gy, 0) };
   };
   // 스티커 인쇄: items = [{ code, top, title }]
   function libPrintModal(items, { kind = 'book' } = {}) {
     if (!items.length) return toast('인쇄할 것을 골라 주세요');
-    const def = kind === 'student' ? '2x5' : '4x10';
+    let saved = {};
+    try { saved = JSON.parse(localStorage.getItem('libLabel_' + kind) || '{}'); } catch {}
+    const def = LIB_LAYOUTS[saved.layout] ? saved.layout : kind === 'student' ? '2x5' : 'gs1040';
+    const sv = (k, d) => h(saved[k] ?? d);
     modal({
       title: kind === 'student' ? `🪪 학생 도서 카드 인쇄 (${items.length}장)` : `🏷 바코드 스티커 인쇄 (${items.length}장)`,
       submitText: '🖨️ 인쇄 화면 열기',
-      body: `<label class="field"><span>종이 (라벨지 칸 수)</span><select name="layout">${Object.entries(LIB_LAYOUTS).map(([k, v]) => `<option value="${k}" ${k === def ? 'selected' : ''}>${h(v.label)}</option>`).join('')}</select></label>
+      body: `<label class="field"><span>라벨지</span><select name="layout">${Object.entries(LIB_LAYOUTS).map(([k, v]) => `<option value="${k}" ${k === def ? 'selected' : ''}>${h(v.label)}</option>`).join('')}</select></label>
+        <div id="lbCustom" class="lb-custom" ${def === 'custom' ? '' : 'hidden'}>
+          <div class="small muted">라벨지 상자나 판매 페이지에 적힌 숫자를 넣어요 (단위 mm)</div>
+          <div class="grid4"><label class="field"><span>가로 칸 수</span><input type="number" name="c_cols" value="${sv('c_cols', 4)}" min="1" max="8"></label><label class="field"><span>세로 줄 수</span><input type="number" name="c_rows" value="${sv('c_rows', 10)}" min="1" max="20"></label><label class="field"><span>칸 가로(mm)</span><input type="number" step="0.1" name="c_w" value="${sv('c_w', 52.5)}"></label><label class="field"><span>칸 세로(mm)</span><input type="number" step="0.1" name="c_h" value="${sv('c_h', 29.7)}"></label>
+          <label class="field"><span>위 여백(mm)</span><input type="number" step="0.1" name="c_top" value="${sv('c_top', 0)}"></label><label class="field"><span>왼쪽 여백(mm)</span><input type="number" step="0.1" name="c_left" value="${sv('c_left', 0)}"></label><label class="field"><span>칸 사이 가로(mm)</span><input type="number" step="0.1" name="c_gx" value="${sv('c_gx', 0)}"></label><label class="field"><span>칸 사이 세로(mm)</span><input type="number" step="0.1" name="c_gy" value="${sv('c_gy', 0)}"></label></div>
+        </div>
+        <div class="grid2"><label class="field"><span>전체를 아래로 (mm) <span class="small muted">위로는 -</span></span><input type="number" step="0.5" name="dy" value="${sv('dy', 0)}"></label><label class="field"><span>전체를 오른쪽으로 (mm) <span class="small muted">왼쪽은 -</span></span><input type="number" step="0.5" name="dx" value="${sv('dx', 0)}"></label></div>
         <label class="field"><span>앞에서 비울 칸 수 <span class="small muted">(쓰다 남은 라벨지에 이어서 뽑을 때)</span></span><input type="number" name="skip" value="0" min="0" max="60"></label>
-        <div class="small muted">💡 처음에는 <b>보통 종이에 한 번 뽑아서</b> 라벨지 위에 겹쳐 보고 칸이 맞는지 확인해 주세요. 인쇄 창에서 <b>배율 100% · 여백 없음</b>으로 해 주세요. 스티커는 책 <b>뒤표지 아래쪽</b>에 붙이면 찍기 편해요.</div>`,
+        <div class="small muted">💡 처음에는 <b>보통 종이에 한 번 뽑아서</b> 라벨지 위에 겹쳐 보고 칸이 맞는지 확인해 주세요. 조금씩 밀리면 위의 "아래로·오른쪽으로"에 mm를 넣어 맞춰요(다음에도 기억해요). 인쇄 창에서는 <b>배율 100% · 여백 없음</b>으로 해 주세요.</div>`,
+      onOpen: (f) => { const sel = $('select[name=layout]', f); sel.onchange = () => ($('#lbCustom', f).hidden = sel.value !== 'custom'); },
       onSubmit: async (v) => {
-        const L = LIB_LAYOUTS[v.layout] || LIB_LAYOUTS[def];
+        try { localStorage.setItem('libLabel_' + kind, JSON.stringify(v)); } catch {}
+        const L = libLayoutOf(v.layout, v);
         const skip = Math.max(0, Math.min(60, Number(v.skip) || 0));
-        const mx = 8, my = 12; // mm
-        const cw = (210 - mx * 2) / L.cols, ch = (297 - my * 2) / L.rows;
+        const dx = Number(v.dx) || 0, dy = Number(v.dy) || 0;
         const cells = [...Array(skip).fill(null), ...items];
         const pages = [];
         for (let i = 0; i < cells.length; i += L.cols * L.rows) pages.push(cells.slice(i, i + L.cols * L.rows));
-        const big = L.cols <= 2;
+        const big = L.w >= 90;
         const cell = (it) => !it ? '<div class="lb"></div>' : `<div class="lb"><div class="lb-top">${h(it.top || '')}</div><div class="lb-title">${h(it.title || '')}</div><div class="lb-bc">${BC().svg(it.code, { height: 40 })}</div></div>`;
         const html = `<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8"><title>바코드 인쇄</title><style>
           @page { size: A4; margin: 0; }
           * { box-sizing: border-box; } body { margin: 0; font-family: 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif; }
-          .page { width: 210mm; height: 297mm; padding: ${my}mm ${mx}mm; display: grid; grid-template-columns: repeat(${L.cols}, ${cw}mm); grid-template-rows: repeat(${L.rows}, ${ch}mm); page-break-after: always; break-after: page; }
+          .page { width: 210mm; height: 297mm; padding: ${(L.top + dy).toFixed(2)}mm 0 0 ${(L.left + dx).toFixed(2)}mm; display: grid; grid-template-columns: repeat(${L.cols}, ${L.w}mm); grid-template-rows: repeat(${L.rows}, ${L.h}mm); column-gap: ${L.gx}mm; row-gap: ${L.gy}mm; overflow: hidden; page-break-after: always; break-after: page; }
           .page:last-child { page-break-after: auto; break-after: auto; }
-          .lb { padding: ${big ? '3mm 5mm' : '1.5mm 2.5mm'}; display: flex; flex-direction: column; overflow: hidden; outline: 0.2mm dashed #ddd; }
+          .lb { padding: ${big ? '4mm 6mm' : L.w < 60 ? '3mm 4mm' : '3mm 4.5mm'}; display: flex; flex-direction: column; overflow: hidden; outline: 0.2mm dashed #ddd; }
           .lb-top { font-size: ${big ? 9 : 6.5}pt; color: #555; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
           .lb-title { font-size: ${big ? 12 : 7.5}pt; font-weight: 700; line-height: 1.15; max-height: 2.3em; overflow: hidden; margin: 0.3mm 0 0.8mm; }
           .lb-bc { flex: 1; min-height: 0; display: flex; } .lb-bc svg { width: 100%; height: 100%; }
