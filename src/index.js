@@ -5720,10 +5720,20 @@ async function libFindCopy(db, raw, studentId) {
 }
 const libOpenLoan = (db, copyId) => q.first(db, `SELECT l.*, s.name AS student_name FROM lib_loans l LEFT JOIN students s ON s.id = l.student_id WHERE l.copy_id = ? AND l.in_at IS NULL ORDER BY l.id DESC LIMIT 1`, copyId);
 const libBookOut = (c) => ({ copy_id: c.id, code: c.code, book_id: c.book_id, title: c.title, level: c.level, series: c.series });
+// 도서 대여는 LEDDI반 수강생만 (반 이름에 LEDDI·레디가 들어간 반)
+async function libCourseIds(db) {
+  return (await q.all(db, 'SELECT id, name FROM courses WHERE active = 1')).filter((c) => ONLINE_RE.test(c.name || '')).map((c) => c.id);
+}
+async function libIsMember(db, sid) {
+  const ids = await libCourseIds(db);
+  if (!ids.length) return false;
+  return !!(await q.first(db, `SELECT 1 AS y FROM enrollments WHERE student_id = ? AND course_id IN (${ids.map(() => '?').join(',')})`, sid, ...ids));
+}
 async function libLend(db, settings, copy, studentId, userId, via) {
   if (copy.status !== '정상') fail(400, `이 책은 '${copy.status}'(으)로 표시되어 있어서 빌려줄 수 없어요`);
   const st = await q.first(db, 'SELECT id, name, status FROM students WHERE id = ?', studentId);
   if (!st) fail(404, '학생을 찾을 수 없어요');
+  if (!(await libIsMember(db, st.id))) fail(400, `${st.name} 학생은 LEDDI반 학생이 아니라서 책을 빌릴 수 없어요`);
   const { days, max } = libSettings(settings);
   const now = await q.first(db, 'SELECT COUNT(*) AS n FROM lib_loans WHERE student_id = ? AND in_at IS NULL', studentId);
   if (via === 'student' && now.n >= max) fail(400, `한 번에 ${max}권까지 빌릴 수 있어요. 다 읽은 책을 먼저 반납해 주세요`);
@@ -5746,6 +5756,7 @@ route('POST', '/api/library/scan', async ({ db, user, body }) => {
   if (/^9\d{5}$/.test(code)) {
     const st = await q.first(db, `SELECT id, name, school, grade, status FROM students WHERE id = ?`, Number(code) - 900000);
     if (!st) fail(404, '없는 학생 카드예요');
+    if (!(await libIsMember(db, st.id))) fail(400, `${st.name} 학생은 LEDDI반 학생이 아니에요 (도서 대여는 LEDDI반만)`);
     return { action: 'student', student: st };
   }
   const copy = await libFindCopy(db, code, sid);
@@ -5797,11 +5808,12 @@ const LOAN_SELECT = `SELECT l.id, l.copy_id, l.book_id, l.student_id, l.out_at, 
 // 첫 화면에 필요한 것 한 번에: 설정 · 학생 목록(빌린 권수·읽은 권수) · 빌려 간 책 · 오늘 기록
 route('GET', '/api/library', async ({ db }) => {
   const s = libSettings(await getSettings(db));
-  const students = await q.all(db, `SELECT s.id, s.name, s.school, s.grade,
+  const lids = await libCourseIds(db);
+  const students = !lids.length ? [] : await q.all(db, `SELECT s.id, s.name, s.school, s.grade,
       (SELECT COUNT(*) FROM lib_loans l WHERE l.student_id = s.id AND l.in_at IS NULL) AS holding,
       (SELECT COUNT(DISTINCT l.book_id) FROM lib_loans l WHERE l.student_id = s.id AND l.in_at IS NOT NULL) AS read_n,
       (SELECT MAX(l.out_at) FROM lib_loans l WHERE l.student_id = s.id) AS last_out
-    FROM students s WHERE s.status = '재원' ORDER BY s.name`);
+    FROM students s WHERE s.status = '재원' AND EXISTS (SELECT 1 FROM enrollments e WHERE e.student_id = s.id AND e.course_id IN (${lids.map(() => '?').join(',')})) ORDER BY s.name`, ...lids);
   const out = await q.all(db, `${LOAN_SELECT} WHERE l.in_at IS NULL ORDER BY l.due_date, l.id`);
   const recent = await q.all(db, `${LOAN_SELECT} WHERE l.out_at >= datetime('now', '-2 days') OR l.in_at >= datetime('now', '-2 days') ORDER BY MAX(l.out_at, IFNULL(l.in_at, '')) DESC LIMIT 80`);
   const totals = await q.first(db, `SELECT (SELECT COUNT(*) FROM lib_books WHERE active = 1) AS books, (SELECT COUNT(*) FROM lib_copies c JOIN lib_books b ON b.id = c.book_id WHERE b.active = 1 AND c.status = '정상') AS copies`);
@@ -5926,7 +5938,7 @@ route('GET', '/api/student/library', async ({ db, user }) => {
   const s = libSettings(await getSettings(db));
   const loans = await q.all(db, `SELECT l.id, l.out_at, l.due_date, l.in_at, c.code, b.title, b.level, b.series FROM lib_loans l JOIN lib_copies c ON c.id = l.copy_id JOIN lib_books b ON b.id = l.book_id
     WHERE l.student_id = ? ORDER BY l.out_at DESC, l.id DESC LIMIT 300`, user.student_id);
-  return { today: today(), settings: s, loans };
+  return { today: today(), settings: s, loans, member: await libIsMember(db, user.student_id) };
 }, STUDENT);
 route('POST', '/api/student/library/scan', async ({ db, user, body }) => {
   const sid = user.student_id;

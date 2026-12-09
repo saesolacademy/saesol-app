@@ -1022,8 +1022,11 @@
       };
       $$('.tocline', box).forEach(wireToc);
       $('#tocAdd', box).onclick = () => {
-        const last = $$('.tocline', box).pop();
-        const pre = { free: true, book: '' };
+        // 새 줄도 첫 줄처럼: 목차 교재가 있으면 목차(대·중·소단원)로, 아직 안 쓴 교재부터
+        const used = new Set($$('.tocline', box).map((c) => ($('[data-tbook]', c) || {}).value));
+        const tk = toc.find((t) => !used.has(`toc:${t.key}`)) || toc[0];
+        const pb = progBooks.find((n) => !used.has(`free:${n}`));
+        const pre = tk && (!pb || !used.has(`toc:${tk.key}`)) ? { key: tk.key } : pb ? { free: true, book: pb } : { free: true, book: '' };
         const d = document.createElement('div'); d.innerHTML = tocLine(pre); const card = d.firstElementChild; $('#tocLines', box).appendChild(card); wireToc(card);
       };
     }

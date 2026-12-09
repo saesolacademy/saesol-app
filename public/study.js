@@ -186,6 +186,8 @@
     if (!box) return;
     let d;
     try { d = await api('GET', '/api/student/library'); } catch { return; }
+    // 도서 대여는 LEDDI반 학생만 (빌린 책이 남아 있으면 반납할 수 있게 보여요)
+    if (!d.member && !d.loans.some((l) => !l.in_at)) { box.innerHTML = ''; return; }
     const now = d.loans.filter((l) => !l.in_at), done = d.loans.filter((l) => l.in_at);
     const seen = new Set(), read = done.filter((l) => !seen.has(l.title + '|' + (l.level || '')) && seen.add(l.title + '|' + (l.level || '')));
     const kd = (t) => new Date(Date.parse(String(t).replace(' ', 'T') + 'Z') + 9 * 3600e3).toISOString().slice(0, 10); // 한국 날짜
