@@ -861,6 +861,9 @@ export const MIGRATIONS = [
   // 전화 상담 녹취 원문 + 다음 확인 날짜
   'ALTER TABLE consultations ADD COLUMN transcript TEXT',
   'ALTER TABLE consultations ADD COLUMN follow_up_date TEXT',
+  // LEDDI 자동 과제 시간을 오후 5시 → 2시로 (한 번만: 나중에 원장님이 다시 바꾼 시간은 그대로)
+  `UPDATE settings SET value = replace(value, '"time":"17:00"', '"time":"14:00"') WHERE key = 'leddi_auto' AND NOT EXISTS (SELECT 1 FROM settings WHERE key = 'leddi_time_fix1')`,
+  `INSERT OR IGNORE INTO settings (key, value) VALUES ('leddi_time_fix1', '1')`,
 ];
 
 let initialized = false;

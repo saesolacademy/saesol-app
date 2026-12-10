@@ -3018,7 +3018,7 @@
         <label class="field mt"><span>매일 올릴 과제 <span class="small muted">(한 줄에 하나)</span></span><textarea name="titles" rows="3">${h(d.titles.join('\n'))}</textarea></label>
         <div class="grid2"><label class="field"><span>올라가는 시간</span><input type="time" name="time" value="${h(d.time)}"></label>
           <div class="field"><span>요일</span><div class="row" style="gap:4px">${[1, 2, 3, 4, 5, 6, 0].map((i) => `<label class="inline-check"><input type="checkbox" data-wd="${i}" ${d.days.includes(i) ? 'checked' : ''}> ${WD[i]}</label>`).join('')}</div></div></div>
-        <div class="row"><span class="small muted">마감</span><select name="due" style="width:auto"><option value="same" ${d.due === 'same' ? 'selected' : ''}>그날까지</option><option value="next" ${d.due === 'next' ? 'selected' : ''}>다음 날까지</option></select></div>
+        <div class="small muted">마감은 <b>그날</b>이에요</div>
         <label class="inline-check mt-s"><input type="checkbox" name="skip_manual" ${d.skip_manual ? 'checked' : ''}> 선생님이 그날 과제를 직접 냈으면 자동 과제는 올리지 않기</label>
         <label class="field mt"><span>쉬는 날 <span class="small muted">(설·추석 연휴가 미리 들어 있어요 · 학원 방학도 한 줄에 하나씩 넣으면 돼요 · 다른 공휴일에는 올라가요)</span></span><textarea name="skip" rows="5" placeholder="2027-02-08">${h(d.skip.join('\n'))}</textarea></label>
         <div class="small muted">💡 LEDDI반 과제는 <b>직접 낸 과제도</b> 그날 올라가는 시간이 되어야 학생에게 보이고 알림이 가요.</div>`,
@@ -3039,7 +3039,7 @@
     modal({
       title: `📅 ${course.name} 일주일 숙제 내기`, wide: true, submitText: '일주일 숙제 내기',
       body: `<div class="row"><button type="button" class="btn sm" id="owPrev">◀ 지난주</button><b id="owRange"></b><button type="button" class="btn sm" id="owNext">다음 주 ▶</button><span class="space"></span><button type="button" class="btn sm" id="owCopy">월요일 숙제를 평일에 복사</button></div>
-        <div class="small muted mt-s">미리 내 두어도 <b>그날 오후 5시</b>(⏰ 매일 자동 과제에서 정한 시간)에 새솔 노트에 올라가고 알림이 가요 · 한 줄 = 숙제 한 건 (학생이 건마다 사진으로 내요)</div>
+        <div class="small muted mt-s">미리 내 두어도 <b>그날 오후 2시</b>(⏰ 매일 자동 과제에서 정한 시간)에 새솔 노트에 올라가고 알림이 가요 · 한 줄 = 숙제 한 건 (학생이 건마다 사진으로 내요)</div>
         <div id="owRows" class="mt-s"></div>
         <div class="row mt-s"><span class="small muted">마감</span><div class="seg sm" id="owDue"><button type="button" data-v="same" class="on">그날까지</button><button type="button" data-v="next">다음 날까지</button></div></div>`,
       onOpen: (f) => {
@@ -3072,7 +3072,7 @@
       <div class="row"><h2 style="margin:0">💻 ${h(d.course.name)} · 과제 체크</h2><span class="small muted">출결 없이 과제만 체크해요</span><span class="space"></span>
         <button class="btn sm" id="odAuto">⏰ 매일 자동 과제</button><button class="btn sm" id="odWeek">📅 일주일 숙제 내기</button><a class="btn sm" href="#/online?course=${courseId}">💻 LEDDI 과제 전체 →</a></div>
       <div class="od-week mt-s">${days.map((dt, i) => `<a class="od-day ${dt === date ? 'on' : ''} ${dt === d.today ? 'today' : ''}" href="#/attendance?date=${dt}&course=${courseId}"><b>${'월화수목금토일'[i]}</b><span>${Number(dt.slice(5, 7))}/${Number(dt.slice(8))}</span><span class="small">${wk.get(dt) ? `숙제 ${wk.get(dt)}` : '—'}</span></a>`).join('')}</div>
-      ${d.tasks.length ? `<div class="table-wrap mt"><table class="list od-tbl"><thead><tr><th>학생</th>${d.tasks.map((t) => `<th><div class="small">${h(t.title)}</div><button class="linkbtn small" data-allo="${t.id}">모두 ○</button></th>`).join('')}</tr></thead>
+      ${d.tasks.length ? `<div class="table-wrap mt"><table class="list od-tbl"><thead><tr><th>학생</th>${d.tasks.map((t) => `<th><div class="small">${h(t.title)}</div><button class="linkbtn small" data-allo="${t.id}">모두 ○</button> <button class="linkbtn small red-t" data-odel="${t.id}" title="이 과제 지우기">✕ 삭제</button></th>`).join('')}</tr></thead>
         <tbody>${d.students.map((s) => `<tr><td><b>${h(s.name)}</b></td>${d.tasks.map((t) => {
           if (!isFor(t, s.id)) return '<td class="oc-na"></td>';
           const c = ck.get(`${t.id}|${s.id}`), x = sb.get(`${t.id}|${s.id}`);
@@ -3093,6 +3093,11 @@
     }));
     $$('[data-odp]', box).forEach((im) => (im.onclick = () => { const x = d.subs.find((y) => y.id === Number(im.dataset.sub)); penMarkModal(Number(im.dataset.odp), { ...x, student_name: im.dataset.sname }, () => renderOnlineDay(box, courseId, date)); }));
     $('#odWeek', box).onclick = () => onlineWeekModal(d.course, d.today, () => renderOnlineDay(box, courseId, date));
+    $$('[data-odel]', box).forEach((b) => (b.onclick = async () => {
+      const t = d.tasks.find((x) => x.id === Number(b.dataset.odel));
+      if (!confirm(`"${t.title}" 과제를 지울까요?\n학생 체크와 낸 사진도 같이 지워지고, 새솔 노트에서도 사라져요.`)) return;
+      try { await api('DELETE', `/api/online/tasks/${t.id}`); toast('지웠어요'); renderOnlineDay(box, courseId, date); } catch (e) { toast(e.message); }
+    }));
     $('#odAuto', box).onclick = () => leddiAutoModal(() => renderOnlineDay(box, courseId, date));
   }
   async function pageOnline(el, _p, query) {
