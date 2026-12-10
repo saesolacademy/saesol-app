@@ -1674,19 +1674,80 @@ route('POST', '/api/online/tasks', async ({ env, db, user, body }) => {
   const v = onlineFields({ assigned_date: today(), ...body, ...(book && !clean(body.title) ? { title: riyTitle(book) } : {}) });
   if (!v.title) fail(400, '과제 이름을 적어 주세요');
   const r = await q.run(db, 'INSERT INTO online_tasks (course_id, title, assigned_date, due_date, memo, student_ids, created_by, riy_book_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)', c.id, v.title, v.assigned_date, v.due_date || null, v.memo || null, v.student_ids || null, user.id, book ? book.id : null);
-  // 미리 낸 숙제는 그날 아침(크론)에 알려요
-  if (v.assigned_date <= today()) await onlineNotify(env, db, { ...v, id: r.meta.last_row_id, course_id: c.id }, !!book);
+  // 미리 낸 숙제는 그날(크론)에 알려요 · LEDDI반은 올라가는 시간(오후 5시)에
+  if (onlineVisible({ assigned_date: v.assigned_date, course_name: c.name }, leddiAuto(await getSettings(db)))) await onlineNotify(env, db, { ...v, id: r.meta.last_row_id, course_id: c.id }, !!book);
   return { ok: true, id: r.meta.last_row_id };
 });
 async function onlineNotify(env, db, t, riy = false) {
   const sids = t.student_ids ? JSON.parse(t.student_ids) : (await q.all(db, `SELECT e.student_id FROM enrollments e JOIN students s ON s.id = e.student_id WHERE e.course_id = ? AND s.status = '재원'`, t.course_id)).map((x) => x.student_id);
   await notifySafe(env, db, await studentUserIds(db, sids), { title: riy ? '📚 새 리딩 숙제' : '💻 오늘의 LEDDI 숙제', body: `${t.title}${t.due_date && t.due_date !== t.assigned_date ? ` · 마감 ${prettyDate(t.due_date)}` : ''}`, url: '/study', dedupe: `ot|${t.id}` });
 }
+// ⏰ LEDDI 매일 자동 과제: 정한 요일·시간(기본 평일 오후 5시)에 저절로 올라가요. 공휴일도 올리고, 설·추석 연휴는 쉬어요
+const LEDDI_SKIP_DEFAULT = [
+  '2026-02-16', '2026-02-17', '2026-02-18', '2026-09-24', '2026-09-25', '2026-09-26',
+  '2027-02-06', '2027-02-07', '2027-02-08', '2027-02-09', '2027-09-14', '2027-09-15', '2027-09-16',
+  '2028-01-26', '2028-01-27', '2028-01-28', '2028-10-02', '2028-10-03', '2028-10-04', '2028-10-05',
+];
+function leddiAuto(set) {
+  let v = {};
+  try { v = set.leddi_auto ? JSON.parse(set.leddi_auto) : {}; } catch {}
+  const time = /^\d{2}:\d{2}$/.test(v.time || '') ? v.time : '17:00';
+  const days = Array.isArray(v.days) && v.days.length ? v.days.map(Number).filter((d) => d >= 0 && d <= 6) : [1, 2, 3, 4, 5];
+  const titles = Array.isArray(v.titles) ? v.titles.map((t) => String(t || '').trim()).filter(Boolean).slice(0, 10) : ['LEDDI 오늘의 학습 (끝나면 화면 사진 올리기)'];
+  const skip = Array.isArray(v.skip) ? v.skip.filter(isDate) : LEDDI_SKIP_DEFAULT;
+  return { on: v.on !== false, time, days, titles, skip, skip_manual: v.skip_manual !== false, due: v.due === 'next' ? 'next' : 'same' };
+}
+const kstHM = () => new Date(Date.now() + 9 * 3600e3).toISOString().slice(11, 16);
+// LEDDI반 오늘 과제는 올라가는 시간(기본 오후 5시)이 되어야 학생에게 보여요
+const onlineVisible = (t, cfg) => t.assigned_date < today() || (t.assigned_date === today() && (!ONLINE_RE.test(t.course_name || '') || kstHM() >= cfg.time));
+route('GET', '/api/online/auto', async ({ db }) => {
+  const cfg = leddiAuto(await getSettings(db));
+  const courses = (await q.all(db, 'SELECT id, name FROM courses WHERE active = 1 ORDER BY name')).filter((c) => ONLINE_RE.test(c.name || ''));
+  return { ...cfg, courses, today: today() };
+});
+route('PUT', '/api/online/auto', async ({ db, body }) => {
+  const days = (Array.isArray(body.days) ? body.days : []).map(Number).filter((d) => d >= 0 && d <= 6);
+  if (body.on && !days.length) fail(400, '과제를 올릴 요일을 골라 주세요');
+  const titles = (Array.isArray(body.titles) ? body.titles : []).map((t) => (clean(t) || '').slice(0, 200)).filter(Boolean).slice(0, 10);
+  if (body.on && !titles.length) fail(400, '매일 올릴 과제를 한 줄 이상 적어 주세요');
+  const time = /^\d{2}:\d{2}$/.test(body.time || '') ? body.time : '17:00';
+  const skip = [...new Set((Array.isArray(body.skip) ? body.skip : []).map((x) => String(x).trim()).filter(isDate))].sort();
+  const v = { on: !!body.on, time, days, titles, skip, skip_manual: body.skip_manual !== false, due: body.due === 'next' ? 'next' : 'same' };
+  await q.run(db, 'INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)', 'leddi_auto', JSON.stringify(v));
+  return { ok: true, ...v };
+}, OM);
+async function runOnlineAuto(env, force = false) {
+  const db = env.DB;
+  await ensureSchema(db);
+  const set = await getSettings(db);
+  const cfg = leddiAuto(set);
+  const d = today();
+  if (!cfg.on || cfg.skip.includes(d) || !cfg.days.includes(new Date(d + 'T00:00:00Z').getUTCDay())) return { made: 0, why: 'off' };
+  if (!force && kstHM() < cfg.time) return { made: 0, why: 'early' };
+  let done = {};
+  try { done = set.leddi_auto_done ? JSON.parse(set.leddi_auto_done) : {}; } catch {}
+  const courses = (await q.all(db, 'SELECT id, name FROM courses WHERE active = 1')).filter((c) => ONLINE_RE.test(c.name || ''));
+  let made = 0;
+  for (const c of courses) {
+    if (done[c.id] === d) continue;
+    done[c.id] = d; // 한 번만: 선생님이 지운 자동 과제는 다시 만들지 않아요
+    if (cfg.skip_manual && (await q.first(db, 'SELECT 1 AS y FROM online_tasks WHERE course_id = ? AND assigned_date = ?', c.id, d))) continue;
+    for (const title of cfg.titles) {
+      const due = cfg.due === 'next' ? addDays(d, 1) : d;
+      const r = await q.run(db, 'INSERT INTO online_tasks (course_id, title, assigned_date, due_date, memo, created_by) VALUES (?, ?, ?, ?, ?, NULL)', c.id, title, d, due, '⏰ 매일 자동 과제');
+      await onlineNotify(env, db, { id: r.meta.last_row_id, course_id: c.id, title, assigned_date: d, due_date: due });
+      made++;
+    }
+  }
+  await q.run(db, 'INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)', 'leddi_auto_done', JSON.stringify(done));
+  return { made };
+}
 async function runOnlineToday(env) {
   const db = env.DB;
   await ensureSchema(db);
-  const ts = await q.all(db, `SELECT * FROM online_tasks WHERE assigned_date = ? LIMIT 100`, today());
-  for (const t of ts) await onlineNotify(env, db, t, !!t.riy_book_id); // 같은 숙제는 한 번만 알려요(dedupe)
+  const cfg = leddiAuto(await getSettings(db));
+  const ts = await q.all(db, `SELECT t.*, c.name AS course_name FROM online_tasks t JOIN courses c ON c.id = t.course_id WHERE t.assigned_date = ? LIMIT 100`, today());
+  for (const t of ts) if (onlineVisible(t, cfg)) await onlineNotify(env, db, t, !!t.riy_book_id); // 같은 숙제는 한 번만 알려요(dedupe) · LEDDI는 오후 5시에
 }
 // LEDDI 반 '수업 일지' 자리: 그날 과제 + 학생별 체크·사진 (출결은 안 써요)
 route('GET', '/api/online/day', async ({ db, user, query }) => {
@@ -1764,7 +1825,8 @@ async function onlineOfStudent(db, sid, from = null, to = null) {
   const tasks = await q.all(db, `SELECT t.*, c.name AS course_name FROM online_tasks t JOIN courses c ON c.id = t.course_id
     WHERE (t.course_id IN (SELECT course_id FROM enrollments WHERE student_id = ?) OR t.id IN (SELECT task_id FROM online_checks WHERE student_id = ?))
     ${from ? 'AND t.assigned_date BETWEEN ? AND ?' : ''} ORDER BY t.assigned_date DESC, t.id DESC LIMIT 300`, sid, sid, ...(from ? [from, to] : []));
-  const mine = tasks.filter((t) => taskFor(t, sid));
+  const vcfg = leddiAuto(await getSettings(db));
+  const mine = tasks.filter((t) => taskFor(t, sid) && (t.assigned_date !== today() || onlineVisible(t, vcfg)));
   if (!mine.length) return [];
   const checks = await q.all(db, `SELECT * FROM online_checks WHERE student_id = ? AND task_id IN (${mine.map(() => '?').join(',')})`, sid, ...mine.map((t) => t.id));
   const ck = new Map(checks.map((c) => [c.task_id, c]));
@@ -5057,7 +5119,7 @@ async function hwRefInfo(db, sid, ref) {
   const mo = String(ref || '').match(/^on:(\d+)$/);
   if (mo) {
     const t = await q.first(db, `SELECT t.*, c.name AS course_name FROM online_tasks t JOIN courses c ON c.id = t.course_id WHERE t.id = ?`, Number(mo[1]));
-    if (!t || !taskFor(t, sid) || t.assigned_date > today()) fail(404, '숙제를 찾을 수 없어요');
+    if (!t || !taskFor(t, sid) || t.assigned_date > today() || !onlineVisible(t, leddiAuto(await getSettings(db)))) fail(404, '숙제를 찾을 수 없어요');
     const en = await q.first(db, 'SELECT 1 AS ok FROM enrollments WHERE course_id = ? AND student_id = ?', t.course_id, sid);
     if (!en) fail(404, '숙제를 찾을 수 없어요');
     const ck = await q.first(db, 'SELECT status, done_late_at FROM online_checks WHERE task_id = ? AND student_id = ?', t.id, sid);
@@ -5627,7 +5689,7 @@ export default {
     ctx.waitUntil(runLogReminders(env).catch((e) => console.error('일지 알림 오류', e)));
     ctx.waitUntil(runSmsQueue(env).catch((e) => console.error('예약 문자 오류', e)));
     ctx.waitUntil(runRecCleanup(env).catch((e) => console.error('녹음 정리 오류', e)));
-    ctx.waitUntil(runOnlineToday(env).catch((e) => console.error('LEDDI 알림 오류', e)));
+    ctx.waitUntil(runOnlineAuto(env).then(() => runOnlineToday(env)).catch((e) => console.error('LEDDI 알림 오류', e)));
     ctx.waitUntil(runWordPhotoCleanup(env).catch((e) => console.error('시험지 정리 오류', e)));
     ctx.waitUntil(runHwPhotoCleanup(env).catch((e) => console.error('숙제 사진 정리 오류', e)));
     ctx.waitUntil(runSchoolSync(env).catch((e) => console.error('학사일정 오류', e)));

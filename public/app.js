@@ -3007,6 +3007,28 @@
     });
   }
   // 📅 일주일 숙제 한 번에: 날마다 그날 새솔 노트에 올라가요
+  // ⏰ LEDDI 매일 자동 과제 설정
+  async function leddiAutoModal(onDone) {
+    const d = await api('GET', '/api/online/auto');
+    const WD = ['일', '월', '화', '수', '목', '금', '토'];
+    modal({
+      title: '⏰ LEDDI 매일 자동 과제', wide: true, submitText: '저장',
+      body: `<label class="inline-check"><input type="checkbox" name="on" ${d.on ? 'checked' : ''}> <b>매일 자동으로 과제 올리기</b></label>
+        <div class="small muted">올라가는 반: ${d.courses.length ? d.courses.map((c) => `<b>${h(c.name)}</b>`).join(', ') : '(반 이름에 LEDDI·레디가 들어간 반이 아직 없어요)'}</div>
+        <label class="field mt"><span>매일 올릴 과제 <span class="small muted">(한 줄에 하나)</span></span><textarea name="titles" rows="3">${h(d.titles.join('\n'))}</textarea></label>
+        <div class="grid2"><label class="field"><span>올라가는 시간</span><input type="time" name="time" value="${h(d.time)}"></label>
+          <div class="field"><span>요일</span><div class="row" style="gap:4px">${[1, 2, 3, 4, 5, 6, 0].map((i) => `<label class="inline-check"><input type="checkbox" data-wd="${i}" ${d.days.includes(i) ? 'checked' : ''}> ${WD[i]}</label>`).join('')}</div></div></div>
+        <div class="row"><span class="small muted">마감</span><select name="due" style="width:auto"><option value="same" ${d.due === 'same' ? 'selected' : ''}>그날까지</option><option value="next" ${d.due === 'next' ? 'selected' : ''}>다음 날까지</option></select></div>
+        <label class="inline-check mt-s"><input type="checkbox" name="skip_manual" ${d.skip_manual ? 'checked' : ''}> 선생님이 그날 과제를 직접 냈으면 자동 과제는 올리지 않기</label>
+        <label class="field mt"><span>쉬는 날 <span class="small muted">(설·추석 연휴가 미리 들어 있어요 · 학원 방학도 한 줄에 하나씩 넣으면 돼요 · 다른 공휴일에는 올라가요)</span></span><textarea name="skip" rows="5" placeholder="2027-02-08">${h(d.skip.join('\n'))}</textarea></label>
+        <div class="small muted">💡 LEDDI반 과제는 <b>직접 낸 과제도</b> 그날 올라가는 시간이 되어야 학생에게 보이고 알림이 가요.</div>`,
+      onSubmit: async (v, f) => {
+        await api('PUT', '/api/online/auto', { on: !!v.on, titles: String(v.titles || '').split('\n'), time: v.time, days: $$('[data-wd]', f).filter((x) => x.checked).map((x) => Number(x.dataset.wd)), due: v.due, skip_manual: !!v.skip_manual, skip: String(v.skip || '').split(/[\n,]/).map((x) => x.trim().replace(/[./]/g, '-')).filter(Boolean) });
+        toast('저장했어요');
+        onDone && onDone();
+      },
+    });
+  }
   function onlineWeekModal(course, todayS, onDone) {
     const mon = (d0) => { const x = new Date(d0 + 'T00:00:00Z'); x.setUTCDate(x.getUTCDate() - ((x.getUTCDay() + 6) % 7)); return x.toISOString().slice(0, 10); };
     const add = (d0, n) => { const x = new Date(d0 + 'T00:00:00Z'); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
@@ -3017,7 +3039,7 @@
     modal({
       title: `📅 ${course.name} 일주일 숙제 내기`, wide: true, submitText: '일주일 숙제 내기',
       body: `<div class="row"><button type="button" class="btn sm" id="owPrev">◀ 지난주</button><b id="owRange"></b><button type="button" class="btn sm" id="owNext">다음 주 ▶</button><span class="space"></span><button type="button" class="btn sm" id="owCopy">월요일 숙제를 평일에 복사</button></div>
-        <div class="small muted mt-s">미리 내 두어도 <b>그날 아침</b>에 새솔 노트에 올라가고 알림이 가요 · 한 줄 = 숙제 한 건 (학생이 건마다 사진으로 내요)</div>
+        <div class="small muted mt-s">미리 내 두어도 <b>그날 오후 5시</b>(⏰ 매일 자동 과제에서 정한 시간)에 새솔 노트에 올라가고 알림이 가요 · 한 줄 = 숙제 한 건 (학생이 건마다 사진으로 내요)</div>
         <div id="owRows" class="mt-s"></div>
         <div class="row mt-s"><span class="small muted">마감</span><div class="seg sm" id="owDue"><button type="button" data-v="same" class="on">그날까지</button><button type="button" data-v="next">다음 날까지</button></div></div>`,
       onOpen: (f) => {
@@ -3048,7 +3070,7 @@
     const days = [...Array(7)].map((_, i) => { const x = new Date(mon); x.setUTCDate(x.getUTCDate() + i); return x.toISOString().slice(0, 10); });
     box.innerHTML = `<div class="card">
       <div class="row"><h2 style="margin:0">💻 ${h(d.course.name)} · 과제 체크</h2><span class="small muted">출결 없이 과제만 체크해요</span><span class="space"></span>
-        <button class="btn sm" id="odWeek">📅 일주일 숙제 내기</button><a class="btn sm" href="#/online?course=${courseId}">💻 LEDDI 과제 전체 →</a></div>
+        <button class="btn sm" id="odAuto">⏰ 매일 자동 과제</button><button class="btn sm" id="odWeek">📅 일주일 숙제 내기</button><a class="btn sm" href="#/online?course=${courseId}">💻 LEDDI 과제 전체 →</a></div>
       <div class="od-week mt-s">${days.map((dt, i) => `<a class="od-day ${dt === date ? 'on' : ''} ${dt === d.today ? 'today' : ''}" href="#/attendance?date=${dt}&course=${courseId}"><b>${'월화수목금토일'[i]}</b><span>${Number(dt.slice(5, 7))}/${Number(dt.slice(8))}</span><span class="small">${wk.get(dt) ? `숙제 ${wk.get(dt)}` : '—'}</span></a>`).join('')}</div>
       ${d.tasks.length ? `<div class="table-wrap mt"><table class="list od-tbl"><thead><tr><th>학생</th>${d.tasks.map((t) => `<th><div class="small">${h(t.title)}</div><button class="linkbtn small" data-allo="${t.id}">모두 ○</button></th>`).join('')}</tr></thead>
         <tbody>${d.students.map((s) => `<tr><td><b>${h(s.name)}</b></td>${d.tasks.map((t) => {
@@ -3071,6 +3093,7 @@
     }));
     $$('[data-odp]', box).forEach((im) => (im.onclick = () => { const x = d.subs.find((y) => y.id === Number(im.dataset.sub)); penMarkModal(Number(im.dataset.odp), { ...x, student_name: im.dataset.sname }, () => renderOnlineDay(box, courseId, date)); }));
     $('#odWeek', box).onclick = () => onlineWeekModal(d.course, d.today, () => renderOnlineDay(box, courseId, date));
+    $('#odAuto', box).onclick = () => leddiAutoModal(() => renderOnlineDay(box, courseId, date));
   }
   async function pageOnline(el, _p, query) {
     const d = await api('GET', `/api/online?${new URLSearchParams({ course_id: query.course || '', month: query.month || '' })}`);
@@ -3094,7 +3117,7 @@
     for (const o of d.open) { if (!openBy.has(o.student_id)) openBy.set(o.student_id, []); openBy.get(o.student_id).push(o); }
     el.innerHTML = `
       <div class="page-head"><div><h1>💻 LEDDI 과제</h1><p>LEDDI로 낸 과제를 건별로 ○ 다 함 · △ 일부 · × 안 함으로 체크해요. 학생 명부·새솔 노트·월간 보고서에 그대로 나와요.</p></div>
-        <div class="row"><input type="month" id="omon" value="${h(d.month)}" style="width:auto">${isOwner() ? '<a class="btn" href="#/riy">📚 RIY 교재·링크</a>' : ''}<button class="btn" id="otRiy">📚 Read It Yourself 숙제</button><button class="btn" id="otWeek">📅 일주일 숙제 내기</button><button class="btn primary" id="otAdd">＋ 과제 내기</button></div></div>
+        <div class="row"><input type="month" id="omon" value="${h(d.month)}" style="width:auto">${isOwner() ? '<a class="btn" href="#/riy">📚 RIY 교재·링크</a>' : ''}<button class="btn" id="otRiy">📚 Read It Yourself 숙제</button><button class="btn" id="otAuto">⏰ 매일 자동 과제</button><button class="btn" id="otWeek">📅 일주일 숙제 내기</button><button class="btn primary" id="otAdd">＋ 과제 내기</button></div></div>
       ${d.rec_ready ? '' : '<div class="banner warn">🎙 녹음 저장소(R2)가 아직 연결되지 않아서 학생이 녹음을 낼 수 없어요. 설치 안내대로 R2 버킷을 만들어 주세요.</div>'}
       ${(() => { const todo = (d.recordings || []).filter((r) => !(d.checks.find((c) => c.task_id === r.task_id && c.student_id === r.student_id))); return todo.length ? `<div class="card mk-sec"><h2>🎧 들어야 할 녹음 <span class="chip blue">${todo.length}</span></h2><div class="small muted">학생이 새솔 노트로 낸 리딩 녹음이에요. 누르면 듣고 바로 체크해요.</div><div class="row mt-s" style="gap:6px">${todo.map((r) => { const st = d.students.find((x) => x.id === r.student_id); const tk = d.tasks.find((x) => x.id === r.task_id) || d.open.find((x) => x.task_id === r.task_id); return `<button class="btn sm" data-ocheck="${r.task_id}" data-os="${r.student_id}">🎙 <b>${h(st ? st.name : '')}</b> <span class="muted">${h(tk ? (tk.riy ? tk.riy.title : tk.title) : '')}</span></button>`; }).join('')}</div></div>` : ''; })()}
       ${d.courses.length > 1 ? `<div class="tabs" style="margin-bottom:12px">${d.courses.map((c) => `<a class="btn ${c.id === d.course.id ? 'primary' : ''}" href="${link({ course: c.id })}">${h(c.name)}</a>`).join('')}</div>` : ''}
@@ -3109,6 +3132,7 @@
     $('#omon').onchange = (e) => (location.hash = link({ month: e.target.value }));
     $('#otAdd').onclick = () => onlineTaskModal(d, null, reload);
     $('#otWeek').onclick = () => onlineWeekModal(d.course, d.today, reload);
+    $('#otAuto').onclick = () => leddiAutoModal(reload);
     $('#otRiy').onclick = () => onlineTaskModal(d, null, reload, true);
     const taskOf = async (id) => d.tasks.find((t) => t.id === Number(id)) || (await (async () => { const o = d.open.find((x) => x.task_id === Number(id)); const dd = await api('GET', `/api/online?${new URLSearchParams({ course_id: d.course.id, month: o.assigned_date.slice(0, 7) })}`); Object.assign(d, { checks: [...d.checks, ...dd.checks], recordings: [...(d.recordings || []), ...(dd.recordings || [])] }); return dd.tasks.find((t) => t.id === Number(id)); })());
     $$('[data-oedit]', el).forEach((th) => (th.onclick = (e) => { if (e.target.closest('[data-ocheck]')) return; onlineTaskModal(d, d.tasks.find((t) => t.id === Number(th.dataset.oedit)), reload); }));
