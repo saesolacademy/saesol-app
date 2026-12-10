@@ -1798,9 +1798,11 @@ route('DELETE', '/api/online/tasks/:id', async ({ env, db, user, params }) => {
     db.prepare(`DELETE FROM hwi_subs WHERE kind = 'on' AND check_id = ?`).bind(t.id)]);
   return { ok: true };
 });
-route('PUT', '/api/online/tasks/:id/checks', async ({ db, user, body, params }) => {
+route('PUT', '/api/online/tasks/:id/checks', async ({ env, db, user, body, params }) => {
   const t = await onlineTaskMust(db, user, Number(params.id));
   const stmts = [];
+  const before = new Map((await q.all(db, 'SELECT student_id, memo FROM online_checks WHERE task_id = ?', t.id)).map((r) => [r.student_id, r.memo || '']));
+  const newMemo = [];
   for (const c of (Array.isArray(body.checks) ? body.checks : []).slice(0, 200)) {
     const sid = Number(c.student_id);
     if (!sid) continue;
@@ -1809,8 +1811,12 @@ route('PUT', '/api/online/tasks/:id/checks', async ({ db, user, body, params }) 
     stmts.push(db.prepare(`INSERT INTO online_checks (task_id, student_id, status, score, memo, checked_by) VALUES (?, ?, ?, ?, ?, ?)
       ON CONFLICT (task_id, student_id) DO UPDATE SET status = excluded.status, score = excluded.score, memo = excluded.memo, checked_by = excluded.checked_by, checked_at = datetime('now'),
         done_late_at = CASE WHEN excluded.status = '○' THEN NULL ELSE online_checks.done_late_at END`).bind(t.id, sid, c.status, score, (clean(c.memo) || '').slice(0, 300) || null, user.id));
+    const m = (clean(c.memo) || '').slice(0, 300);
+    if (m && m !== (before.get(sid) || '')) newMemo.push([sid, m, c.status]);
   }
   if (stmts.length) await db.batch(stmts);
+  // 💬 메모를 새로 쓰면 학생에게 알림
+  for (const [sid, m, st] of newMemo) await notifySafe(env, db, await studentUserIds(db, [sid]), { title: `💬 LEDDI 숙제 피드백 · ${st}`, body: `${String(t.title || '').slice(0, 50)} · ${m.slice(0, 80)}`, url: '/study', dedupe: `onmemo|${t.id}|${sid}|${Date.now() >> 16}` });
   return { ok: true };
 });
 route('POST', '/api/online/late', async ({ db, user, body }) => {
@@ -2619,8 +2625,17 @@ route('GET', '/api/student/home', async ({ env, db, user }) => {
     WHERE w.student_id = ? AND w.date >= ? ORDER BY w.date DESC, w.id DESC LIMIT 60`, sid, addDays(today(), -WORD_PHOTO_KEEP_DAYS))).map((w) => ({ ...w, passed: !!w.passed, has_photo: !!w.photo_v }));
   const hw_results = mySubs.filter((x) => x.status).slice(0, 10).map(subOf);
   // 💬 선생님이 숙제 검사하며 남긴 메모 (최근 30일)
-  const hw_memos = await q.all(db, `SELECT h.id, h.item_text, h.status, h.check_date, h.memo, h.memo_at, c.name AS course_name, c.subject FROM hw_checks h JOIN courses c ON c.id = h.course_id
+  const hw_memos = await q.all(db, `SELECT h.id, h.item_text, h.status, h.check_date, h.memo, h.memo_at AS at, c.name AS course_name, c.subject FROM hw_checks h JOIN courses c ON c.id = h.course_id
     WHERE h.student_id = ? AND IFNULL(h.memo, '') != '' AND h.check_date >= ? ORDER BY IFNULL(h.memo_at, h.check_date) DESC LIMIT 15`, sid, addDays(today(), -30));
+  // LEDDI 과제 체크에 쓴 메모도 같이 (사진 채점 코멘트로 이미 보이는 것은 빼요)
+  const onMemos = await q.all(db, `SELECT o.task_id AS id, t.title AS item_text, o.status, t.assigned_date AS check_date, o.memo, o.checked_at AS at, c.name AS course_name, c.subject
+    FROM online_checks o JOIN online_tasks t ON t.id = o.task_id JOIN courses c ON c.id = t.course_id
+    WHERE o.student_id = ? AND IFNULL(o.memo, '') != '' AND t.assigned_date >= ?
+      AND NOT EXISTS (SELECT 1 FROM hwi_subs x WHERE x.kind = 'on' AND x.check_id = o.task_id AND x.student_id = o.student_id AND x.status IS NOT NULL AND IFNULL(x.comment, '') = IFNULL(o.memo, ''))
+    ORDER BY o.checked_at DESC LIMIT 15`, sid, addDays(today(), -30));
+  hw_memos.push(...onMemos.map((x) => ({ ...x, leddi: true })));
+  hw_memos.sort((a, b) => String(b.at || b.check_date).localeCompare(String(a.at || a.check_date)));
+  hw_memos.splice(20);
   return { today: today(), academy: settings.academy_name, student: st, late, current, hw_results, hw_memos, word_hw, word_tests, retests, makeups, online, rec_ready: !!env.REC };
 }, STUDENT);
 

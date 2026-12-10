@@ -63,14 +63,15 @@
     const r = t.riy;
     const state = t.status === '△' ? ' · 조금 덜 했어요' : t.status === '×' ? ' · 아직 안 했어요' : '';
     const when = t.due_date ? `${t.overdue ? '마감 지남 ' : '마감 '}${pd(t.due_date)}` : '';
-    if (!r) return `<div class="s-item ${t.overdue ? 'bad' : ''}"><div class="s-main"><b>${h(t.title)}</b><div class="small muted">${pd(t.assigned_date)} 과제${state}${when ? ` · ${when}` : ''}</div>${hwPhotoBox(t.sub)}</div>${hwPhotoBtn(t.ref)}</div>`;
+    const fb = t.check_memo ? `<div class="hwmemo-s">💬 ${h(t.check_memo)}</div>` : '';
+    if (!r) return `<div class="s-item ${t.overdue ? 'bad' : ''}"><div class="s-main"><b>${h(t.title)}</b><div class="small muted">${pd(t.assigned_date)} 과제${state}${when ? ` · ${when}` : ''}</div>${fb}${hwPhotoBox(t.sub)}</div>${hwPhotoBtn(t.ref)}</div>`;
     const btn = (u, label) => (u ? `<a class="riy-btn" href="${h(u)}" target="_blank" rel="noopener">${label}</a>` : '');
     const cover = r.cover_v ? `<img class="riy-cover" src="/api/riy-covers/${r.id}?v=${r.cover_v}" alt="" style="width:76px">` : '';
     return `<div class="riy ${t.overdue && !t.recording ? 'bad' : ''}" data-task="${t.id}">
       <div class="riy-body">${cover}<div>
       <div class="riy-top"><span class="riy-lv">Level ${r.level}</span><span class="s-when">${when}</span></div>
       <b class="riy-title">${h(r.title)}</b>
-      <div class="small muted">Read It Yourself 주간 숙제${state}${t.memo ? ` · ${h(t.memo)}` : ''}</div></div></div>
+      <div class="small muted">Read It Yourself 주간 숙제${state}${t.memo ? ` · ${h(t.memo)}` : ''}</div>${fb}</div></div>
       <div class="riy-btns">${btn(r.anim_url, '🎬 애니메이션 보기')}${btn(r.audio_url, '🎧 음원 듣기')}${btn(r.vocab_url, '📖 어휘 보기')}
         <button class="riy-btn rec" data-rec="${t.id}" ${d.rec_ready ? '' : 'disabled'}>🎙 ${t.recording ? '다시 녹음하기' : '녹음하기'}</button></div>
       ${t.recording ? `<div class="riy-done">✅ 제출했어요 · ${h(new Date(Date.parse(t.recording.created_at.replace(' ', 'T') + 'Z') + 9 * 3600e3).toISOString().slice(5, 16).replace('-', '/').replace('T', ' '))}${t.recording.seconds ? ` · ${mmss(t.recording.seconds)}` : ''} <audio controls preload="none" src="/api/student/recordings/${t.recording.id}/audio"></audio></div>` : d.rec_ready ? '' : '<div class="small muted">녹음은 곧 열려요</div>'}
@@ -245,6 +246,7 @@
 
       ${(d.makeups || []).length ? `<div class="card"><h2>🔁 보강 수업</h2>${d.makeups.map((m) => `<div class="s-item ${m.date === today ? 'warn' : ''}"><div class="s-main"><b>${h(m.course_name || '보강')}</b><div class="small muted">${h(m.teacher_name || '')} 선생님</div></div><div class="s-when">${m.date === today ? '오늘' : pd(m.date)} ${h(m.start_time || '')}${m.end_time ? `~${h(m.end_time)}` : ''}</div></div>`).join('')}</div>` : ''}
 
+      ${(d.hw_memos || []).length ? `<div class="card"><h2>💬 선생님 숙제 피드백</h2>${d.hw_memos.map((x) => `<div class="s-item ${x.status === '○' ? 'ok' : x.status === '△' ? 'warn' : 'bad'}"><div class="s-main"><b>${h(x.item_text || '숙제')}</b><div class="small muted">${x.leddi ? '💻 ' : ''}${h(x.course_name || '')} · ${pd(x.check_date)} ${x.leddi ? '과제' : '검사'}</div><div class="hwmemo-s">💬 ${h(x.memo)}</div></div><span class="chip ${x.status === '○' ? 'green' : x.status === '△' ? 'orange' : 'red'}">${x.status === '○' ? '해 옴' : x.status === '△' ? '덜 함' : '안 함'}</span></div>`).join('')}</div>` : ''}
       ${(d.online || []).length ? `<div class="card"><h2>💻 LEDDI 숙제 <span class="${d.online.some((t) => t.overdue) ? 'red-t' : ''}">${d.online.length}</span></h2>${d.online.map((t) => onlineItem(t, d)).join('')}</div>` : ''}
 
       <div id="libBox"></div>
@@ -257,7 +259,6 @@
         ${whNow.map((w) => whRow(w, 'warn')).join('')}
         ${d.current.map((c) => `<div class="s-grp"><div class="small muted"><b>${h(c.course_name)}</b> · ${pd(c.date)} 수업</div>${c.items.map((t, i) => `<div class="s-item"><div class="s-main">${i + 1}. ${h(t)}${hwPhotoBox((c.subs || [])[i])}</div>${hwPhotoBtn((c.refs || [])[i])}</div>`).join('')}</div>`).join('') || (whNow.length ? '' : '<div class="s-empty">지금 받은 숙제가 없어요</div>')}</div>
 
-      ${(d.hw_memos || []).length ? `<div class="card"><h2>💬 선생님 숙제 피드백</h2>${d.hw_memos.map((x) => `<div class="s-item ${x.status === '○' ? 'ok' : x.status === '△' ? 'warn' : 'bad'}"><div class="s-main"><b>${h(x.item_text || '숙제')}</b><div class="small muted">${h(x.course_name || '')} · ${pd(x.check_date)} 검사</div><div class="hwmemo-s">💬 ${h(x.memo)}</div></div><span class="chip ${x.status === '○' ? 'green' : x.status === '△' ? 'orange' : 'red'}">${x.status === '○' ? '해 옴' : x.status === '△' ? '덜 함' : '안 함'}</span></div>`).join('')}</div>` : ''}
       ${(d.hw_results || []).length ? `<div class="card"><h2>📸 숙제 채점 결과</h2>${d.hw_results.map((x) => `<div class="s-item ${HW_MARK[x.status][1]}"><div class="s-main"><b>${h(x.item_text || '숙제')}</b><div class="small muted">${h(x.course_name || '')}</div>${x.score ? ` · <b>${h(x.score)}</b>` : ''}${x.comment ? `<div class="small">💬 ${h(x.comment)}</div>` : ''}${(x.photos || []).length ? `<div class="hwp-thumbs mt-s">${x.photos.map((id) => `<span class="hwp-th">${(x.marked || []).includes(id) ? '<span class="pen-badge">✏️</span>' : ''}<img src="/api/student/hw-photos/${id}?t=${encodeURIComponent(x.checked_at || '')}" data-zoom="${id}" alt="채점된 숙제" loading="lazy"></span>`).join('')}</div>${(x.marked || []).length ? '<div class="small muted">✏️ 선생님이 사진에 채점해 주셨어요 · 눌러서 크게 보기</div>' : ''}` : ''}</div><span class="chip">${HW_MARK[x.status][0]}</span></div>`).join('')}</div>` : ''}
 
       ${(d.word_tests || []).length ? `<div class="card"><h2>🔤 내 단어시험 <span class="small muted">최근 2주 · 시험지는 2주 동안 볼 수 있어요</span></h2>
