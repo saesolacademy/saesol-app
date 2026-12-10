@@ -812,11 +812,13 @@
     // ── 지난 숙제 건별 검사
     const chkOf = new Map(hwChecks.map((c) => [`${c.item_idx}|${c.student_id}`, c]));
     const openOf = new Map(hwOpen.map((x) => [x.student_id, x.n]));
+    // 💬 숙제 검사 메모 (학생 새솔 노트에 보여요)
+    const HMEMO = (c, sid, i, srcId) => `<button type="button" class="hwmemo-btn ${c && c.memo ? 'on' : ''}" data-hmemo data-hsid="${sid}" data-hidx="${i}" ${srcId ? `data-hsrc="${srcId}"` : ''} data-memo="${h((c && c.memo) || '')}" title="학생에게 보일 메모 쓰기">💬${c && c.memo ? '' : ' 메모'}</button>${c && c.memo ? `<div class="small hwmemo-txt">💬 ${h(c.memo)}</div>` : ''}`;
     const HWC = (sid, i) => {
       const c = chkOf.get(`${i}|${sid}`);
       const tg = hwSrc && hwSrc.targets && hwSrc.targets[i];
       if (tg && !tg.includes(sid) && !c) return '<span class="muted small" title="이 숙제를 받지 않은 학생">—</span>';
-      return `<div class="seg sm hwc" data-hsid="${sid}" data-hidx="${i}">${['○', '△', '×'].map((v) => `<button type="button" data-hv="${v}" class="${c && c.status === v ? 'on' : ''}">${v}</button>`).join('')}</div>${c && c.done_at ? `<div class="small green-t">✓ 늦게 해 옴 ${prettyDate(c.done_at.slice(0, 10))}</div>` : ''}`;
+      return `<div class="row" style="gap:4px;flex-wrap:nowrap"><div class="seg sm hwc" data-hsid="${sid}" data-hidx="${i}">${['○', '△', '×'].map((v) => `<button type="button" data-hv="${v}" class="${c && c.status === v ? 'on' : ''}">${v}</button>`).join('')}</div>${HMEMO(c, sid, i)}</div>${c && c.done_at ? `<div class="small green-t">✓ 늦게 해 옴 ${prettyDate(c.done_at.slice(0, 10))}</div>` : ''}`;
     };
     const hwCheckHtml = !hwSrc || !hwSrc.items.length || !att.rows.length ? '' : `
           <div class="sec sec-chk hwcheck"><div class="sec-title">📋 지난 숙제 검사</div><div class="sec-help">${prettyDate(hwSrc.date)}에 낸 숙제 ${hwSrc.items.length}건 · 누르면 바로 저장돼요 · △·×는 대시보드 "미이행 숙제"에 올라가요</div>
@@ -888,7 +890,7 @@
               const open = openOf.get(r.student_id);
               return `<div class="lesson-card istu" data-isid="${r.student_id}">
                 <div class="row" style="gap:8px">${sAvatar({ id: r.student_id, name: r.name, photo_v: r.photo_v }, 28)}<b>${h(r.name)}</b>${r.status ? statusChip(r.status) : ''}${open ? `<span class="chip red">밀린 숙제 ${open}건</span>` : ''}</div>
-                ${src ? `<div class="ichk sec-chk"><div class="isec-title">📋 지난 숙제 검사 <span class="small muted">${prettyDate(src.date)}</span></div>${src.items.map((t, i) => { const c = ichk.get(`${src.log_id}|${i}|${r.student_id}`); return `<div class="row" style="gap:6px;margin-top:4px"><span class="small" style="flex:1">${i + 1}. ${h(t)}</span><div class="seg sm hwc" data-hsrc="${src.log_id}" data-hsid="${r.student_id}" data-hidx="${i}">${['○', '△', '×'].map((v) => `<button type="button" data-hv="${v}" class="${c && c.status === v ? 'on' : ''}">${v}</button>`).join('')}</div>${c && c.done_at ? '<span class="small green-t">✓ 늦게 해 옴</span>' : ''}</div>`; }).join('')}</div>` : ''}
+                ${src ? `<div class="ichk sec-chk"><div class="isec-title">📋 지난 숙제 검사 <span class="small muted">${prettyDate(src.date)}</span></div>${src.items.map((t, i) => { const c = ichk.get(`${src.log_id}|${i}|${r.student_id}`); return `<div class="row" style="gap:6px;margin-top:4px"><span class="small" style="flex:1">${i + 1}. ${h(t)}</span><div class="seg sm hwc" data-hsrc="${src.log_id}" data-hsid="${r.student_id}" data-hidx="${i}">${['○', '△', '×'].map((v) => `<button type="button" data-hv="${v}" class="${c && c.status === v ? 'on' : ''}">${v}</button>`).join('')}</div>${HMEMO(c, r.student_id, i, src.log_id)}${c && c.done_at ? '<span class="small green-t">✓ 늦게 해 옴</span>' : ''}</div>`; }).join('')}</div>` : ''}
                 <div class="isec sec-prog"><div class="isec-title">📘 수업 진도</div>
                 <div class="ilines" data-kind="p">${(pg.length ? pg : [{ book: lastBookOf.get(r.student_id) || '' }]).map((x) => lineHtml('p', x)).join('')}</div>
                 <button type="button" class="linkbtn small" data-iadd="p">＋ 진도 줄</button></div>
@@ -985,6 +987,19 @@
         await saveHwc(Number(wrap.dataset.hidx), [Number(wrap.dataset.hsid)], on ? b.dataset.hv : '', wrap.dataset.hsrc ? Number(wrap.dataset.hsrc) : null);
         $$('button', wrap).forEach((x) => x.classList.remove('on'));
         if (on) b.classList.add('on');
+      } catch (e) { toast(e.message); }
+    }));
+    $$('[data-hmemo]', box).forEach((b) => (b.onclick = async () => {
+      const seg = b.parentElement.querySelector('.hwc');
+      if (seg && !$('button.on', seg)) return toast('먼저 ○ △ × 를 눌러 검사해 주세요');
+      const v = prompt('학생에게 보일 숙제 메모를 적어 주세요 (지우려면 비워요)', b.dataset.memo || '');
+      if (v === null) return;
+      try {
+        const r = await api('POST', '/api/hwchecks/memo', { src_log_id: Number(b.dataset.hsrc) || hwSrc.log_id, item_idx: Number(b.dataset.hidx), student_id: Number(b.dataset.hsid), memo: v });
+        b.dataset.memo = r.memo || ''; b.classList.toggle('on', !!r.memo); b.textContent = r.memo ? '💬' : '💬 메모';
+        let t = b.nextElementSibling && b.nextElementSibling.classList.contains('hwmemo-txt') ? b.nextElementSibling : null;
+        if (r.memo) { if (!t) { t = document.createElement('div'); t.className = 'small hwmemo-txt'; b.after(t); } t.textContent = '💬 ' + r.memo; } else if (t) t.remove();
+        toast(r.memo ? '메모를 저장했어요 · 학생 새솔 노트에 보여요' : '메모를 지웠어요');
       } catch (e) { toast(e.message); }
     }));
     $$('[data-hwall]', box).forEach((b) => (b.onclick = async () => {
@@ -1659,7 +1674,7 @@
         <div class="keypad">${[1, 2, 3, 4, 5, 6, 7, 8, 9, '지움', 0, '만점'].map((k) => `<button type="button" class="btn" data-k="${k}">${k}</button>`).join('')}</div>
         <div class="row mt-s" id="wtagRow" hidden><span class="small muted">0점 사유</span><div class="seg sm" id="wtag">${['결석', '지각', '조퇴'].map((k) => `<button type="button" data-t="${k}">${k}</button>`).join('')}</div><span class="small muted">(해당될 때만)</span></div>
         <label class="field mt"><span>메모 (선택)</span><input type="text" name="memo" placeholder="예: 철자 실수 많음"></label>
-        <label class="inline-check"><input type="checkbox" name="send" checked> 학생과 담당 선생님께 결과·시험지 보내기</label>`,
+        <div class="small muted">결과와 시험지는 학생 새솔 노트에서 볼 수 있어요 (문자는 안 가요)</div>`,
       onOpen: (f) => {
         let typed = '';
         const total = () => Number($('input[name=total]', f).value) || 0;
@@ -1696,7 +1711,7 @@
         const r = await api('POST', '/api/word/tests', {
           tag: score === 0 && tagB ? tagB.dataset.t : null,
           student_id: sid, course_id: d.course.id, date: d.date, book: st.book, range: st.range, kind: st.kind || null,
-          total: fd.total, score, pass_score: fd.pass_score, memo: fd.memo, photo, send: !!fd.send, retest_of: retestOf ? retestOf.id : null,
+          total: fd.total, score, pass_score: fd.pass_score, memo: fd.memo, photo, send: false, retest_of: retestOf ? retestOf.id : null,
         });
         const sent = r.sent.length ? ` · 보냄: ${r.sent.map((x) => `${x.to} ${x.status}`).join(', ')}` : '';
         toast(`${s.name} ${r.passed ? '통과 ✓' : hasRetest(st.book, s.grade) ? '불통 ✗ (재시험 필요)' : '불통 ✗'}${sent}`);
@@ -1984,7 +1999,7 @@
           <span class="chip ${p.phase === 'overdue' ? 'red' : p.phase === 'open' ? 'green' : ''}">${prettyDate(p.start_date)} ~ ${prettyDate(p.end_date)}</span>
         </div>
         <div class="row mt">
-          ${[['all', `전체 ${d.rows.length}`], ['미작성', `미작성 ${count('미작성')}`], ['작성중', `작성 완료·미발송 ${count('작성중')}`], ['발송완료', `발송 완료 ${count('발송완료')}`]].map(([k, l]) => `<button class="btn sm ${filter === k ? 'primary' : ''}" data-f="${k}">${h(l)}</button>`).join('')}
+          ${[['all', `전체 ${d.rows.length}`], ['미작성', `미작성 ${count('미작성')}`], ['작성중', `작성함·완료 전 ${count('작성중')}`], ['발송완료', `완료 ${count('발송완료')}`]].map(([k, l]) => `<button class="btn sm ${filter === k ? 'primary' : ''}" data-f="${k}">${h(l)}</button>`).join('')}
           <span class="space"></span>
           ${courses.length > 1 ? `<select id="course" style="width:auto"><option value="">모든 반</option>${courses.map(([id, n]) => `<option value="${id}" ${String(id) === course ? 'selected' : ''}>${h(n)}</option>`).join('')}</select>` : ''}
         </div>
@@ -1995,7 +2010,7 @@
             <div class="fb-head">
               <input type="checkbox" data-pick ${r.feedback_id && r.content && r.status !== '발송완료' ? '' : 'disabled'} style="width:auto">
               <b>${h(r.student_name)}</b><span class="small muted">${h(r.school || '')} ${h(r.grade || '')} · ${h(r.course_name)}${isOwner() ? ' · ' + h(r.teacher_name || '') : ''}</span>
-              <span class="space"></span><span data-status>${statusChip(r.status)}</span>
+              <span class="space"></span><span data-status>${r.status === '발송완료' ? '<span class="chip green">완료</span>' : statusChip(r.status)}</span>
               ${r.has_phone ? '' : '<span class="chip red">학부모 번호 없음</span>'}
             </div>
             <textarea placeholder="이번 기간 수업 태도, 성취, 다음 목표 등을 적어 주세요">${h(r.content)}</textarea>
@@ -2007,7 +2022,7 @@
         <button class="btn" id="pickAll">작성된 것 모두 선택</button>
         <span class="small muted" id="pickCount">0건 선택</span>
         <span class="space"></span>
-        <button class="btn primary" id="send">선택한 피드백 보내기</button>
+        <button class="btn primary" id="send">선택한 피드백 완료</button>
       </div>`;
 
     const go = (patch) => {
@@ -2039,7 +2054,7 @@
             pickBox.disabled = !content;
             if (!content) pickBox.checked = false;
           } else {
-            $('[data-status]', card).innerHTML = statusChip('발송완료') + ' <span class="chip orange">보낸 뒤 수정됨</span>';
+            $('[data-status]', card).innerHTML = '<span class="chip green">완료</span> <span class="chip orange">완료 뒤 수정됨</span>';
           }
           r.preview = res.preview;
           $('.preview', card).textContent = res.preview;
@@ -2054,10 +2069,9 @@
       if (!ids.length) return toast('보낼 피드백을 골라 주세요');
       $('#send').disabled = true;
       try {
-        const pv = await api('POST', '/api/feedbacks/send', { feedback_ids: ids, dry_run: true });
-        if (!(await smsConfirm(pv, { title: `📨 피드백 ${ids.length}건 미리 보기` }))) { $('#send').disabled = false; return; }
+        if (!confirm(`피드백 ${ids.length}건을 완료로 표시할까요?\n(문자는 가지 않고, 학습 보고서에 들어가요)`)) { $('#send').disabled = false; return; }
         const r = await api('POST', '/api/feedbacks/send', { feedback_ids: ids });
-        toast(`${r.mode === 'preview' ? '[미리보기] ' : ''}${r.sent}건 보냄${r.failed ? `, ${r.failed}건 실패` : ''}`);
+        toast(`${r.sent}건 완료`);
         reload();
       } catch (e) { toast(e.message); $('#send').disabled = false; }
     };
@@ -4596,7 +4610,7 @@
         <h2 class="mt">문자 문구</h2>
         <p class="small muted" style="margin-top:-6px">{ } 안의 글자는 자동으로 바뀌어요.</p>
         <label class="field"><span>출결 알림 — 쓸 수 있는 칸: {학원} {학생} {날짜} {반} {상태} {메모}</span><textarea name="tpl_attendance">${h(s.tpl_attendance)}</textarea></label>
-        <label class="field"><span>피드백 — 쓸 수 있는 칸: {학원} {학생} {과목} {반} {내용} {선생님}</span><textarea name="tpl_feedback" style="min-height:120px">${h(s.tpl_feedback)}</textarea></label>
+
         <h2 class="mt">할인 항목</h2>
         <p class="small muted" style="margin-top:-6px">학생 카드에서 체크하면 월 수강료에서 빠져요. 이름이나 금액을 바꾸면 체크된 학생 모두에게 바로 반영돼요.</p>
         <div id="discs">${s.discount_items.map((i) => `<div class="row disc-row" style="margin-bottom:6px"><input type="hidden" value="${h(i.id)}" data-did><input type="text" value="${h(i.name)}" data-dname style="flex:2"><input type="text" value="${i.amount}" data-damt inputmode="numeric" style="flex:1"><span class="small muted">원</span><button type="button" class="btn sm danger" data-ddel>✕</button></div>`).join('')}</div>
@@ -4620,7 +4634,7 @@
         <p class="small muted mt">단어 교재 (교재 이름 · 개수 · 단위 — 채점 화면에서 Day 1~N 또는 UNIT 01~N으로 범위를 골라요. 리드잇·그래머스테이지·리스닝스테이지는 UNIT 16개예요)</p>
         <div id="wbooks">${s.word_books.map((b) => wbRowHtml(b)).join('')}</div>
         <button type="button" class="btn sm" id="wbAdd">＋ 단어 교재 추가</button>
-        <label class="field mt"><span>단어시험 결과 문자 — 쓸 수 있는 칸: {학원} {학생} {차수} {교재} {범위} {점수} {결과} {링크}</span><textarea name="tpl_word" style="min-height:110px">${h(s.tpl_word)}</textarea></label>
+
         <label class="field mt"><span>단어 숙제 (만점이 아니면 새솔 노트에 자동으로 나가요)</span><input type="text" name="word_hw_text" value="${h(s.word_hw_text || '틀린 단어 스펠링·뜻(한글) 10번씩 쓰기')}"></label>
         <label class="field mt"><span>재시험 안내 문자 — 쓸 수 있는 칸: {학원} {학생} {일시} {교재} {범위} {메모}</span><textarea name="tpl_word_retest" style="min-height:100px">${h(s.tpl_word_retest || '')}</textarea></label>
         <label class="field mt"><span>🔁 보강 안내 문자 — 쓸 수 있는 칸: {학원} {학생} {일시} {반} {선생님} {사유}</span><textarea name="tpl_makeup" style="min-height:110px">${h(s.tpl_makeup || '')}</textarea></label>
@@ -4629,11 +4643,11 @@
         <p class="small muted" style="margin-top:-6px">수업이 끝나고 정한 시간이 지나도 일지가 없으면 그 선생님 대시보드에 알림이 뜨고, 문자도 보낼 수 있어요. 문자는 30분마다 확인해서 한 수업에 한 번만 보내요. (선생님 연락처가 [선생님 계정]에 있어야 해요)</p>
         <div class="row" style="gap:14px">
           <label class="inline-check"><input type="checkbox" name="lr_on" ${s.log_remind.on ? 'checked' : ''}> 알림 켜기</label>
-          <label class="inline-check">수업 끝나고 <input type="text" name="lr_after" value="${s.log_remind.after_min}" inputmode="numeric" style="width:70px"> 분 뒤</label>
-          <label class="inline-check"><input type="checkbox" name="lr_sms" ${s.log_remind.sms ? 'checked' : ''}> 선생님께 문자도 보내기</label>
+          <label class="inline-check">수업 다음 날 <input type="time" name="lr_at" value="${h(s.log_remind.at || '13:00')}" style="width:auto"> 에 (전날 일지가 없을 때)</label>
+          <span class="small muted">선생님 앱으로 알림이 가요 (문자는 안 가요)</span>
         </div>
         <label class="inline-check mt" style="display:flex">이 날짜부터 일지 확인 <input type="date" name="lr_start" value="${h(s.log_remind.start_date || '')}" style="width:auto"> <span class="small muted">(이 날짜 전 수업은 "안 쓴 일지"로 세지 않아요. 앱을 처음 쓰기 시작하는 날로 정해 주세요)</span></label>
-        <label class="field mt"><span>알림 문자 문구 — 쓸 수 있는 칸: {학원} {선생님} {반} {시간} {날짜}</span><textarea name="tpl_log_remind" style="min-height:70px">${h(s.tpl_log_remind)}</textarea></label>
+
         <h2 class="mt">강사에게 보여 줄 학생 정보</h2>
         <p class="small muted" style="margin-top:-6px">원장님은 항상 전부 볼 수 있어요. 강사는 체크한 항목만, 그리고 자기 반 학생만 볼 수 있어요. 감독은 전체 학생의 인적사항·연락처를 보고, 수강료·수납은 볼 수 없어요(주소는 이 체크를 따라요). 수납 기록은 원장님만 쓸 수 있어요.</p>
         <div class="view-grid">${Object.entries(s.teacher_view_labels).map(([k, l]) => `<label class="inline-check"><input type="checkbox" name="tv_${k}" ${s.teacher_view[k] ? 'checked' : ''}> ${h(l)}</label>`).join('')}</div>
@@ -4674,7 +4688,7 @@
         const discount_items = $$('.disc-row', e.target).map((r) => ({ id: $('[data-did]', r).value, name: $('[data-dname]', r).value, amount: $('[data-damt]', r).value })).filter((x) => x.name.trim());
         const extra_items = $$('.extra-row', e.target).map((r) => ({ id: $('[data-did]', r).value, name: $('[data-dname]', r).value, amount: $('[data-damt]', r).value })).filter((x) => x.name.trim());
         const book_suppliers = String(d.suppliers || '').split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
-        await api('PUT', '/api/settings', { academy_name: d.academy_name, mottos: [d.motto0, d.motto1, d.motto2], tpl_attendance: d.tpl_attendance, tpl_feedback: d.tpl_feedback, send_mode: d.send_mode, teacher_view, discount_items, extra_items, book_suppliers, bank_account: d.bank_account, bank_account_book: d.bank_account_book, tpl_bill: d.tpl_bill, tpl_bill_tuition: d.tpl_bill_tuition, tpl_bill_book: d.tpl_bill_book, word_pass_pct: d.word_pass_pct, tpl_word: d.tpl_word, tpl_word_retest: d.tpl_word_retest, word_hw_text: d.word_hw_text, tpl_makeup: d.tpl_makeup, tpl_report: d.tpl_report, word_books: $$('.wb-row', e.target).map((r) => ({ name: $('.wb-name', r).value, days: $('.wb-days', r).value, unit: $('.wb-unit', r).value })), log_remind: { on: !!d.lr_on, after_min: d.lr_after, sms: !!d.lr_sms, start_date: d.lr_start }, tpl_log_remind: d.tpl_log_remind });
+        await api('PUT', '/api/settings', { academy_name: d.academy_name, mottos: [d.motto0, d.motto1, d.motto2], tpl_attendance: d.tpl_attendance, send_mode: d.send_mode, teacher_view, discount_items, extra_items, book_suppliers, bank_account: d.bank_account, bank_account_book: d.bank_account_book, tpl_bill: d.tpl_bill, tpl_bill_tuition: d.tpl_bill_tuition, tpl_bill_book: d.tpl_bill_book, word_pass_pct: d.word_pass_pct, tpl_word_retest: d.tpl_word_retest, word_hw_text: d.word_hw_text, tpl_makeup: d.tpl_makeup, tpl_report: d.tpl_report, word_books: $$('.wb-row', e.target).map((r) => ({ name: $('.wb-name', r).value, days: $('.wb-days', r).value, unit: $('.wb-unit', r).value })), log_remind: { on: !!d.lr_on, after_min: 60, at: d.lr_at, sms: false, start_date: d.lr_start } });
         state.academy = d.academy_name;
         toast('저장했어요');
         renderShell();

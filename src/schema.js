@@ -815,6 +815,9 @@ export const MIGRATIONS = [
   'ALTER TABLE word_tests ADD COLUMN tag TEXT',
   'ALTER TABLE books ADD COLUMN end_reason TEXT',
   'ALTER TABLE hw_photos ADD COLUMN marked_key TEXT',
+  // 숙제 검사 메모 (학생 새솔 노트에 보여요)
+  'ALTER TABLE hw_checks ADD COLUMN memo TEXT',
+  'ALTER TABLE hw_checks ADD COLUMN memo_at TEXT',
   'ALTER TABLE hw_photos ADD COLUMN marked_at TEXT',
   'ALTER TABLE hw_photos ADD COLUMN marked_by INTEGER',
   'ALTER TABLE books ADD COLUMN ended_at TEXT',

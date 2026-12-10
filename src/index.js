@@ -2563,7 +2563,7 @@ route('GET', '/api/student/home', async ({ env, db, user }) => {
   const st = await q.first(db, 'SELECT id, name, school, grade FROM students WHERE id = ?', sid);
   if (!st) fail(404, '학생 정보를 찾을 수 없어요');
   const settings = await getSettings(db);
-  const late = await q.all(db, `SELECT h.id, h.item_text, h.status, h.check_date, l.date AS src_date, c.name AS course_name, c.subject
+  const late = await q.all(db, `SELECT h.id, h.item_text, h.status, h.check_date, h.memo, l.date AS src_date, c.name AS course_name, c.subject
     FROM hw_checks h JOIN class_logs l ON l.id = h.src_log_id JOIN courses c ON c.id = h.course_id
     WHERE h.student_id = ? AND h.done_at IS NULL AND h.status IN ('△', '×') ORDER BY h.check_date`, sid);
   // 이번 숙제: 최근 14일 안에 받은 숙제 중 아직 검사 전인 것
@@ -2618,7 +2618,10 @@ route('GET', '/api/student/home', async ({ env, db, user }) => {
   const word_tests = (await q.all(db, `SELECT w.id, w.date, w.book, w.range, w.kind, w.tag, w.score, w.total, w.passed, w.attempt, w.photo_v, c.name AS course_name FROM word_tests w LEFT JOIN courses c ON c.id = w.course_id
     WHERE w.student_id = ? AND w.date >= ? ORDER BY w.date DESC, w.id DESC LIMIT 60`, sid, addDays(today(), -WORD_PHOTO_KEEP_DAYS))).map((w) => ({ ...w, passed: !!w.passed, has_photo: !!w.photo_v }));
   const hw_results = mySubs.filter((x) => x.status).slice(0, 10).map(subOf);
-  return { today: today(), academy: settings.academy_name, student: st, late, current, hw_results, word_hw, word_tests, retests, makeups, online, rec_ready: !!env.REC };
+  // 💬 선생님이 숙제 검사하며 남긴 메모 (최근 30일)
+  const hw_memos = await q.all(db, `SELECT h.id, h.item_text, h.status, h.check_date, h.memo, h.memo_at, c.name AS course_name, c.subject FROM hw_checks h JOIN courses c ON c.id = h.course_id
+    WHERE h.student_id = ? AND IFNULL(h.memo, '') != '' AND h.check_date >= ? ORDER BY IFNULL(h.memo_at, h.check_date) DESC LIMIT 15`, sid, addDays(today(), -30));
+  return { today: today(), academy: settings.academy_name, student: st, late, current, hw_results, hw_memos, word_hw, word_tests, retests, makeups, online, rec_ready: !!env.REC };
 }, STUDENT);
 
 // ───────── 오늘 할 일 ─────────
@@ -3738,7 +3741,7 @@ route('GET', '/api/classlog', async ({ db, user, query }) => {
     const seen2 = new Set();
     for (const r of pr) { if (seen2.has(r.student_id)) continue; seen2.add(r.student_id); try { const a = JSON.parse(r.progress); if (a[0] && a[0].book) lastBook.push({ student_id: r.student_id, book: a[0].book }); } catch {} }
   }
-  const indivChecks = indivSrc.length ? await q.all(db, `SELECT id, src_log_id, item_idx, student_id, status, check_date, done_at FROM hw_checks WHERE ${indivSrc.map(() => '(src_log_id = ? AND student_id = ?)').join(' OR ')}`, ...indivSrc.flatMap((x) => [x.log_id, x.student_id])) : [];
+  const indivChecks = indivSrc.length ? await q.all(db, `SELECT id, src_log_id, item_idx, student_id, status, check_date, done_at, memo FROM hw_checks WHERE ${indivSrc.map(() => '(src_log_id = ? AND student_id = ?)').join(' OR ')}`, ...indivSrc.flatMap((x) => [x.log_id, x.student_id])) : [];
   const hwSrc = indiv ? null : await hwSource(db, course.id, date);
   // 교재 고정: 지난 일지에서 고른 영역·교재 (오늘 일지가 비어 있으면 미리 골라 둬요)
   const prevL = await q.first(db, `SELECT lessons FROM class_logs WHERE course_id = ? AND date < ? AND IFNULL(lessons, '') != '' ORDER BY date DESC LIMIT 1`, course.id, date);
@@ -3748,7 +3751,7 @@ route('GET', '/api/classlog', async ({ db, user, query }) => {
     const seen = new Set();
     for (const r of hr) { if (seen.has(r.student_id)) continue; seen.add(r.student_id); try { const a = JSON.parse(r.hw_items).map((x) => x.book).filter(Boolean); if (a.length) lastHwBook.push({ student_id: r.student_id, books: [...new Set(a)] }); } catch {} }
   }
-  const hwChecks = hwSrc ? await q.all(db, 'SELECT id, item_idx, student_id, status, check_date, done_at FROM hw_checks WHERE src_log_id = ?', hwSrc.log_id) : [];
+  const hwChecks = hwSrc ? await q.all(db, 'SELECT id, item_idx, student_id, status, check_date, done_at, memo FROM hw_checks WHERE src_log_id = ?', hwSrc.log_id) : [];
   const hwOpen = await q.all(db, `SELECT h.student_id, COUNT(*) AS n FROM hw_checks h JOIN enrollments e ON e.student_id = h.student_id AND e.course_id = ? WHERE h.done_at IS NULL AND h.status IN ('△', '×') AND h.check_date < ? GROUP BY h.student_id`, course.id, date);
   // 교재별 진도: 그 반의 [📚 교재·일지]에 등록한 교재만 골라요 (등록 안 한 반은 직접 적기)
   const progBooks = isElemCourseName(course.name) ? [] : (await q.all(db, `SELECT book, MIN(id) AS o FROM course_units WHERE course_id = ? AND IFNULL(TRIM(book), '') != '' GROUP BY book ORDER BY o`, course.id)).map((b) => b.book);
@@ -3943,6 +3946,17 @@ route('POST', '/api/hwchecks', async ({ db, user, body }) => {
   await deriveHw(db, course.id, date);
   return { ok: true, count: ids.length };
 });
+// 💬 숙제 검사 메모: 선생님이 적으면 학생 새솔 노트에 보이고 알림이 가요
+route('POST', '/api/hwchecks/memo', async ({ env, db, user, body }) => {
+  const c = body.id ? await q.first(db, 'SELECT * FROM hw_checks WHERE id = ?', Number(body.id))
+    : await q.first(db, 'SELECT * FROM hw_checks WHERE src_log_id = ? AND item_idx = ? AND student_id = ?', Number(body.src_log_id), Number(body.item_idx), Number(body.student_id));
+  if (!c) fail(400, '먼저 ○ △ × 를 눌러 숙제를 검사해 주세요');
+  await mustSeeCourse(db, user, c.course_id);
+  const memo = clean(body.memo) ? String(clean(body.memo)).slice(0, 300) : null;
+  await q.run(db, `UPDATE hw_checks SET memo = ?, memo_at = ${memo ? "datetime('now')" : 'NULL'} WHERE id = ?`, memo, c.id);
+  if (memo && memo !== c.memo) await notifySafe(env, db, await studentUserIds(db, [c.student_id]), { title: `💬 숙제 피드백 · ${c.status}`, body: `${String(c.item_text || '숙제').slice(0, 50)} · ${memo.slice(0, 80)}`, url: '/study', dedupe: `hwmemo|${c.id}|${Date.now() >> 16}` });
+  return { ok: true, memo };
+});
 // 나중에 해 왔어요 → 미이행에서 빠지고, 검사한 날 일지의 숙제 칸도 다시 계산돼요
 route('POST', '/api/hwchecks/:id/done', async ({ db, user, body, params }) => {
   const c = await q.first(db, 'SELECT * FROM hw_checks WHERE id = ?', Number(params.id));
@@ -4093,7 +4107,7 @@ route('POST', '/api/word/tests', async ({ db, env, user, body, url }) => {
   if (score < total) await notifySafe(env, db, await studentUserIds(db, [sid]), { title: '🔤 단어 숙제', body: `틀린 ${total - score}개 — ${elemTest ? WORD_HW_ELEM : settings.word_hw_text || WORD_HW_DEFAULT}`, url: '/study', dedupe: `whw|${id}` });
   // 보내기: 학생 + 담당 선생님 (사진이 있거나 보내기를 골랐을 때)
   let sent = [];
-  if (body.send !== false) {
+  if (false) { // 단어시험 결과 문자는 보내지 않아요 (원장님 요청 · 새솔 노트에서 결과·시험지를 봐요)
     const link = `${url.origin}/w/${token}`;
     const text = fillTemplate(settings.tpl_word, { 학원: settings.academy_name, 학생: s.name, 차수: attemptLabel(attempt), 교재: clean(body.book) || '', 범위: clean(body.range) || '', 점수: `${score}/${total}`, 결과: score >= pass ? '통과' : `불통 · 통과 기준 ${pass}개`, 링크: link });
     const tchId = course && course.teacher_id ? course.teacher_id : user.id;
@@ -4423,7 +4437,9 @@ const plusMin = (hhmm, m) => {
   return t >= 24 * 60 ? '23:59' : `${String(Math.floor(t / 60)).padStart(2, '0')}:${String(t % 60).padStart(2, '0')}`;
 };
 function remindSettings(s) {
-  try { return { on: true, after_min: 60, sms: true, start_date: '', ...JSON.parse(s.log_remind || '{}') }; } catch { return { on: true, after_min: 60, sms: true, start_date: '' }; }
+  let v = {};
+  try { v = JSON.parse(s.log_remind || '{}'); } catch {}
+  return { on: true, after_min: 60, start_date: '', ...v, sms: false, at: /^\d{2}:\d{2}$/.test(v.at || '') ? v.at : '13:00' };
 }
 // UTC로 저장된 시각 → 한국 날짜
 const kstDate = (utc) => (utc ? new Date(new Date(String(utc).replace(' ', 'T') + 'Z').getTime() + 9 * 3600e3).toISOString().slice(0, 10) : '0000-00-00');
@@ -4492,30 +4508,27 @@ route('GET', '/api/logs', async ({ db, user, query }) => {
 });
 
 // 일지 안 쓴 수업 → 선생님께 문자 (크론이 30분마다 부름)
-async function runLogReminders(env) {
+async function runLogReminders(env, force = false) {
+  // 수업 일지 알림: 전날 수업 일지가 없으면 다음 날 오후 1시(설정 시간)에 그 선생님께 앱 알림만 보내요 (문자는 안 가요)
   const db = env.DB;
   await ensureSchema(db);
   const settings = await getSettings(db);
   const rs = remindSettings(settings);
   if (!rs.on) return { sent: 0 };
   const now = nowKST();
-  const list = await missingLogs(db, { from: now.date, to: now.date, startDate: rs.start_date, afterMin: Number(rs.after_min) || 0 });
+  if (!force && now.time < rs.at) return { sent: 0 };
+  const day = addDays(now.date, -1);
+  const list = await missingLogs(db, { from: day, to: day, startDate: rs.start_date });
   if (!list.length) return { sent: 0 };
-  const done = new Set((await q.all(db, 'SELECT course_id FROM log_reminders WHERE date = ?', now.date)).map((r) => r.course_id));
+  const done = new Set((await q.all(db, 'SELECT course_id FROM log_reminders WHERE date = ?', day)).map((r) => r.course_id));
   const todo = list.filter((m) => !done.has(m.course_id) && m.teacher_id);
   if (!todo.length) return { sent: 0 };
-  for (const m of todo) await notifySafe(env, db, [m.teacher_id], { title: '📒 수업 일지를 써 주세요', body: `${m.course_name} ${[m.start, m.end].filter(Boolean).join('~')} 수업 일지가 아직이에요`, url: `/app#/attendance?date=${m.date}&course=${m.course_id}`, dedupe: `log|${m.course_id}|${m.date}` });
-  if (!rs.sms) { await db.batch(todo.map((m) => db.prepare('INSERT OR IGNORE INTO log_reminders (course_id, date) VALUES (?, ?)').bind(m.course_id, m.date))); return { sent: 0 }; }
-  const msgs = todo.map((m) => ({
-    kind: '일지 알림', student_id: null, to: phone(m.teacher_phone), ref_type: 'course', ref_id: m.course_id,
-    text: fillTemplate(settings.tpl_log_remind, { 학원: settings.academy_name, 선생님: m.teacher_name || '', 반: m.course_name, 시간: [m.start, m.end].filter(Boolean).join('~'), 날짜: prettyDate(m.date) }),
-  }));
-  await sendMessages(env, db, settings, null, msgs);
+  for (const m of todo) await notifySafe(env, db, [m.teacher_id], { title: '📒 어제 수업 일지를 써 주세요', body: `${prettyDate(m.date)} ${m.course_name} ${[m.start, m.end].filter(Boolean).join('~')} 수업 일지가 아직이에요`, url: `/app#/attendance?date=${m.date}&course=${m.course_id}`, dedupe: `log|${m.course_id}|${m.date}` });
   await db.batch(todo.map((m) => db.prepare('INSERT OR IGNORE INTO log_reminders (course_id, date) VALUES (?, ?)').bind(m.course_id, m.date)));
   return { sent: todo.length };
 }
 // 원장님이 바로 확인해 볼 수 있게
-route('POST', '/api/logs/remind-now', async ({ env }) => runLogReminders(env), OWNER);
+route('POST', '/api/logs/remind-now', async ({ env }) => runLogReminders(env, true), OWNER);
 
 // ───────── 피드백 기간 ─────────
 
@@ -4660,21 +4673,10 @@ route('POST', '/api/feedbacks/send', async ({ db, env, user, body }) => {
   );
   const allowed = rows.filter((r) => (seesAll(user) || r.teacher_id === user.id) && r.content.trim());
   if (!allowed.length) fail(400, '보낼 수 있는 피드백이 없어요 (내용이 비어 있거나 담당 반이 아니에요)');
-  const settings = await getSettings(db);
-  const msgs = allowed.flatMap((r) => messagesFor({ ...r, id: r.student_id }, { kind: '피드백', text: feedbackText(settings, r, r.teacher_name), ref_type: 'feedback', ref_id: r.id }));
-  if (body.dry_run) return smsPreview(db, user, settings, msgs);
-  const results = await sendMessages(env, db, settings, user.id, msgs);
-  const okFb = new Set(msgs.filter((m, i) => results[i].status !== '실패').map((m) => m.ref_id));
-  const ok = allowed.filter((r) => okFb.has(r.id));
-  if (ok.length) await db.batch(ok.map((r) => db.prepare(`UPDATE feedbacks SET status = '발송완료', sent_at = datetime('now') WHERE id = ?`).bind(r.id)));
-  return {
-    ok: true,
-    sent: ok.length,
-    failed: allowed.length - ok.length,
-    skipped: ids.length - allowed.length,
-    mode: results.some((r) => r.status === '발송') ? 'real' : 'preview',
-    results: msgs.map((m, i) => ({ feedback_id: m.ref_id, student_id: m.student_id, ...results[i] })),
-  };
+  // 피드백은 문자로 보내지 않고 '완료'로만 표시해요 (학습 보고서에 들어가요)
+  if (body.dry_run) return { count: allowed.length };
+  await db.batch(allowed.map((r) => db.prepare(`UPDATE feedbacks SET status = '발송완료', sent_at = datetime('now') WHERE id = ?`).bind(r.id)));
+  return { ok: true, sent: allowed.length, failed: 0, skipped: ids.length - allowed.length, mode: 'none', results: [] };
 });
 
 // ───────── 발송 기록 ─────────
@@ -5056,7 +5058,7 @@ route('PUT', '/api/settings', async ({ db, env, body }) => {
   if ('log_remind' in body) {
     const r = body.log_remind || {};
     const after = Math.max(0, Math.min(600, Math.trunc(Number(r.after_min) || 0)));
-    set.push(['log_remind', JSON.stringify({ on: !!r.on, after_min: after, sms: !!r.sms, start_date: isDate(r.start_date) ? r.start_date : '' })]);
+    set.push(['log_remind', JSON.stringify({ on: !!r.on, after_min: after, sms: false, at: /^\d{2}:\d{2}$/.test(r.at || '') ? r.at : '13:00', start_date: isDate(r.start_date) ? r.start_date : '' })]);
   }
   if ('tpl_log_remind' in body) set.push(['tpl_log_remind', need(body.tpl_log_remind, '일지 알림 문구')]);
   if ('word_pass_pct' in body) set.push(['word_pass_pct', String(Math.max(1, Math.min(100, Math.trunc(Number(body.word_pass_pct) || 90))))]);

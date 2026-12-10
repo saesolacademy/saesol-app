@@ -761,3 +761,7 @@ tr.cgrp td { background: #f3f8ea; border-top: 2px solid #d9ecb8; padding: 8px 10
 .lb-custom .grid4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px 8px; } .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 @media (max-width: 600px) { .lb-custom .grid4 { grid-template-columns: 1fr 1fr; } }
 .lib-grp td { background: #eef6e2; font-weight: 700; padding: 6px 10px; }
+.hwmemo-btn { border: 1px solid #d8e6c4; background: #fff; border-radius: 8px; padding: 2px 6px; font-size: 12px; cursor: pointer; white-space: nowrap; color: #6b7a5a; }
+.hwmemo-btn.on { background: #eaf5d6; border-color: #9cc96b; }
+.hwmemo-txt { color: #3f6212; margin-top: 2px; max-width: 220px; }
+.hwmemo-s { margin-top: 4px; background: #f3f9ea; border-radius: 8px; padding: 6px 8px; font-size: 14px; color: #2f4a10; }
