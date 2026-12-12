@@ -3532,9 +3532,19 @@
     $$('#scLv button', el).forEach((b) => (b.onclick = () => (location.hash = `#/schools${b.dataset.v ? `?lv=${encodeURIComponent(b.dataset.v)}` : ''}`)));
     if (isOwner()) {
       $('#scSync', el).onclick = async (e) => {
-        e.target.disabled = true; e.target.textContent = '받는 중…';
-        try { const r = await api('POST', '/api/schools/sync'); toast(r.errors.length ? `일부 오류: ${r.errors[0]}` : r.more ? '일부 받았어요. 나머지는 30분마다 자동으로 받아요' : '학사일정을 받았어요'); router(); }
-        catch (err) { toast(err.message); e.target.disabled = false; e.target.textContent = '🔄 일정 새로 받기'; }
+        const b = e.target; b.disabled = true; b.textContent = '받는 중…';
+        // 한 번에 20초씩 받고, 남은 게 있으면 이어서 받아요 (최대 6번)
+        try {
+          let r, round = 0;
+          do {
+            round++;
+            r = await api('POST', '/api/schools/sync');
+            if (r.more && r.total) b.textContent = `받는 중… ${r.total - (r.left || 0)}/${r.total}개 학교`;
+            if (r.errors.length) break;
+          } while (r.more && round < 6);
+          toast(r.errors.length ? `일부 오류: ${r.errors[0]}` : r.more ? '일부 받았어요. 나머지는 30분마다 자동으로 받아요' : '학사일정을 다 받았어요');
+          router();
+        } catch (err) { toast(err.message); b.disabled = false; b.textContent = '🔄 일정 새로 받기'; }
       };
       $('#scKey', el).onclick = () => neisKeyModal(d.has_key);
     }
@@ -5461,6 +5471,8 @@
     return { cols: Math.max(1, Math.min(8, n(v.c_cols, 4))), rows: Math.max(1, Math.min(20, n(v.c_rows, 10))), w: n(v.c_w, 52.5), h: n(v.c_h, 29.7), top: n(v.c_top, 0), left: n(v.c_left, 0), gx: n(v.c_gx, 0), gy: n(v.c_gy, 0) };
   };
   // 스티커 인쇄: items = [{ code, top, title }]
+  const libUsedGet = (layout) => { try { return JSON.parse(localStorage.getItem('libUsed_' + layout) || '[]').map(Number); } catch { return []; } };
+  const libUsedSet = (layout, a) => { try { localStorage.setItem('libUsed_' + layout, JSON.stringify([...new Set(a)].sort((x, y) => x - y))); } catch {} };
   function libPrintModal(items, { kind = 'book' } = {}) {
     if (!items.length) return toast('인쇄할 것을 골라 주세요');
     let saved = {};
@@ -5477,17 +5489,46 @@
           <label class="field"><span>위 여백(mm)</span><input type="number" step="0.1" name="c_top" value="${sv('c_top', 0)}"></label><label class="field"><span>왼쪽 여백(mm)</span><input type="number" step="0.1" name="c_left" value="${sv('c_left', 0)}"></label><label class="field"><span>칸 사이 가로(mm)</span><input type="number" step="0.1" name="c_gx" value="${sv('c_gx', 0)}"></label><label class="field"><span>칸 사이 세로(mm)</span><input type="number" step="0.1" name="c_gy" value="${sv('c_gy', 0)}"></label></div>
         </div>
         <div class="grid2"><label class="field"><span>전체를 아래로 (mm) <span class="small muted">위로는 -</span></span><input type="number" step="0.5" name="dy" value="${sv('dy', 0)}"></label><label class="field"><span>전체를 오른쪽으로 (mm) <span class="small muted">왼쪽은 -</span></span><input type="number" step="0.5" name="dx" value="${sv('dx', 0)}"></label></div>
-        <label class="field"><span>앞에서 비울 칸 수 <span class="small muted">(쓰다 남은 라벨지에 이어서 뽑을 때)</span></span><input type="number" name="skip" value="0" min="0" max="60"></label>
-        <div class="small muted">💡 처음에는 <b>보통 종이에 한 번 뽑아서</b> 라벨지 위에 겹쳐 보고 칸이 맞는지 확인해 주세요. 조금씩 밀리면 위의 "아래로·오른쪽으로"에 mm를 넣어 맞춰요(다음에도 기억해요). 인쇄 창에서는 <b>배율 100% · 여백 없음</b>으로 해 주세요.</div>`,
-      onOpen: (f) => { const sel = $('select[name=layout]', f); sel.onchange = () => ($('#lbCustom', f).hidden = sel.value !== 'custom'); },
+        <div class="field"><span>라벨지 첫 장에서 <b>이미 쓴 칸</b>을 눌러 주세요 <span class="small muted">(✕ 칸은 비우고, 나머지 칸에 뽑아요)</span></span>
+          <div id="lbGrid" class="lb-grid"></div>
+          <div class="row small mt-s" style="gap:6px"><button type="button" class="btn sm" id="lbNew">📄 새 라벨지 (모두 비우기)</button><span id="lbInfo" class="muted"></span></div></div>
+        <div class="small muted">💡 인쇄하면 쓴 칸을 기억해서 <b>다음에는 남은 칸부터</b> 뽑아요. 인쇄를 취소했으면 칸을 눌러 고치거나 "새 라벨지"를 눌러요.<br>💡 처음에는 <b>보통 종이에 한 번 뽑아서</b> 라벨지 위에 겹쳐 보고 칸이 맞는지 확인해 주세요. 조금씩 밀리면 위의 "아래로·오른쪽으로"에 mm를 넣어 맞춰요(다음에도 기억해요). 인쇄 창에서는 <b>배율 100% · 여백 없음</b>으로 해 주세요.</div>`,
+      onOpen: (f) => {
+        const sel = $('select[name=layout]', f);
+        // 라벨지 모양 칸: 눌러서 이미 쓴 칸 표시 · 라벨지 종류마다 남은 칸을 기억해요
+        const formV = () => Object.fromEntries(new FormData(f).entries());
+        const draw = () => {
+          const L = libLayoutOf(sel.value, formV()), n = L.cols * L.rows;
+          const used = libUsedGet(sel.value).filter((i) => i < n);
+          const g = $('#lbGrid', f);
+          g.style.gridTemplateColumns = `repeat(${L.cols}, 1fr)`;
+          g.innerHTML = Array.from({ length: n }, (_, i) => `<button type="button" data-lbc="${i}" class="${used.includes(i) ? 'used' : ''}">${used.includes(i) ? '✕' : i + 1}</button>`).join('');
+          const free = n - used.length;
+          $('#lbInfo', f).innerHTML = `첫 장 남은 칸 <b>${free}</b>개 · 뽑을 ${items.length}장${items.length > free ? ` → 새 라벨지 ${Math.ceil((items.length - free) / n)}장 더` : ''}`;
+          $$('[data-lbc]', g).forEach((b) => (b.onclick = () => { const i = Number(b.dataset.lbc); const u = libUsedGet(sel.value); libUsedSet(sel.value, u.includes(i) ? u.filter((x) => x !== i) : [...u, i]); draw(); }));
+        };
+        sel.onchange = () => { $('#lbCustom', f).hidden = sel.value !== 'custom'; draw(); };
+        $$('#lbCustom input', f).forEach((x) => (x.onchange = draw));
+        $('#lbNew', f).onclick = () => { libUsedSet(sel.value, []); draw(); };
+        draw();
+      },
       onSubmit: async (v) => {
         try { localStorage.setItem('libLabel_' + kind, JSON.stringify(v)); } catch {}
         const L = libLayoutOf(v.layout, v);
-        const skip = Math.max(0, Math.min(60, Number(v.skip) || 0));
         const dx = Number(v.dx) || 0, dy = Number(v.dy) || 0;
-        const cells = [...Array(skip).fill(null), ...items];
+        const per = L.cols * L.rows;
+        const used = new Set(libUsedGet(v.layout).filter((i) => i < per));
         const pages = [];
-        for (let i = 0; i < cells.length; i += L.cols * L.rows) pages.push(cells.slice(i, i + L.cols * L.rows));
+        let page = Array(per).fill(null), pos = 0, first = true;
+        for (const it of items) {
+          while (pos < per && first && used.has(pos)) pos++;
+          if (pos >= per) { pages.push(page); page = Array(per).fill(null); pos = 0; first = false; }
+          page[pos++] = it;
+        }
+        pages.push(page);
+        // 마지막 장에서 쓴 칸을 기억해서, 다음 인쇄 때 남은 칸부터 써요
+        const lastUsed = page.map((x, i) => (x || (pages.length === 1 && used.has(i)) ? i : -1)).filter((i) => i >= 0);
+        libUsedSet(v.layout, lastUsed.length >= per ? [] : lastUsed);
         const big = L.w >= 90;
         const cell = (it) => !it ? '<div class="lb"></div>' : `<div class="lb"><div class="lb-top">${h(it.top || '')}</div><div class="lb-title">${h(it.title || '')}</div><div class="lb-bc">${BC().svg(it.code, { height: 40 })}</div></div>`;
         const html = `<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8"><title>바코드 인쇄</title><style>

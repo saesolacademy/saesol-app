@@ -5440,7 +5440,7 @@ async function neisKey(env, db) {
 async function neisFetchRange(code, from, to, key, budget) {
   const rows = [];
   const get = async (a, b) => {
-    if (budget.left <= 0) throw Object.assign(new Error('budget'), { budget: true });
+    if (budget.left <= 0 || (budget.until && Date.now() > budget.until)) throw Object.assign(new Error('budget'), { budget: true });
     budget.left--;
     const u = new URL('https://open.neis.go.kr/hub/SchoolSchedule');
     u.searchParams.set('Type', 'json');
@@ -5449,7 +5449,10 @@ async function neisFetchRange(code, from, to, key, budget) {
     u.searchParams.set('AA_FROM_YMD', ymd(a));
     u.searchParams.set('AA_TO_YMD', ymd(b));
     if (key) { u.searchParams.set('KEY', key); u.searchParams.set('pSize', '1000'); }
-    const res = await fetch(u.toString(), { headers: { accept: 'application/json' } });
+    // 나이스가 늦게 답하면 12초에서 끊어요 (멈춘 것처럼 보이지 않게)
+    let res;
+    try { res = await fetch(u.toString(), { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(12000) }); }
+    catch (e) { throw new Error(e && (e.name === 'TimeoutError' || e.name === 'AbortError') ? '나이스가 응답하지 않아요 (잠시 뒤 다시 받아져요)' : `나이스 연결 오류: ${e.message}`); }
     if (!res.ok) throw new Error(`나이스 응답 오류 ${res.status}`);
     const j = await res.json().catch(() => ({}));
     if (j.RESULT) {
@@ -5495,12 +5498,12 @@ function schoolWindows(now) {
   return out;
 }
 const SYNC_STALE_DAYS = 3;
-async function syncSchools(env, db, { codes = null, maxReq = 40, near = false } = {}) {
+async function syncSchools(env, db, { codes = null, maxReq = 40, near = false, maxMs = 0 } = {}) {
   await seedSchools(db);
   const key = await neisKey(env, db);
   const schools = (await q.all(db, 'SELECT code FROM schools WHERE active = 1 ORDER BY seq')).map((s) => s.code).filter((c) => !codes || codes.includes(c));
   const now = today();
-  const budget = { left: maxReq };
+  const budget = { left: maxReq, until: maxMs ? Date.now() + maxMs : 0 };
   const done = { windows: 0, errors: [] };
   const synced = new Map((await q.all(db, `SELECT school_code, win_from, fetched_at FROM school_sync`)).map((r) => [r.school_code + '|' + r.win_from, r.fetched_at]));
   const fresh = (c, f) => {
@@ -5534,7 +5537,11 @@ async function syncSchools(env, db, { codes = null, maxReq = 40, near = false } 
   } catch (e) {
     if (!e.budget) done.errors.push(e.message);
   }
-  done.more = budget.left <= 0;
+  done.more = budget.left <= 0 || (!!budget.until && Date.now() > budget.until);
+  if (done.more) { // 남은 학교 수 (화면에 진행 상황으로 보여요)
+    const syn = new Set((await q.all(db, `SELECT school_code FROM school_sync WHERE fetched_at >= datetime('now', '-' || ? || ' days')`, SYNC_STALE_DAYS)).map((r) => r.school_code));
+    done.left = schools.filter((c) => !syn.has(c)).length; done.total = schools.length;
+  }
   return done;
 }
 async function runSchoolSync(env) {
@@ -5643,7 +5650,7 @@ route('POST', '/api/schools/:code/sync', async ({ db, env, params }) => {
   return r;
 });
 
-route('POST', '/api/schools/sync', async ({ db, env }) => syncSchools(env, db, { maxReq: 40 }), OWNER);
+route('POST', '/api/schools/sync', async ({ db, env }) => syncSchools(env, db, { maxReq: 40, maxMs: 20000 }), OWNER);
 
 route('PUT', '/api/schools/neis-key', async ({ db, body }) => {
   const k = clean(body.key);
