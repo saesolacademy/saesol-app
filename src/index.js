@@ -3263,24 +3263,28 @@ route('GET', '/api/catalog', async ({ db, query }) => {
   if (query.subject) where.push('bk.subject = ?'), params.push(query.subject);
   if (query.supplier) where.push('bk.supplier = ?'), params.push(query.supplier);
   if (query.q) where.push('bk.name LIKE ?'), params.push(`%${query.q}%`);
-  // 사용 / 종료 나눠 보기
-  if (query.status === 'off') where.push('bk.active = 0');
-  else if (query.active !== 'all') where.push('bk.active = 1');
+  // 사용 / 종료 / 숨김 나눠 보기 (숨긴 교재는 [숨김]에서만 보여요)
+  if (query.status === 'hidden') where.push('IFNULL(bk.hidden, 0) = 1');
+  else {
+    if (query.active !== 'all') where.push('IFNULL(bk.hidden, 0) = 0');
+    if (query.status === 'off') where.push('bk.active = 0');
+    else if (query.active !== 'all') where.push('bk.active = 1');
+  }
   const books = await q.all(
     db,
-    `SELECT bk.id, bk.level, bk.subject, bk.supplier, bk.name, bk.list_price, bk.sale_price, bk.image_v, bk.memo, bk.active, bk.end_reason, bk.ended_at, ${BOOK_STOCK_SQL},
+    `SELECT bk.id, bk.level, bk.subject, bk.supplier, bk.name, bk.list_price, bk.sale_price, bk.image_v, bk.memo, bk.active, bk.end_reason, bk.ended_at, IFNULL(bk.hidden, 0) AS hidden, ${BOOK_STOCK_SQL},
       (SELECT MAX(date) FROM book_stock st WHERE st.book_id = bk.id) AS last_in
      FROM books bk ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
      ORDER BY bk.active DESC, CASE bk.level WHEN '유아' THEN 0 WHEN '초등' THEN 1 WHEN '중등' THEN 2 ELSE 3 END, bk.subject, bk.name`,
     ...params
   );
   for (const b of books) b.stock = b.stock_in - b.delivered;
-  const cnt = await q.first(db, 'SELECT SUM(active = 1) AS on_n, SUM(active = 0) AS off_n FROM books');
-  return { books, on_n: cnt.on_n || 0, off_n: cnt.off_n || 0, end_reasons: BOOK_END_REASONS, levels: BOOK_LEVELS, subjects: SUBJECTS, suppliers: suppliersOf(await getSettings(db)) };
+  const cnt = await q.first(db, 'SELECT SUM(active = 1 AND IFNULL(hidden, 0) = 0) AS on_n, SUM(active = 0 AND IFNULL(hidden, 0) = 0) AS off_n, SUM(IFNULL(hidden, 0) = 1) AS hid_n FROM books');
+  return { books, on_n: cnt.on_n || 0, off_n: cnt.off_n || 0, hid_n: cnt.hid_n || 0, end_reasons: BOOK_END_REASONS, levels: BOOK_LEVELS, subjects: SUBJECTS, suppliers: suppliersOf(await getSettings(db)) };
 });
 
 route('GET', '/api/catalog/:id', async ({ db, user, params }) => {
-  const book = await q.first(db, `SELECT bk.id, bk.level, bk.subject, bk.supplier, bk.name, bk.list_price, bk.sale_price, bk.image_v, bk.memo, bk.active, bk.end_reason, bk.ended_at, ${BOOK_STOCK_SQL} FROM books bk WHERE bk.id = ?`, Number(params.id));
+  const book = await q.first(db, `SELECT bk.id, bk.level, bk.subject, bk.supplier, bk.name, bk.list_price, bk.sale_price, bk.image_v, bk.memo, bk.active, bk.end_reason, bk.ended_at, IFNULL(bk.hidden, 0) AS hidden, ${BOOK_STOCK_SQL} FROM books bk WHERE bk.id = ?`, Number(params.id));
   if (!book) fail(404, '교재를 찾을 수 없어요');
   book.stock = book.stock_in - book.delivered;
   const stock = await q.all(db, `SELECT st.*, u.name AS created_by_name FROM book_stock st LEFT JOIN users u ON u.id = st.created_by WHERE st.book_id = ? ORDER BY st.date DESC, st.id DESC`, book.id);
@@ -3369,13 +3373,23 @@ route('POST', '/api/catalog/:id/reopen', async ({ db, params }) => {
   await q.run(db, `UPDATE books SET active = 1, end_reason = NULL, ended_at = NULL WHERE id = ?`, Number(params.id));
   return { ok: true };
 }, OM);
-// 완전 삭제: 종료된 교재 중 입고·배부 기록이 하나도 없는 것만
+// 숨기기 / 다시 보이기
+route('POST', '/api/catalog/:id/hide', async ({ db, body, params }) => {
+  const b = await q.first(db, 'SELECT id FROM books WHERE id = ?', Number(params.id));
+  if (!b) fail(404, '교재를 찾을 수 없어요');
+  await q.run(db, 'UPDATE books SET hidden = ? WHERE id = ?', body.hidden ? 1 : 0, b.id);
+  return { ok: true };
+}, OM);
+// 삭제: 종료된 교재만 (원장)
+// 교재와 입고 기록은 지우고, 학생에게 배부한 기록은 학생 명부·교재비·청구서에 그대로 남겨요 (교재 이름이 배부 기록에 따로 적혀 있어요)
 route('DELETE', '/api/catalog/:id', async ({ db, params }) => {
-  const b = await q.first(db, `SELECT bk.id, bk.active, ${BOOK_STOCK_SQL}, (SELECT COUNT(*) FROM book_stock st WHERE st.book_id = bk.id) AS st_n, (SELECT COUNT(*) FROM book_deliveries d WHERE d.book_id = bk.id) AS d_n FROM books bk WHERE bk.id = ?`, Number(params.id));
+  const b = await q.first(db, `SELECT bk.id, bk.active FROM books bk WHERE bk.id = ?`, Number(params.id));
   if (!b) fail(404, '교재를 찾을 수 없어요');
   if (b.active) fail(400, '먼저 교재를 종료해 주세요');
-  if (b.st_n || b.d_n) fail(400, '입고·배부 기록이 있는 교재는 지울 수 없어요 (종료된 교재로 남겨 둬요)');
-  await q.run(db, 'DELETE FROM books WHERE id = ?', b.id);
+  await db.batch([
+    db.prepare('DELETE FROM book_stock WHERE book_id = ?').bind(b.id),
+    db.prepare('DELETE FROM books WHERE id = ?').bind(b.id),
+  ]);
   return { ok: true };
 }, OWNER);
 route('PUT', '/api/catalog/:id/image', async ({ db, body, params }) => {

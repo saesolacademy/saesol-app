@@ -867,6 +867,8 @@ export const MIGRATIONS = [
   // LEDDI 자동 과제 시간을 오후 5시 → 2시로 (한 번만: 나중에 원장님이 다시 바꾼 시간은 그대로)
   `UPDATE settings SET value = replace(value, '"time":"17:00"', '"time":"14:00"') WHERE key = 'leddi_auto' AND NOT EXISTS (SELECT 1 FROM settings WHERE key = 'leddi_time_fix1')`,
   `INSERT OR IGNORE INTO settings (key, value) VALUES ('leddi_time_fix1', '1')`,
+  // 교재 숨기기 (목록·고르기 칸에서 안 보이게, 기록은 그대로)
+  'ALTER TABLE books ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0',
 ];
 
 let initialized = false;

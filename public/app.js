@@ -4774,8 +4774,8 @@
   async function pageBooks(el, parts, query) {
     if (parts[0]) return pageBook(el, Number(parts[0]));
     const manage = canEditStudents();
-    const OFF = query.status === 'off';
-    const qs = new URLSearchParams(Object.entries({ level: query.level, subject: query.subject, supplier: query.supplier, q: query.q, status: OFF ? 'off' : '' }).filter(([, v]) => v)).toString();
+    const OFF = query.status === 'off', HID = query.status === 'hidden';
+    const qs = new URLSearchParams(Object.entries({ level: query.level, subject: query.subject, supplier: query.supplier, q: query.q, status: OFF ? 'off' : HID ? 'hidden' : '' }).filter(([, v]) => v)).toString();
     const d = await api('GET', '/api/catalog' + (qs ? '?' + qs : ''));
     let books = d.books;
     if (query.low) books = books.filter((b) => b.stock <= 3);
@@ -4787,8 +4787,8 @@
     el.innerHTML = `
       <div class="page-head"><div><h1>교재 관리</h1><p>교재를 등록하고 입고를 기록하면 재고가 자동으로 계산돼요. 학생에게 배부하면 재고에서 빠지고 학생 카드에 기록돼요.</p></div>
         ${manage ? `<div class="row">${isOwner() || isManager() ? '<button class="btn" id="impDel">📥 배부 내역 가져오기</button>' : ''}<button class="btn primary" id="addBk">＋ 교재 등록</button></div>` : ''}</div>
-      <div class="row"><div class="seg bk-status"><button type="button" data-bst="" class="${OFF ? '' : 'on'}">📗 사용 ${d.on_n}</button><button type="button" data-bst="off" class="${OFF ? 'on' : ''}">📕 종료 ${d.off_n}</button></div>
-        <span class="small muted">${OFF ? '종료된 교재예요 · 입고·배부는 할 수 없고 기록은 그대로 남아요' : '교재 카드 [자세히] → [종료하기]로 더 쓰지 않는 교재를 종료할 수 있어요'}</span></div>
+      <div class="row"><div class="seg bk-status"><button type="button" data-bst="" class="${OFF || HID ? '' : 'on'}">📗 사용 ${d.on_n}</button><button type="button" data-bst="off" class="${OFF ? 'on' : ''}">📕 종료 ${d.off_n}</button><button type="button" data-bst="hidden" class="${HID ? 'on' : ''}">🙈 숨김 ${d.hid_n || 0}</button></div>
+        <span class="small muted">${HID ? '숨긴 교재예요 · 교재 목록과 배부할 때 고르는 칸에 안 보여요 · [보이기]로 되돌릴 수 있어요' : OFF ? `종료된 교재예요 · 입고·배부는 할 수 없고 기록은 그대로 남아요${isOwner() ? ' · [🗑 삭제]로 지울 수 있어요' : ''}` : '교재 카드 [내역] → [종료하기]로 더 쓰지 않는 교재를 종료할 수 있어요 · 안 보이게 하려면 [숨기기]'}</span></div>
       <div class="card mt-s">
         ${tabs('level', d.levels, '전체 학년')}
         <div style="margin-top:6px">${tabs('subject', ['국어', '영어', '수학', '과학', '사회', '기타'], '전체 과목')}</div>
@@ -4808,7 +4808,7 @@
             <div class="small" style="margin-top:4px">정가 <s class="muted">${won(b.list_price)}</s> · 판매 <b>${won(b.sale_price ?? b.list_price)}</b></div>
             <div class="row" style="margin-top:6px"><span class="chip ${b.stock <= 0 ? 'red' : b.stock <= 3 ? 'orange' : 'green'}">재고 ${b.stock}권</span><span class="small muted">입고 ${b.stock_in} · 배부 ${b.delivered}</span></div>
             ${b.active ? '' : `<div class="row" style="margin-top:6px"><span class="chip red">종료 · ${h(b.end_reason || '판매 중지')}</span>${b.ended_at ? `<span class="small muted">${h(String(b.ended_at).slice(0, 10))}</span>` : ''}</div>`}
-            <div class="row" style="margin-top:8px">${b.active ? `${manage ? `<button class="btn sm" data-in="${b.id}">＋ 입고</button>` : ''}<button class="btn sm" data-give="${b.id}">배부</button>` : ''}<a class="btn sm" href="#/books/${b.id}">내역</a></div>
+            <div class="row" style="margin-top:8px">${b.active ? `${manage ? `<button class="btn sm" data-in="${b.id}">＋ 입고</button>` : ''}<button class="btn sm" data-give="${b.id}">배부</button>` : ''}<a class="btn sm" href="#/books/${b.id}">내역</a>${manage ? `<button class="btn sm" data-hide="${b.id}" data-hv="${b.hidden ? 0 : 1}">${b.hidden ? '👁 보이기' : '🙈 숨기기'}</button>` : ''}${isOwner() && !b.active ? `<button class="btn sm danger" data-bdel="${b.id}">🗑 삭제</button>` : ''}</div>
           </div>
         </div>`).join('') || '<div class="card empty">교재가 없어요</div>'}</div>`;
     $$('[data-tab]', el).forEach((b) => (b.onclick = () => go({ [b.dataset.tab]: b.dataset.v })));
@@ -4818,6 +4818,18 @@
     if ($('#impDel')) $('#impDel').onclick = () => importDeliveriesModal();
     $$('[data-in]', el).forEach((b) => (b.onclick = () => stockModal(books.find((x) => x.id === Number(b.dataset.in)), d.suppliers)));
     $$('[data-give]', el).forEach((b) => (b.onclick = () => deliverModal(books.find((x) => x.id === Number(b.dataset.give)))));
+    $$('[data-hide]', el).forEach((b) => (b.onclick = () => bookHide(books.find((x) => x.id === Number(b.dataset.hide)), b.dataset.hv === '1')));
+    $$('[data-bdel]', el).forEach((b) => (b.onclick = () => bookDelete(books.find((x) => x.id === Number(b.dataset.bdel)))));
+  }
+  // 🙈 교재 숨기기 / 다시 보이기
+  async function bookHide(b, hide) {
+    try { await api('POST', `/api/catalog/${b.id}/hide`, { hidden: hide ? 1 : 0 }); toast(hide ? `숨겼어요 · [🙈 숨김]에서 볼 수 있어요` : '다시 보이게 했어요'); reload(); } catch (e) { toast(e.message); }
+  }
+  // 🗑 종료된 교재 삭제 (원장)
+  async function bookDelete(b, after) {
+    const used = b.stock_in || b.delivered;
+    if (!confirm(`'${b.name}'을(를) 삭제할까요?\n\n${used ? `• 교재와 입고 기록(${b.stock_in}권)은 지워져요\n• 학생에게 배부한 기록(${b.delivered}권)과 교재비는 학생 명부·청구서에 그대로 남아요\n\n` : ''}되돌릴 수 없어요.`)) return;
+    try { await api('DELETE', `/api/catalog/${b.id}`); toast('삭제했어요'); if (after) location.hash = after; else reload(); } catch (e) { toast(e.message); }
   }
 
   // 📕 교재 종료: 조건 확인 → 이유 고르기
@@ -4922,13 +4934,13 @@
       <div class="card mt bookhead">
         <div class="bk-big" ${manage ? 'id="bkPhoto" title="사진 바꾸기"' : ''}>${bookImg(b.id, b.image_v, 150)}${manage ? '<span class="cam">📷</span>' : ''}</div>
         <div style="flex:1;min-width:220px">
-          <div class="row"><h1 style="margin:0">${h(b.name)}</h1>${b.active ? '' : `<span class="chip red">종료 · ${h(b.end_reason || '판매 중지')}</span>`}</div>
+          <div class="row"><h1 style="margin:0">${h(b.name)}</h1>${b.active ? '' : `<span class="chip red">종료 · ${h(b.end_reason || '판매 중지')}</span>`}${b.hidden ? '<span class="chip">🙈 숨김</span>' : ''}</div>
           <div class="muted">${[b.level, b.subject, b.supplier].filter(Boolean).map(h).join(' · ')}</div>
           <div class="mt">정가 <s class="muted">${won(b.list_price)}</s> · 판매가 <b style="font-size:18px">${won(b.sale_price ?? b.list_price)}</b></div>
           <div class="row mt"><span class="chip ${b.stock <= 0 ? 'red' : b.stock <= 3 ? 'orange' : 'green'}" style="font-size:15px">재고 ${b.stock}권</span><span class="muted small">입고 ${b.stock_in}권 · 배부 ${b.delivered}권</span></div>
           ${b.memo ? `<div class="small mt">📝 ${h(b.memo)}</div>` : ''}
         </div>
-        <div class="profile-actions">${b.active ? `${manage ? '<button class="btn" id="bkIn">＋ 입고</button>' : ''}<button class="btn primary" id="bkGive">학생에게 배부</button>` : ''}${manage ? '<button class="btn" id="bkEdit">고치기</button>' : ''}${manage ? (b.active ? '<button class="btn danger-ghost" id="bkEnd">📕 종료하기</button>' : `<button class="btn" id="bkReopen">📗 다시 사용</button>${isOwner() && !b.stock_in && !b.delivered ? '<button class="btn danger" id="bkDel">🗑 완전 삭제</button>' : ''}`) : ''}</div>
+        <div class="profile-actions">${b.active ? `${manage ? '<button class="btn" id="bkIn">＋ 입고</button>' : ''}<button class="btn primary" id="bkGive">학생에게 배부</button>` : ''}${manage ? '<button class="btn" id="bkEdit">고치기</button>' : ''}${manage ? (b.active ? '<button class="btn danger-ghost" id="bkEnd">📕 종료하기</button>' : `<button class="btn" id="bkReopen">📗 다시 사용</button>${isOwner() ? '<button class="btn danger" id="bkDel">🗑 삭제</button>' : ''}`) : ''}${manage ? `<button class="btn" id="bkHide">${b.hidden ? '👁 보이기' : '🙈 숨기기'}</button>` : ''}</div>
       </div>
       <div class="grid g2 mt">
         <div class="card"><h2>입고 내역</h2>${d.stock.length ? `<table class="list"><thead><tr><th>입고일</th><th>수량</th><th>거래처</th><th>메모</th><th></th></tr></thead><tbody>${d.stock.map((x) => `<tr><td>${h(x.date)}</td><td><b>${x.qty > 0 ? '+' : ''}${x.qty}</b></td><td>${h(x.supplier || '')}</td><td class="small">${h(x.memo || '')} <span class="muted">${h(x.created_by_name || '')}</span></td><td>${manage ? `<button class="btn sm danger" data-delst="${x.id}">삭제</button>` : ''}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">입고 기록이 없어요</div>'}</div>
@@ -4940,7 +4952,8 @@
     if ($('#bkGive')) $('#bkGive').onclick = () => deliverModal(b);
     if ($('#bkEnd')) $('#bkEnd').onclick = () => bookEndModal(b);
     if ($('#bkReopen')) $('#bkReopen').onclick = async () => { if (!confirm(`'${b.name}'을(를) 다시 사용할까요?`)) return; await api('POST', `/api/catalog/${b.id}/reopen`); toast('다시 사용 교재로 옮겼어요'); reload(); };
-    if ($('#bkDel')) $('#bkDel').onclick = async () => { if (!confirm(`'${b.name}'을(를) 완전히 지울까요? 되돌릴 수 없어요.`)) return; try { await api('DELETE', `/api/catalog/${b.id}`); toast('지웠어요'); location.hash = '#/books?status=off'; } catch (e) { toast(e.message); } };
+    if ($('#bkDel')) $('#bkDel').onclick = () => bookDelete(b, b.hidden ? '#/books?status=hidden' : '#/books?status=off');
+    if ($('#bkHide')) $('#bkHide').onclick = () => bookHide(b, !b.hidden);
     $$('[data-delst]', el).forEach((x) => (x.onclick = async () => { if (!confirm('이 입고 기록을 지울까요?')) return; await api('DELETE', `/api/book-stock/${x.dataset.delst}`); reload(); }));
     $$('[data-cdeliv]', el).forEach((x) => (x.onclick = async () => { if (!confirm('이 배부 기록을 지울까요?\n학생 명부·청구서의 교재비에서도 빠지고, 재고가 다시 늘어나요.')) return; try { await api('DELETE', `/api/deliveries/${x.dataset.cdeliv}`); toast('지웠어요'); reload(); } catch (e) { toast(e.message); } }));
   }
