@@ -1077,7 +1077,7 @@
       return `<div class="lesson-card hw-row" data-hwarea="${h(area)}">
         <div class="row"><b>${h(area)}</b>${t.books.length ? `<select data-hwbook style="width:auto;flex:1;max-width:320px"><option value="">교재 고르기</option>${t.books.map((bk) => `<option ${it.book === bk ? 'selected' : ''}>${h(bk)}</option>`).join('')}</select>` : `<input type="text" data-hwbooktxt value="${h(it.book || '')}" placeholder="교재 이름" style="flex:1;max-width:320px">`}</div>
         ${t.units ? `<div class="small muted mt-s">UNIT</div><div class="chips unit-chips">${Array.from({ length: t.units }, (_, i) => i + 1).map((n) => `<button type="button" class="pick unit ${it.unit === n ? 'on' : ''}" data-hwunit="${n}">${n}</button>`).join('')}</div>` : ''}
-        ${isVoca(area) ? `<div class="hw-vbtns mt-s"><div class="chips">${VOCA_HW[0].map((k) => `<button type="button" class="pick" data-vhw="${h(k)}">${h(k)}</button>`).join('')}</div><div class="small muted mt-s">틀린단어 10번 쓰기는 단어시험 채점하면 틀린 학생에게만 자동으로 나가요</div></div>` : ''}
+        ${isVoca(area) ? `<div class="hw-vbtns mt-s"><div class="chips">${VOCA_HW[0].map((k) => `<button type="button" class="pick" data-vhw="${h(k)}">${h(k)}</button>`).join('')}</div><div class="small muted mt-s">초등부는 단어시험에서 틀리면 틀린단어 10번 쓰기가 자동으로 나가요 · 중고등부는 불통이면 재시험이에요</div></div>` : ''}
         <div class="hw-mlines">${(it.memos && it.memos.length ? it.memos : [it.memo || '']).map((m) => hwMLineHtml(m, isVoca(area))).join('')}</div>
         <button type="button" class="btn sm mt-s" data-hwmadd>＋ 숙제 줄 추가</button></div>`;
     };
@@ -1563,14 +1563,9 @@
       body: `<div id="anMeBody">${analysisPersonalHtml(d, P)}</div>
         <h3 class="small mt-s">💬 선생님 한마디 <span class="muted">${a.published ? '(학생 새솔 노트에도 보여요)' : '(공개하면 학생 새솔 노트에 보여요)'}</span></h3>
         ${E ? `<textarea name="comment" rows="4" placeholder="예: 듣기는 완벽해요. 빈칸 추론은 앞뒤 문장 근거 찾기 연습을 해 봐요.">${h(P.x.comment || '')}</textarea>` : `<div class="small">${h(P.x.comment || '아직 없어요').replace(/\n/g, '<br>')}</div>`}`,
-      foot: `<button type="button" class="btn" id="anMePrint">🖨️ 인쇄</button><button type="button" class="btn" id="anMeXls">⬇ 엑셀</button>`,
+      foot: `<button type="button" class="btn" id="anMePrint">🖨️ 보고서 인쇄</button><button type="button" class="btn" id="anMeXls">⬇ 엑셀</button>`,
       onOpen: (f) => {
-        $('#anMePrint', f).onclick = () => {
-          const win = window.open('', '_blank'); if (!win) return toast('팝업을 허용해 주세요');
-          const cmt = E ? $('[name=comment]', f).value : P.x.comment || '';
-          win.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>${h(P.x.name)} 시험 분석</title><link rel="stylesheet" href="/style.css"><style>body{padding:24px;background:#fff}.no-print{display:none}</style></head><body><h2>📊 ${h(P.x.name)} · ${h(a.title)}</h2><div class="small muted">${[a.kind, a.subject, a.exam_date].filter(Boolean).map(h).join(' · ')}</div>${analysisPersonalHtml(d, P)}${cmt ? `<h3 class="small">💬 선생님 한마디</h3><div class="small">${h(cmt).replace(/\n/g, '<br>')}</div>` : ''}<script>setTimeout(()=>print(),400)<\/script></body></html>`);
-          win.document.close();
-        };
+        $('#anMePrint', f).onclick = () => analysisReportModal(d, sid, E ? $('[name=comment]', f).value : null);
         $('#anMeXls', f).onclick = () => {
           const strip = (t) => String(t).replace(/<[^>]+>/g, '');
           downloadXlsx(`${P.x.name}_${a.title}_분석.xlsx`, [
@@ -1582,6 +1577,95 @@
       },
       onSubmit: E ? async (v) => { await api('PUT', `/api/analyses/${a.id}/answers/${sid}/comment`, { comment: v.comment }); toast('한마디를 저장했어요'); onDone && onDone(); } : null,
     });
+  }
+
+  // ───── 🖨️ 개인별 시험 분석 보고서 (A4 세로 · 학생마다 한 장) ─────
+  const AN_REP_SECS = [['sum', '점수 요약'], ['diag', '진단'], ['unit', '단원(영역)별 성취도'], ['diff', '난이도별 성취도'], ['ox', '문항별 O·X 한눈에'], ['items', '문항표'], ['review', '시험 총평'], ['cmt', '선생님 한마디'], ['sign', '확인란 (선생님·학부모)']];
+  function anReportPrefs() { let p = {}; try { p = JSON.parse(localStorage.getItem('saesol_an_report') || '{}') || {}; } catch {} return { secs: Array.isArray(p.secs) ? p.secs : ['sum', 'diag', 'unit', 'diff', 'ox', 'items', 'review', 'cmt', 'sign'], items: p.items === 'all' ? 'all' : 'wrong' }; }
+  function analysisReportModal(d, sid, cmtOverride) {
+    const pref = anReportPrefs(), took = d.answers.filter((x) => !x.absent && x.score != null);
+    if (!took.length) return toast('먼저 학생 결과(틀린 번호)를 넣어 주세요');
+    modal({
+      title: '🖨️ 개인별 시험 분석 보고서', submitText: '🖨️ 보고서 인쇄',
+      body: `<div class="small muted">A4 세로 · 학생마다 새 페이지에서 시작해요 (내용이 많으면 2장). 인쇄 창에서 <b>PDF로 저장</b>을 고르면 파일로도 받을 수 있어요.</div>
+        <h3 class="small mt">누구 보고서를 뽑을까요?</h3>
+        ${sid ? `<label class="inline-check"><input type="radio" name="who" value="one" checked> ${h((d.answers.find((x) => x.student_id === sid) || {}).name || '')} 학생만</label>` : ''}
+        <label class="inline-check"><input type="radio" name="who" value="all" ${sid ? '' : 'checked'}> 시험 본 학생 모두 (${took.length}명)</label>
+        <label class="inline-check"><input type="radio" name="who" value="pick"> 골라서</label>
+        <div id="anRepPick" class="chips mt-s" style="display:none">${took.map((x) => `<label class="inline-check" style="margin-right:10px"><input type="checkbox" name="pk" value="${x.student_id}" ${x.student_id === sid ? 'checked' : ''}> ${h(x.name)}</label>`).join('')}</div>
+        <h3 class="small mt">보고서에 넣을 내용</h3>
+        <div>${AN_REP_SECS.map(([k, t]) => `<label class="inline-check" style="margin-right:12px"><input type="checkbox" name="sec" value="${k}" ${pref.secs.includes(k) ? 'checked' : ''}> ${t}</label>`).join('')}</div>
+        <h3 class="small mt">문항표</h3>
+        <label class="inline-check"><input type="radio" name="items" value="wrong" ${pref.items === 'wrong' ? 'checked' : ''}> 틀린 문항만</label>
+        <label class="inline-check"><input type="radio" name="items" value="all" ${pref.items === 'all' ? 'checked' : ''}> 전체 문항 (정답·결과 모두)</label>`,
+      onOpen: (f) => { $$('[name=who]', f).forEach((r) => (r.onchange = () => ($('#anRepPick', f).style.display = $('[name=who]:checked', f).value === 'pick' ? '' : 'none'))); },
+      onSubmit: (v, f) => {
+        const who = $('[name=who]:checked', f).value;
+        const sids = who === 'one' ? [sid] : who === 'all' ? took.map((x) => x.student_id) : $$('[name=pk]:checked', f).map((c) => Number(c.value));
+        if (!sids.length) throw new Error('학생을 한 명 이상 골라 주세요');
+        const secs = $$('[name=sec]:checked', f).map((c) => c.value), items = $('[name=items]:checked', f).value;
+        try { localStorage.setItem('saesol_an_report', JSON.stringify({ secs, items })); } catch {}
+        const win = window.open('', '_blank'); if (!win) throw new Error('팝업이 막혔어요. 주소창 오른쪽에서 팝업을 허용해 주세요');
+        win.document.write(analysisReportHtml(d, sids, { secs, items, cmt: cmtOverride && sids.length === 1 && sids[0] === sid ? cmtOverride : null }));
+        win.document.close();
+      },
+    });
+  }
+  function analysisReportHtml(d, sids, o) {
+    const a = d.analysis, S = new Set(o.secs), rate = (v) => (v == null ? '-' : v + '%'), pc = (g) => (g.n ? Math.round((g.ok / g.n) * 100) : 0);
+    const col = (p) => (p >= 80 ? '#5aa02c' : p >= 50 ? '#e0a100' : '#d9534f');
+    const meta = [a.kind, a.school, a.grade, a.subject].filter(Boolean).join(' · ');
+    const gTable = (title, gs) => `<section><h3>${title}</h3><table class="g"><thead><tr><th style="text-align:left">구분</th><th>문항</th><th>맞음</th><th>정답률</th><th>잃은 점수</th><th style="width:36%"></th></tr></thead><tbody>${gs.map((g) => `<tr><td style="text-align:left">${h(g.k || '-')}</td><td>${g.n}</td><td>${g.ok}</td><td><b style="color:${col(pc(g))}">${pc(g)}%</b></td><td>${g.lost ? '-' + g.lost : '0'}</td><td><span class="trk"><span style="width:${Math.max(2, pc(g))}%;background:${col(pc(g))}"></span></span></td></tr>`).join('')}</tbody></table></section>`;
+    const page = (sid) => {
+      const P = analysisPersonal(d, sid); if (!P) return '';
+      const x = P.x, cmt = o.cmt != null ? o.cmt : x.comment || '';
+      const list = o.items === 'all' ? P.items : P.wrong;
+      const half = Math.ceil(list.length / 2), cols = list.length > 8 ? [list.slice(0, half), list.slice(half)] : [list];
+      const iTable = (l) => `<table class="g it"><thead><tr><th>번호</th><th>배점</th><th>정답</th><th style="text-align:left">유형</th><th>난이도</th><th>전국</th><th>학원</th>${o.items === 'all' ? '<th>결과</th>' : ''}</tr></thead><tbody>${l.map((i) => `<tr class="${P.w.has(i.no) ? (P.missedEasy.includes(i) ? 'xe' : 'x') : ''}"><td><b>${i.no}</b></td><td>${i.points ?? ''}</td><td>${h(i.answer || '')}</td><td style="text-align:left">${h(i.qtype || i.unit || '')}</td><td>${h(i.difficulty || '')}</td><td>${rate(i.nat_rate)}</td><td>${rate(i.acad_rate)}</td>${o.items === 'all' ? `<td><b class="${P.w.has(i.no) ? 'rx' : 'ro'}">${P.w.has(i.no) ? '✕' : '○'}</b></td>` : ''}</tr>`).join('') || `<tr><td colspan="8">틀린 문항이 없어요 🎉</td></tr>`}</tbody></table>`;
+      const myPct = P.total ? Math.round((x.score / P.total) * 100) : 0, avgPct = P.total && d.avg != null ? Math.round((d.avg / P.total) * 100) : null;
+      return `<div class="page">
+        <header><div><div class="ac">${h(state.academy || '')}</div><h1>시험 분석 보고서</h1></div><div class="hr">${h(a.title)}<br><span>${a.exam_date ? h(a.exam_date) + ' 시행' : ''}</span></div></header>
+        <table class="info"><tr><th>학생</th><td><b>${h(x.name)}</b></td><th>학교·학년</th><td>${h([x.school, x.grade].filter(Boolean).join(' ')) || '-'}</td></tr>
+          <tr><th>시험</th><td colspan="3">${h(meta || '-')}${a.scope ? ` · 범위: ${h(a.scope)}` : ''}</td></tr></table>
+        ${S.has('sum') ? `<section class="cards"><div><span>내 점수</span><b>${x.score}<small> / ${P.total}</small></b></div><div><span>맞은 문항</span><b>${P.right.length}<small> / ${P.items.length}</small></b></div>${d.avg != null ? `<div><span>학원 평균</span><b>${d.avg}<small>점</small></b><em>${x.score >= d.avg ? '▲ ' : '▼ '}${anRound(Math.abs(x.score - d.avg))}점</em></div>` : ''}${P.rank && P.took > 1 ? `<div><span>학원 순위</span><b>${P.rank}<small> / ${P.took}명</small></b></div>` : ''}${P.byPts.length > 1 ? `<div><span>배점별 맞음</span><b class="sm">${P.byPts.map((b) => `${b.p}점 ${b.ok}/${b.n}`).join('<br>')}</b></div>` : ''}</section>
+          <div class="cmp"><div><span>나</span><span class="trk"><span style="width:${Math.max(2, myPct)}%;background:#8cc63f"></span></span><b>${x.score}</b></div>${avgPct != null ? `<div><span>학원 평균</span><span class="trk"><span style="width:${Math.max(2, avgPct)}%;background:#b9c4cc"></span></span><b>${d.avg}</b></div>` : ''}</div>` : ''}
+        ${S.has('diag') ? `<section><h3>진단</h3><ul class="diag">${P.notes.map((n) => `<li>${n}</li>`).join('') || '<li>모두 맞혔어요! 🎉</li>'}</ul></section>` : ''}
+        ${S.has('unit') || S.has('diff') ? `<div class="two">${S.has('unit') ? gTable('단원(영역)별 성취도', P.units) : ''}${S.has('diff') && P.diffs.length ? gTable('난이도별 성취도', P.diffs) : ''}</div>` : ''}
+        ${S.has('ox') ? `<section><h3>문항별 O·X</h3><div class="ox">${P.items.map((i) => `<span class="${P.w.has(i.no) ? 'x' : 'o'}"><small>${i.no}</small>${P.w.has(i.no) ? '✕' : '○'}</span>`).join('')}</div></section>` : ''}
+        ${S.has('items') ? `<section><h3>${o.items === 'all' ? '전체 문항' : `틀린 문항 (${P.wrong.length}개)`}</h3><div class="two">${cols.map(iTable).join('')}</div>${P.missedEasy.length ? '<div class="note">주황색 줄 = 정답률이 높은데 놓친 문항 (실수 점검)</div>' : ''}</section>` : ''}
+        ${S.has('review') && a.summary ? `<section><h3>시험 총평</h3><div class="box">${h(a.summary).replace(/\n/g, '<br>')}</div></section>` : ''}
+        ${S.has('cmt') && cmt ? `<section><h3>선생님 한마디</h3><div class="box cmt">${h(cmt).replace(/\n/g, '<br>')}</div></section>` : ''}
+        ${S.has('sign') ? `<div class="sign"><div>담당 선생님 <span></span></div><div>학부모 확인 <span></span></div></div>` : ''}
+        <footer>${h(state.academy || '')} · ${h(a.title)} · ${h(x.name)}</footer></div>`;
+    };
+    return `<!doctype html><html><head><meta charset="utf-8"><title>${h(a.title)} 분석 보고서</title><style>
+      @page { size: A4 portrait; margin: 11mm 12mm; }
+      * { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+      body { margin: 0; font-family: 'Pretendard', 'Noto Sans KR', 'Malgun Gothic', sans-serif; color: #222; font-size: 11.5px; background: #f2f4ef; }
+      .page { width: 186mm; margin: 12px auto; padding: 0; background: #fff; position: relative; page-break-after: always; break-after: page; }
+      .page:last-child { page-break-after: auto; break-after: auto; }
+      @media screen { .page { padding: 10mm 12mm; width: 210mm; box-shadow: 0 2px 10px rgba(0,0,0,.12); } .bar { position: sticky; top: 0; background: #fff; padding: 8px; text-align: center; box-shadow: 0 1px 4px rgba(0,0,0,.1); z-index: 2; } .bar button { font-size: 15px; padding: 8px 18px; border-radius: 8px; border: 0; background: #8cc63f; color: #fff; font-weight: 700; cursor: pointer; } }
+      @media print { body { background: #fff; } .bar { display: none; } .page { margin: 0; } }
+      header { display: flex; justify-content: space-between; align-items: flex-end; border-bottom: 3px solid #8cc63f; padding-bottom: 6px; margin-bottom: 8px; }
+      header .ac { color: #5a8f1f; font-weight: 700; font-size: 12px; } header h1 { margin: 2px 0 0; font-size: 22px; letter-spacing: -0.5px; }
+      header .hr { text-align: right; font-weight: 700; font-size: 13px; } header .hr span { font-weight: 400; color: #777; font-size: 11px; }
+      table { border-collapse: collapse; width: 100%; }
+      .info th { background: #f3f9ea; width: 16%; font-weight: 600; } .info th, .info td { border: 1px solid #dde5d3; padding: 5px 8px; text-align: left; }
+      section { margin-top: 10px; break-inside: avoid; } h3 { font-size: 13px; margin: 0 0 5px; padding-left: 7px; border-left: 4px solid #8cc63f; }
+      .cards { display: flex; gap: 8px; } .cards > div { flex: 1; border: 1px solid #dde5d3; border-radius: 8px; padding: 7px 8px; background: #fafdf6; }
+      .cards span { display: block; color: #777; font-size: 10.5px; } .cards b { font-size: 22px; color: #2f5d0e; } .cards b.sm { font-size: 11.5px; line-height: 1.5; } .cards small { font-size: 11px; color: #888; font-weight: 400; } .cards em { display: block; font-style: normal; font-size: 10.5px; color: #777; }
+      .cmp { margin-top: 6px; } .cmp > div { display: grid; grid-template-columns: 62px 1fr 40px; align-items: center; gap: 6px; margin: 2px 0; } .cmp > div > span:first-child { color: #666; font-size: 10.5px; } .cmp b { text-align: right; }
+      .trk { display: block; height: 10px; background: #eef2e8; border-radius: 99px; overflow: hidden; } .trk > span { display: block; height: 100%; border-radius: 99px; }
+      .diag { margin: 0; padding-left: 18px; line-height: 1.65; }
+      .two { display: flex; gap: 10px; align-items: flex-start; } .two > * { flex: 1; min-width: 0; margin-top: 10px; } .two > table { margin-top: 0; }
+      .g th, .g td { border-bottom: 1px solid #e6eadf; padding: 3px 4px; text-align: center; } .g thead th { background: #f3f9ea; font-weight: 600; font-size: 10.5px; border-bottom: 1px solid #cfdcbf; }
+      .it td, .it th { font-size: 10.5px; padding: 2.5px 3px; } .it tr.x td { background: #fdf0ef; } .it tr.xe td { background: #fff1dc; } .ro { color: #2e7d32; } .rx { color: #c62828; }
+      .ox { display: flex; flex-wrap: wrap; gap: 3px; } .ox span { width: 28px; text-align: center; border-radius: 5px; padding: 1px 0 2px; background: #eef7ee; color: #2e7d32; font-weight: 700; font-size: 12px; line-height: 1.1; } .ox span small { display: block; font-size: 9px; font-weight: 400; color: #666; } .ox span.x { background: #fdecea; color: #c62828; }
+      .note { font-size: 10px; color: #888; margin-top: 3px; }
+      .box { border: 1px solid #dde5d3; border-radius: 8px; padding: 8px 10px; line-height: 1.6; background: #fcfdfa; } .box.cmt { background: #f6fbef; border-color: #c9e2a6; }
+      .sign { display: flex; justify-content: flex-end; gap: 28px; margin-top: 14px; font-size: 11.5px; } .sign span { display: inline-block; width: 90px; border-bottom: 1px solid #999; margin-left: 6px; height: 16px; vertical-align: bottom; }
+      footer { margin-top: 10px; padding-top: 4px; border-top: 1px solid #e6eadf; color: #999; font-size: 9.5px; text-align: right; }
+    </style></head><body><div class="bar"><button onclick="print()">🖨️ 인쇄 / PDF 저장</button></div>${sids.map(page).join('')}<script>setTimeout(()=>print(),600)<\/script></body></html>`;
   }
   // 학생별 O·X 한눈에 보기 (문항 = 줄, 학생 = 칸)
   function anOxCard(d) {
@@ -1634,7 +1718,7 @@
     el.innerHTML = `
       <div class="page-head"><div><a class="small" href="#/analysis">← 시험지 분석 목록</a><h1>📑 ${h(a.title)}</h1>
         <p>${[a.kind, a.school, a.grade, a.subject, a.exam_date && prettyDate(a.exam_date)].filter(Boolean).map(h).join(' · ')}${a.scope ? `<br>범위: ${h(a.scope)}` : ''}</p></div>
-        <div class="row no-print">${E ? `<button class="btn" id="anPub">${a.published ? '🔒 학생 비공개로' : '👀 학생에게 공개'}</button><button class="btn" id="anMeta">✏️ 시험 정보</button>` : ''}<button class="btn" id="anPrint">🖨️ 인쇄</button>${E ? '<button class="btn danger" id="anDel">지우기</button>' : ''}</div></div>
+        <div class="row no-print">${E ? `<button class="btn" id="anPub">${a.published ? '🔒 학생 비공개로' : '👀 학생에게 공개'}</button><button class="btn" id="anMeta">✏️ 시험 정보</button>` : ''}${d.took && items.length ? '<button class="btn" id="anRep">🖨️ 개인별 보고서</button>' : ''}<button class="btn" id="anPrint">🖨️ 화면 인쇄</button>${E ? '<button class="btn danger" id="anDel">지우기</button>' : ''}</div></div>
       <div class="card"><div class="row"><span class="chip ${a.published ? 'green' : ''}">${a.published ? '👀 학생 공개 중 (시험 본 학생 새솔 노트에 보여요)' : '🔒 선생님만 봐요'}</span>
         <span class="small muted">${items.length}문항 · ${pts(items)}점 만점${d.took ? ` · 학원 응시 ${d.took}명 · 학원 평균 ${d.avg}점` : ''}${a.source ? ` · 분석: ${h(a.source)}` : ''}</span></div>
         ${E ? `<div class="row mt-s no-print"><b class="small">분석 채우기</b>
@@ -1660,6 +1744,7 @@
       ${anOxCard(d)}`;
     const reload = () => router();
     $('#anPrint').onclick = () => window.print();
+    if ($('#anRep')) $('#anRep').onclick = () => analysisReportModal(d, null);
     $$('[data-anme]').forEach((b) => (b.onclick = () => analysisPersonalModal(d, Number(b.dataset.anme), reload)));
     if ($('#anOxXls')) $('#anOxXls').onclick = () => analysisResultXlsx(d);
     if (!E) return;
@@ -1998,7 +2083,7 @@
           <div class="row mt-s"><span class="small muted">시험 유형</span><div class="seg sm" id="wkind">${(d.kinds || VOCA_KINDS_C).map((k) => `<button type="button" data-k="${k}" class="${st.kind === k ? 'on' : ''}">${k}</button>`).join('')}</div><span class="small muted">(안 골라도 돼요)</span></div>
           <div class="small muted">학생 이름을 누르면 채점 화면이 열려요. ✗는 불통이에요. 결과 칸을 누르면 시험지를 볼 수 있어요.</div>
         </div>
-        ${(d.word_hw || []).length ? `<div class="card mt"><h2>✏️ 단어 숙제 확인 <span class="small muted">만점이 아니었던 학생 · 틀린 단어 10번 쓰기</span></h2>${d.word_hw.map((t) => `<div class="row wrow"><b>${h((d.students.find((x) => x.id === t.student_id) || {}).name || '')}</b><span class="small muted">${prettyDate(t.date)} · ${h(t.book || '')} ${h(t.range || '')} · 틀린 ${t.total - t.score}개</span>${t.hw_status === '×' ? '<span class="chip red">안 해 옴</span>' : ''}<span class="space"></span><button class="btn sm primary" data-whw="${t.id}" data-v="○">○ 해 옴</button>${t.hw_status === '×' ? '' : `<button class="btn sm" data-whw="${t.id}" data-v="×">× 안 해 옴</button>`}</div>`).join('')}</div>` : ''}
+        ${(d.word_hw || []).length ? `<div class="card mt"><h2>✏️ 단어 숙제 확인 <span class="small muted">초등부 · 만점이 아니었던 학생 · 틀린 단어 10번 쓰기</span></h2>${d.word_hw.map((t) => `<div class="row wrow"><b>${h((d.students.find((x) => x.id === t.student_id) || {}).name || '')}</b><span class="small muted">${prettyDate(t.date)} · ${h(t.book || '')} ${h(t.range || '')} · 틀린 ${t.total - t.score}개</span>${t.hw_status === '×' ? '<span class="chip red">안 해 옴</span>' : ''}<span class="space"></span><button class="btn sm primary" data-whw="${t.id}" data-v="○">○ 해 옴</button>${t.hw_status === '×' ? '' : `<button class="btn sm" data-whw="${t.id}" data-v="×">× 안 해 옴</button>`}</div>`).join('')}</div>` : ''}
         ${d.pending.length ? `<div class="card mt missbox"><h2>🔁 재시험 대기 (지난 수업)</h2>${d.pending.map((t) => `<div class="row wrow"><b>${h((d.students.find((x) => x.id === t.student_id) || {}).name || '')}</b><span class="small muted">${prettyDate(t.date)} · ${h(t.book || '')} ${h(t.range || '')}</span>${chip(t)}${retestChip(t)}<span class="space"></span>${canBookRetest() ? `<button class="btn sm" data-rt="${t.id}">${t.retest_at ? '📅 바꾸기' : '📅 예약'}</button>` : ''}<button class="btn sm primary" data-re="${t.id}" data-sid="${t.student_id}">재시험</button></div>`).join('')}</div>` : ''}
         <div class="card mt"><div class="wlist">${d.students.map((s) => {
           const ts = byStu.get(s.id) || [];
@@ -5115,7 +5200,7 @@
         <div id="wbooks">${s.word_books.map((b) => wbRowHtml(b)).join('')}</div>
         <button type="button" class="btn sm" id="wbAdd">＋ 단어 교재 추가</button>
 
-        <label class="field mt"><span>단어 숙제 (만점이 아니면 새솔 노트에 자동으로 나가요)</span><input type="text" name="word_hw_text" value="${h(s.word_hw_text || '틀린 단어 스펠링·뜻(한글) 10번씩 쓰기')}"></label>
+        <div class="small muted mt">단어시험에서 떨어지면 — 초등부: 틀린단어 10번 쓰기(한글뜻+스펠링)가 새솔 노트에 자동으로 나가요 · 중고등부: 재시험이에요</div>
         <label class="field mt"><span>재시험 안내 문자 — 쓸 수 있는 칸: {학원} {학생} {일시} {교재} {범위} {메모}</span><textarea name="tpl_word_retest" style="min-height:100px">${h(s.tpl_word_retest || '')}</textarea></label>
         <label class="field mt"><span>🔁 보강 안내 문자 — 쓸 수 있는 칸: {학원} {학생} {일시} {반} {선생님} {사유}</span><textarea name="tpl_makeup" style="min-height:110px">${h(s.tpl_makeup || '')}</textarea></label>
         <label class="field mt"><span>📊 학습 보고서 문자 — 쓸 수 있는 칸: {학원} {학생} {기간} {링크} ({기간}은 '11월', '2026년 1학기', '2026학년도'처럼 들어가요)</span><textarea name="tpl_report" style="min-height:110px">${h(s.tpl_report || '')}</textarea></label>

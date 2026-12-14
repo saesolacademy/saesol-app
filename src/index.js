@@ -2627,7 +2627,7 @@ route('GET', '/api/student/home', async ({ env, db, user }) => {
     WHERE w.student_id = ? AND w.score < w.total AND IFNULL(w.hw_status, '') != '○' AND w.date >= ?
       AND NOT EXISTS (SELECT 1 FROM word_tests x WHERE x.parent_id = IFNULL(w.parent_id, w.id) AND x.attempt > w.attempt)
     ORDER BY w.date DESC`, sid, addDays(today(), -14));
-  const word_hw = wh.map((w) => ({ ref: `word:${w.id}`, sub: subFor(`word:${w.id}`), id: w.id, date: w.date, course_name: w.course_name, status: w.hw_status, text: wordHwText(w, settings, isElemGrade(st.grade) || isElemCourseName(w.course_name)), wrong: w.total - w.score }));
+  const word_hw = wh.filter((w) => wordHwElem(st.grade, w.course_name)).map((w) => ({ ref: `word:${w.id}`, sub: subFor(`word:${w.id}`), id: w.id, date: w.date, course_name: w.course_name, status: w.hw_status, text: wordHwText(w, settings, isElemGrade(st.grade) || isElemCourseName(w.course_name)), wrong: w.total - w.score }));
   const word_tests = (await q.all(db, `SELECT w.id, w.date, w.book, w.range, w.kind, w.tag, w.score, w.total, w.passed, w.attempt, w.photo_v, c.name AS course_name FROM word_tests w LEFT JOIN courses c ON c.id = w.course_id
     WHERE w.student_id = ? AND w.date >= ? ORDER BY w.date DESC, w.id DESC LIMIT 60`, sid, addDays(today(), -WORD_PHOTO_KEEP_DAYS))).map((w) => ({ ...w, passed: !!w.passed, has_photo: !!w.photo_v }));
   const hw_results = mySubs.filter((x) => x.status).slice(0, 10).map(subOf);
@@ -4053,7 +4053,8 @@ const hasRetest = (book, grade) => /워드\s*마스터|word\s*master/i.test(Stri
 // 반 이름으로 초등 반 알아보기: '초등…', '초4 영어' 처럼
 const isElemCourseName = (n) => /초등|(^|\s)초\s?\d/.test(String(n || ''));
 const isElemGrade = (g) => /^\s*(초|유)/.test(String(g || ''));
-// 만점이 아니면 단어 숙제 (틀린 단어 스펠링·뜻 10번씩 쓰기)
+// 단어 숙제(틀린 단어 10번 쓰기)는 초등부만 — 중고등부는 불통이면 재시험이에요 (원장님 요청)
+const wordHwElem = (grade, courseName) => isElemGrade(grade) || isElemCourseName(courseName);
 const WORD_HW_DEFAULT = '틀린 단어 스펠링·뜻(한글) 10번씩 쓰기';
 const WORD_HW_ELEM = '틀린단어 10번 쓰기(한글뜻+스펠링)';
 const wordHwText = (t, settings, elem) => `${[t.book, t.range].filter(Boolean).join(' ')}${t.book || t.range ? ' · ' : ''}틀린 ${t.total - t.score}개 — ${elem ? WORD_HW_ELEM : (settings && settings.word_hw_text) || WORD_HW_DEFAULT}`;
@@ -4115,7 +4116,7 @@ route('GET', '/api/word/class', async ({ db, user, query }) => {
   return {
     course, date, units, last, from_log: fromLog, voca_books: (courseTracks(await applyTrackExtras(db, course)).find((t) => isVocaTrack(t.name)) || {}).books || [], kinds: VOCA_KINDS,
     students: students.map((s) => ({ id: s.id, name: s.name, school: s.school, grade: s.grade, photo_v: s.photo_v, has_phone: !!s.student_phone })),
-    tests: tests.map(wordPublic), pending: pending.map(wordPublic), word_hw: wordHw.map((t) => ({ ...wordPublic(t), hw_text: wordHwText(t, settings, isElemGrade((students.find((x) => x.id === t.student_id) || {}).grade) || isElemCourseName(course.name)) })),
+    tests: tests.map(wordPublic), pending: pending.map(wordPublic), word_hw: wordHw.filter((t) => wordHwElem((students.find((x) => x.id === t.student_id) || {}).grade, course.name)).map((t) => ({ ...wordPublic(t), hw_text: wordHwText(t, settings, isElemGrade((students.find((x) => x.id === t.student_id) || {}).grade) || isElemCourseName(course.name)) })),
     pass_pct: isElemCourseName(course.name) ? 100 : Number(settings.word_pass_pct) || 90, word_books: wordBooks(settings), teacher_has_phone: !!(await q.first(db, 'SELECT phone FROM users WHERE id = ?', course.teacher_id || user.id) || {}).phone,
   };
 });
@@ -4152,7 +4153,7 @@ route('POST', '/api/word/tests', async ({ db, env, user, body, url }) => {
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     sid, course ? course.id : null, user.id, date, (elemTest && vocaSeries(body.book)) || clean(body.book) || (prevTest && prevTest.book) || null, clean(body.range) || (prevTest && prevTest.range) || null, total, score, pass, score >= pass ? 1 : 0, attempt, parentId, clean(body.memo), photo, photo ? Date.now() : null, token, VOCA_KINDS.includes(body.kind) ? body.kind : (prevTest && prevTest.kind) || null, score === 0 && ZERO_TAGS.includes(body.tag) ? body.tag : null);
   const id = r.meta.last_row_id;
-  if (score < total) await notifySafe(env, db, await studentUserIds(db, [sid]), { title: '🔤 단어 숙제', body: `틀린 ${total - score}개 — ${elemTest ? WORD_HW_ELEM : settings.word_hw_text || WORD_HW_DEFAULT}`, url: '/study', dedupe: `whw|${id}` });
+  if (score < total && elemTest) await notifySafe(env, db, await studentUserIds(db, [sid]), { title: '🔤 단어 숙제', body: `틀린 ${total - score}개 — ${WORD_HW_ELEM}`, url: '/study', dedupe: `whw|${id}` });
   // 보내기: 학생 + 담당 선생님 (사진이 있거나 보내기를 골랐을 때)
   let sent = [];
   if (false) { // 단어시험 결과 문자는 보내지 않아요 (원장님 요청 · 새솔 노트에서 결과·시험지를 봐요)
@@ -5447,6 +5448,7 @@ async function hwRefInfo(db, sid, ref) {
   const w = await q.first(db, `SELECT w.*, c.name AS course_name FROM word_tests w LEFT JOIN courses c ON c.id = w.course_id WHERE w.id = ? AND w.student_id = ?`, Number(m[7]), sid);
   if (!w || w.score >= w.total) fail(404, '단어 숙제를 찾을 수 없어요');
   const st = await q.first(db, 'SELECT grade FROM students WHERE id = ?', sid);
+  if (!wordHwElem(st && st.grade, w.course_name)) fail(404, '단어 숙제를 찾을 수 없어요');
   return { ref, kind: 'word', course_id: w.course_id, course_name: w.course_name, word_test_id: w.id, item_text: wordHwText(w, await getSettings(db), isElemGrade(st && st.grade) || isElemCourseName(w.course_name)), date: w.date };
 }
 const hwpPhotos = (db, subIds) => (subIds.length ? q.all(db, `SELECT id, sub_id, created_at, marked_at FROM hw_photos WHERE deleted_at IS NULL AND sub_id IN (${subIds.map(() => '?').join(',')}) ORDER BY id`, ...subIds) : Promise.resolve([]));
