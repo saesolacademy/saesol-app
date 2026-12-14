@@ -1835,7 +1835,14 @@ async function onlineOfStudent(db, sid, from = null, to = null) {
     WHERE (t.course_id IN (SELECT course_id FROM enrollments WHERE student_id = ?) OR t.id IN (SELECT task_id FROM online_checks WHERE student_id = ?))
     ${from ? 'AND t.assigned_date BETWEEN ? AND ?' : ''} ORDER BY t.assigned_date DESC, t.id DESC LIMIT 300`, sid, sid, ...(from ? [from, to] : []));
   const vcfg = leddiAuto(await getSettings(db));
-  const mine = tasks.filter((t) => taskFor(t, sid) && (t.assigned_date !== today() || onlineVisible(t, vcfg)));
+  // 학원에 등록한 날·반에 들어온 날보다 앞선 과제는 보이지 않아요 (선생님이 체크한 과제는 보여요)
+  const st = await q.first(db, 'SELECT enrolled_date, created_at FROM students WHERE id = ?', sid);
+  const regDay = [st && isDate(st.enrolled_date) ? st.enrolled_date : '', st && st.created_at ? new Date(Date.parse(String(st.created_at).replace(' ', 'T') + 'Z') + 9 * 3600e3).toISOString().slice(0, 10) : ''].filter(Boolean).sort().pop() || '';
+  const joined = new Map((await q.all(db, 'SELECT course_id, joined_at FROM enrollments WHERE student_id = ?', sid)).map((r) => [r.course_id, r.joined_at || '']));
+  const checks0 = tasks.length ? await q.all(db, `SELECT task_id FROM online_checks WHERE student_id = ? AND task_id IN (${tasks.map(() => '?').join(',')})`, sid, ...tasks.map((t) => t.id)) : [];
+  const checked = new Set(checks0.map((c) => c.task_id));
+  const startOf = (t) => [regDay, joined.get(t.course_id) || ''].sort().pop();
+  const mine = tasks.filter((t) => taskFor(t, sid) && (t.assigned_date !== today() || onlineVisible(t, vcfg)) && (checked.has(t.id) || t.assigned_date >= startOf(t)));
   if (!mine.length) return [];
   const checks = await q.all(db, `SELECT * FROM online_checks WHERE student_id = ? AND task_id IN (${mine.map(() => '?').join(',')})`, sid, ...mine.map((t) => t.id));
   const ck = new Map(checks.map((c) => [c.task_id, c]));
@@ -2894,7 +2901,7 @@ route(
     // 뺀 학생만 지우고 새 학생만 넣어요 (남는 학생의 개별 수강료는 그대로)
     await db.batch([
       ...removed.map((sid) => db.prepare('DELETE FROM enrollments WHERE course_id = ? AND student_id = ?').bind(id, sid)),
-      ...added.map((sid) => db.prepare('INSERT OR IGNORE INTO enrollments (course_id, student_id) VALUES (?, ?)').bind(id, sid)),
+      ...added.map((sid) => db.prepare('INSERT OR IGNORE INTO enrollments (course_id, student_id, joined_at) VALUES (?, ?, ?)').bind(id, sid, t)),
       // 새로 들어온 학생: 그 과목 등록일이 없거나 퇴원했던 경우 오늘로 다시 등록
       ...added.map((sid) => db.prepare(`INSERT INTO student_subjects (student_id, subject, start_date) VALUES (?, ?, ?)
         ON CONFLICT (student_id, subject) DO UPDATE SET start_date = CASE WHEN student_subjects.end_date IS NOT NULL OR student_subjects.start_date IS NULL THEN excluded.start_date ELSE student_subjects.start_date END, end_date = NULL`).bind(sid, course.subject, t)),

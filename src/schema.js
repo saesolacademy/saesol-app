@@ -860,6 +860,7 @@ export const MIGRATIONS = [
   'ALTER TABLE class_logs ADD COLUMN books TEXT',
   'ALTER TABLE class_logs ADD COLUMN extras TEXT',
   'ALTER TABLE enrollments ADD COLUMN fee INTEGER',
+  'ALTER TABLE enrollments ADD COLUMN joined_at TEXT', // 반에 들어온 날 (그 전 과제는 안 보여요)
   'ALTER TABLE consultations ADD COLUMN subject TEXT',
   // 전화 상담 녹취 원문 + 다음 확인 날짜
   'ALTER TABLE consultations ADD COLUMN transcript TEXT',
