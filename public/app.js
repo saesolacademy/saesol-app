@@ -249,7 +249,7 @@
   const NAV = [
     { group: null, items: [['', '🏠', '대시보드']] },
     { group: '원장 전용', owner: true, items: [['teachers', '👥', '선생님 계정'], ['work', '🏫', '학원 접속 기록'], ['courses', '🗂️', '반 관리'], ['timetable', '📅', '선생님 시간표'], ['periods', '🗓️', '피드백 기간'], ['bills', '🧾', '청구서 보내기'], ['receipts', '📒', '영수증 원부'], ['payimport', '💳', '결제·입금 대조'], ['finance', '💰', '매출·수익 🔒'], ['reports', '📊', '학습 보고서'], ['settings', '⚙️', '설정']] },
-    { group: '학생 관리', items: [['attendance', '✅', '출결·수업 일지'], ['makeup', '🔁', '보강 수업'], ['online', '💻', 'LEDDI 과제', 'owner'], ['word', '📝', '단어시험 채점'], ['exams', '🏆', '시험 점수'], ['library', '📖', '도서 대여'], ['hwphotos', '📸', '숙제 사진'], ['logs', '📒', '일지 모아 보기'], ['progress', '📈', '진도표'], ['feedback', '📝', '피드백 작성'], ['risks', '🚨', '이탈 신호 관리'], ['messages', '📨', '피드백·문자 발송 기록'], ['consultations', '💬', '상담 정리']] },
+    { group: '학생 관리', items: [['attendance', '✅', '출결·수업 일지'], ['makeup', '🔁', '보강 수업'], ['online', '💻', 'LEDDI 과제', 'owner'], ['word', '📝', '단어시험 채점'], ['exams', '🏆', '시험 점수'], ['analysis', '📑', '시험지 분석'], ['library', '📖', '도서 대여'], ['hwphotos', '📸', '숙제 사진'], ['logs', '📒', '일지 모아 보기'], ['progress', '📈', '진도표'], ['feedback', '📝', '피드백 작성'], ['risks', '🚨', '이탈 신호 관리'], ['messages', '📨', '피드백·문자 발송 기록'], ['consultations', '💬', '상담 정리']] },
     { group: '기본 정보', items: [['students', '🎒', '학생 명부'], ['schools', '🏫', '영주 학교 정보'], ['books', '📚', '교재 관리'], ['courses', '🗂️', '반 학생 넣기', 'manager']] },
   ];
 
@@ -1449,6 +1449,169 @@
     return out;
   }
 
+  // 📑 시험지 분석기
+  const AN_HEAD = ['번호', '배점', '정답', '단원', '유형', '난이도', '전국 정답률(%)', '메모'];
+  const DIFF_CLS = { 하: 'blue', 중하: 'green', 중: 'gold', 중상: 'orange', 상: 'red' };
+  const diffChip = (d) => (d ? `<span class="chip ${DIFF_CLS[d] || ''}">${h(d)}</span>` : '');
+  function analysisMetaModal(a, meta, onDone) {
+    modal({
+      title: a ? '📑 시험 정보 고치기' : '📑 새 시험 분석', submitText: a ? '저장' : '만들기',
+      body: `<div class="grid2"><label class="field"><span>종류</span><select name="kind">${meta.kinds.map((k) => `<option ${k === ((a && a.kind) || '내신') ? 'selected' : ''}>${k}</option>`).join('')}</select></label>
+        <label class="field"><span>시험 이름</span><input name="title" value="${h((a && a.title) || '')}" placeholder="예: 2026학년도 2학기 기말고사"></label>
+        <label class="field"><span>학교 <span class="small muted">(모의고사는 비워도 돼요)</span></span><input name="school" value="${h((a && a.school) || '')}" placeholder="예: 영주중"></label>
+        <label class="field"><span>학년</span><input name="grade" value="${h((a && a.grade) || '')}" placeholder="예: 중1, 고2"></label>
+        <label class="field"><span>과목</span><select name="subject"><option value="">(없음)</option>${meta.subjects.map((x) => `<option ${x === ((a && a.subject) || '') ? 'selected' : ''}>${x}</option>`).join('')}</select></label>
+        <label class="field"><span>시험 날짜</span><input type="date" name="exam_date" value="${h((a && a.exam_date) || todayStr())}"></label></div>
+        <label class="field"><span>시험 범위</span><input name="scope" value="${h((a && a.scope) || '')}" placeholder="예: 1학기 정비례·반비례 + 2학기 원과 부채꼴~상대도수"></label>`,
+      onSubmit: async (v) => {
+        if (a) { await api('PUT', `/api/analyses/${a.id}`, v); toast('저장했어요'); onDone && onDone(); }
+        else { const r = await api('POST', '/api/analyses', v); location.hash = `#/analysis/${r.id}`; }
+      },
+    });
+  }
+  // 이미지는 긴 쪽 1600px로 줄여서 보내요 (PDF는 그대로)
+  const fileToData = (file) => new Promise((res, rej) => {
+    if (file.type === 'application/pdf') { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.onerror = () => rej(new Error('파일을 읽지 못했어요')); fr.readAsDataURL(file); return; }
+    const im = new Image();
+    im.onload = () => { const k = Math.min(1, 1600 / Math.max(im.naturalWidth, im.naturalHeight)); const cv = document.createElement('canvas'); cv.width = Math.round(im.naturalWidth * k); cv.height = Math.round(im.naturalHeight * k); cv.getContext('2d').drawImage(im, 0, 0, cv.width, cv.height); URL.revokeObjectURL(im.src); res(cv.toDataURL('image/jpeg', 0.85)); };
+    im.onerror = () => rej(new Error('사진을 읽지 못했어요'));
+    im.src = URL.createObjectURL(file);
+  });
+  function analysisAiModal(a, onDone) {
+    let files = [];
+    modal({
+      title: '🤖 AI로 시험지 분석', wide: true, submitText: '분석 시작',
+      body: `<p class="small">시험지 사진(또는 PDF)을 <b>모든 쪽</b> 올려 주세요. 답안지가 있으면 같이 올리고 <b>답안지</b>에 체크하면 더 정확해요.</p>
+        <label class="btn" style="cursor:pointer">📂 사진·PDF 고르기<input type="file" id="aiFiles" accept="image/*,application/pdf" multiple hidden></label>
+        <div id="aiList" class="mt-s"></div>
+        <div class="small muted mt-s">⏱ 1~3분쯤 걸려요. 창을 닫지 말고 기다려 주세요. 지금 표에 있는 문항 분석은 새 결과로 바뀌어요(학원 학생 답은 그대로).<br>💡 문항 원문은 옮겨 적지 않고 단원·유형·난이도만 정리해요. 결과는 꼭 한 번 훑어보고 고쳐 주세요.</div>`,
+      onOpen: (f) => {
+        const draw = () => { $('#aiList', f).innerHTML = files.map((x, i) => `<div class="row small"><span>${x.file.type === 'application/pdf' ? '📄' : '🖼️'} ${h(x.file.name)}</span><label class="inline-check"><input type="checkbox" data-aik="${i}" ${x.key ? 'checked' : ''}> 답안지</label><button type="button" class="linkbtn small" data-aid="${i}">빼기</button></div>`).join('') || '<div class="small muted">아직 고른 파일이 없어요</div>';
+          $$('[data-aik]', f).forEach((c) => (c.onchange = () => (files[Number(c.dataset.aik)].key = c.checked)));
+          $$('[data-aid]', f).forEach((b) => (b.onclick = () => { files.splice(Number(b.dataset.aid), 1); draw(); })); };
+        $('#aiFiles', f).onchange = (e) => { for (const file of e.target.files) files.push({ file, key: /답|정답|answer/i.test(file.name) }); e.target.value = ''; draw(); };
+        draw();
+      },
+      onSubmit: async (v, f) => {
+        if (!files.length) throw new Error('시험지를 먼저 골라 주세요');
+        const btn = $('button[type=submit]', f.closest('.modal-back')); if (btn) { btn.disabled = true; btn.textContent = '🤖 분석 중… (1~3분)'; }
+        try {
+          const data = [];
+          for (const [i, x] of files.entries()) data.push({ data: await fileToData(x.file), label: x.key ? `답안지 ${i + 1}` : `시험지 ${i + 1}쪽` });
+          const r = await api('POST', `/api/analyses/${a.id}/ai`, { files: data });
+          toast(`${r.items}문항을 분석했어요. 꼭 확인하고 고쳐 주세요`);
+          onDone && onDone();
+        } catch (e) { if (btn) { btn.disabled = false; btn.textContent = '분석 시작'; } throw e; }
+      },
+    });
+  }
+  async function pageAnalysis(el, parts, query) {
+    const id = Number(parts[0]);
+    if (!id) return pageAnalysisList(el, query);
+    const d = await api('GET', `/api/analyses/${id}`);
+    const a = d.analysis, E = d.can_edit;
+    const items = d.items;
+    const byDiff = d.diffs.map((k) => ({ k, list: items.filter((x) => x.difficulty === k) })).filter((x) => x.list.length);
+    const units = [...new Set(items.map((x) => x.unit || '(단원 없음)'))].map((u) => ({ u, list: items.filter((x) => (x.unit || '(단원 없음)') === u) })).sort((x, y) => y.list.reduce((t, i) => t + (i.points || 0), 0) - x.list.reduce((t, i) => t + (i.points || 0), 0));
+    const pts = (l) => Math.round(l.reduce((t, i) => t + (i.points || 0), 0) * 10) / 10;
+    const maxP = Math.max(1, ...byDiff.map((x) => pts(x.list)), ...units.map((x) => pts(x.list)));
+    const bar = (label, l, cls) => `<div class="an-bar"><span class="an-bl">${label}</span><span class="an-track"><span class="an-fill ${cls}" style="width:${Math.max(3, (pts(l) / maxP) * 100)}%"></span></span><span class="an-bv"><b>${pts(l)}점</b> · ${l.length}문항</span></div>`;
+    const rateTxt = (v) => (v == null ? '<span class="muted">-</span>' : `${v}%`);
+    el.innerHTML = `
+      <div class="page-head"><div><a class="small" href="#/analysis">← 시험지 분석 목록</a><h1>📑 ${h(a.title)}</h1>
+        <p>${[a.kind, a.school, a.grade, a.subject, a.exam_date && prettyDate(a.exam_date)].filter(Boolean).map(h).join(' · ')}${a.scope ? `<br>범위: ${h(a.scope)}` : ''}</p></div>
+        <div class="row no-print">${E ? `<button class="btn" id="anPub">${a.published ? '🔒 학생 비공개로' : '👀 학생에게 공개'}</button><button class="btn" id="anMeta">✏️ 시험 정보</button>` : ''}<button class="btn" id="anPrint">🖨️ 인쇄</button>${E ? '<button class="btn danger" id="anDel">지우기</button>' : ''}</div></div>
+      <div class="card"><div class="row"><span class="chip ${a.published ? 'green' : ''}">${a.published ? '👀 학생 공개 중 (시험 본 학생 새솔 노트에 보여요)' : '🔒 선생님만 봐요'}</span>
+        <span class="small muted">${items.length}문항 · ${pts(items)}점 만점${d.took ? ` · 학원 응시 ${d.took}명 · 학원 평균 ${d.avg}점` : ''}${a.source ? ` · 분석: ${h(a.source)}` : ''}</span></div>
+        ${E ? `<div class="row mt-s no-print"><b class="small">분석 채우기</b>
+          <button class="btn sm" id="anAi">🤖 AI로 분석${d.ai_ready ? '' : ' (설정 필요)'}</button>
+          <label class="btn sm" style="cursor:pointer">📥 파일로 넣기<input type="file" id="anFile" accept=".xlsx,.csv" hidden></label>
+          <button class="btn sm" id="anTpl">⬇ 엑셀 양식</button>
+          <span class="small muted">이 채팅에서 받은 분석 파일은 📥로 넣어요 · 아래 표에서 직접 고쳐도 돼요</span></div>` : ''}</div>
+      <div class="card"><div class="row"><h2 style="margin:0">문항별 분석</h2><span class="space"></span>${E ? '<button class="btn sm no-print" id="anAddQ">＋ 문항</button><button class="btn sm primary no-print" id="anSaveQ">문항 저장</button>' : ''}</div>
+        <div class="table-wrap mt-s"><table class="list an-table"><thead><tr><th>번호</th><th>배점</th><th>정답</th><th>단원</th><th>유형</th><th>난이도</th><th style="text-align:right">전국 정답률</th><th style="text-align:right">학원 정답률</th></tr></thead><tbody id="anRows">
+          ${items.map((it) => E ? `<tr data-q><td><input data-f="no" value="${it.no}" style="width:44px"></td><td><input data-f="points" value="${it.points ?? ''}" style="width:50px"></td><td><input data-f="answer" value="${h(it.answer || '')}" style="width:56px"></td><td><input data-f="unit" value="${h(it.unit || '')}" style="width:110px"></td><td><input data-f="qtype" value="${h(it.qtype || '')}"></td><td><select data-f="difficulty" style="width:auto"><option></option>${d.diffs.map((k) => `<option ${k === it.difficulty ? 'selected' : ''}>${k}</option>`).join('')}</select></td><td><input data-f="nat_rate" value="${it.nat_rate ?? ''}" style="width:60px"></td><td style="text-align:right">${rateTxt(it.acad_rate)}</td></tr>`
+            : `<tr><td><b>${it.no}</b></td><td>${it.points ?? ''}</td><td>${h(it.answer || '')}</td><td>${h(it.unit || '')}</td><td>${h(it.qtype || '')}</td><td>${diffChip(it.difficulty)}</td><td style="text-align:right">${rateTxt(it.nat_rate)}</td><td style="text-align:right">${rateTxt(it.acad_rate)}</td></tr>`).join('') || `<tr><td colspan="8" class="muted">아직 문항 분석이 없어요${E ? ' · 위에서 AI 분석, 파일 넣기, 또는 ＋ 문항으로 채워 주세요' : ''}</td></tr>`}
+        </tbody></table></div></div>
+      ${items.length ? `<div class="card"><h2>한눈에 보는 구성</h2><div class="an-cols"><div><h3 class="small">난이도별 배점</h3>${byDiff.map((x) => bar(diffChip(x.k), x.list, DIFF_CLS[x.k] || '')).join('') || '<div class="small muted">난이도를 넣으면 보여요</div>'}</div>
+        <div><h3 class="small">단원별 배점</h3>${units.map((x) => bar(h(x.u), x.list, 'blue')).join('')}</div></div></div>` : ''}
+      <div class="card"><div class="row"><h2 style="margin:0">총평</h2><span class="space"></span>${E ? '<button class="btn sm primary no-print" id="anSaveSum">총평 저장</button>' : ''}</div>
+        ${E ? `<textarea id="anSum" rows="8" class="mt-s" placeholder="출제 범위·난이도, 점수를 가른 문항, 다음 시험 대비 포인트">${h(a.summary || '')}</textarea>` : `<div class="an-sum mt-s">${h(a.summary || '아직 총평이 없어요').replace(/\n/g, '<br>')}</div>`}</div>
+      <div class="card"><div class="row"><h2 style="margin:0">학원 학생 결과</h2><span class="small muted">틀린 번호만 적으면 점수와 학원 정답률이 계산돼요</span><span class="space"></span>
+        ${E ? `<select id="anCourse" style="width:auto" class="no-print"><option value="">반에서 학생 불러오기</option></select><button class="btn sm primary no-print" id="anSaveAns">결과 저장</button>` : ''}</div>
+        <div class="table-wrap mt-s"><table class="list"><thead><tr><th>학생</th><th>틀린 번호 <span class="small muted">(예: 3, 7, 15)</span></th><th>결시</th><th style="text-align:right">점수</th>${E ? '<th></th>' : ''}</tr></thead><tbody id="anAns">
+          ${d.answers.map((x) => E ? `<tr data-sid="${x.student_id}"><td><b>${h(x.name)}</b> <span class="small muted">${h([x.school, x.grade].filter(Boolean).join(' '))}</span></td><td><input data-w value="${h((x.wrong || '').replace(/,/g, ', '))}"></td><td><input type="checkbox" data-ab ${x.absent ? 'checked' : ''}></td><td style="text-align:right">${x.score == null ? '-' : `<b>${x.score}</b>`}</td><td><button type="button" class="linkbtn small" data-anrm>빼기</button></td></tr>`
+            : `<tr><td><b>${h(x.name)}</b></td><td>${h((x.wrong || '').replace(/,/g, ', ')) || '없음 🎉'}</td><td>${x.absent ? '결시' : ''}</td><td style="text-align:right">${x.score == null ? '-' : `<b>${x.score}</b>`}</td></tr>`).join('') || `<tr class="an-empty"><td colspan="5" class="muted">아직 학생 결과가 없어요</td></tr>`}
+        </tbody></table></div></div>`;
+    const reload = () => router();
+    $('#anPrint').onclick = () => window.print();
+    if (!E) return;
+    $('#anMeta').onclick = () => analysisMetaModal(a, d, reload);
+    $('#anDel').onclick = async () => { if (!confirm('이 분석과 학생 결과를 모두 지울까요?')) return; await api('DELETE', `/api/analyses/${a.id}`); location.hash = '#/analysis'; };
+    $('#anPub').onclick = async () => { const on = !a.published; if (on && !confirm('시험을 본 학생들 새솔 노트에 이 분석과 자기 결과가 보여요. 공개할까요?')) return; await api('POST', `/api/analyses/${a.id}/publish`, { published: on }); toast(on ? '학생에게 공개했어요' : '비공개로 바꿨어요'); reload(); };
+    $('#anAi').onclick = () => {
+      if (d.ai_ready) return analysisAiModal(a, reload);
+      modal({ title: '🤖 AI 분석 설정 방법', submitText: '확인', body: `<p>앱에서 바로 AI 분석을 쓰려면 <b>Claude API 키</b>를 한 번만 넣으면 돼요. 분석할 때마다 사용료가 조금 나와요(시험지 1부에 수십~수백 원).</p>
+        <ol class="small"><li>console.anthropic.com 에서 로그인 → <b>API Keys</b> → 키 만들기 (결제 수단 등록은 원장님이 직접)</li><li>Cloudflare → Workers → <b>saesol-app</b> → <b>Settings → Variables and Secrets</b> → <b>Add</b></li><li>종류 <b>Secret</b>, 이름 <code>ANTHROPIC_API_KEY</code>, 값에 키를 붙여 넣고 <b>Deploy</b></li></ol>
+        <p class="small muted">키는 채팅이나 다른 곳에 보내지 말고 Cloudflare 칸에만 넣어 주세요. 설정 전에는 이 채팅에서 시험지를 분석해 파일로 받아 📥로 넣으면 돼요.</p>`, onSubmit: async () => {} });
+    };
+    $('#anTpl').onclick = () => downloadXlsx('시험지분석_양식.xlsx', [{ name: '문항', rows: [AN_HEAD, [1, 3, '②', '정비례', '그래프 위의 점으로 a 구하기', '하', 92.5, '']] }]);
+    $('#anFile').onchange = async (e) => {
+      const file = e.target.files[0]; if (!file) return;
+      try {
+        const grid = /\.csv$/i.test(file.name) ? (await file.text()).replace(/^﻿/, '').split(/\r?\n/).map((l) => l.split(',')) : await readXlsx(file);
+        const head = (grid[0] || []).map((x) => String(x || '').replace(/\s/g, ''));
+        const col = (re) => head.findIndex((x) => re.test(x));
+        const c = { no: col(/^번호|문항/), points: col(/배점/), answer: col(/정답$|^답/), unit: col(/단원/), qtype: col(/유형/), difficulty: col(/난이도/), nat_rate: col(/전국|정답률/), memo: col(/메모|비고/) };
+        if (c.no < 0) throw new Error('첫 줄에 "번호" 칸이 있어야 해요 (⬇ 엑셀 양식 참고)');
+        const rows = grid.slice(1).filter((r) => r && String(r[c.no] ?? '').trim()).map((r) => Object.fromEntries(Object.entries(c).filter(([, i]) => i >= 0).map(([k, i]) => [k, r[i]])));
+        if (!rows.length) throw new Error('넣을 문항이 없어요');
+        if (items.length && !confirm(`지금 문항 ${items.length}개를 파일의 ${rows.length}문항으로 바꿀까요?`)) return;
+        await api('PUT', `/api/analyses/${a.id}`, { items: rows, source: '파일' });
+        toast(`${rows.length}문항을 넣었어요`); reload();
+      } catch (err) { toast(err.message); }
+    };
+    $('#anAddQ').onclick = () => {
+      const tb = $('#anRows'); const n = $$('tr[data-q]', tb).length + 1;
+      if (!$$('tr[data-q]', tb).length) tb.innerHTML = '';
+      tb.insertAdjacentHTML('beforeend', `<tr data-q><td><input data-f="no" value="${n}" style="width:44px"></td><td><input data-f="points" style="width:50px"></td><td><input data-f="answer" style="width:56px"></td><td><input data-f="unit" style="width:110px"></td><td><input data-f="qtype"></td><td><select data-f="difficulty" style="width:auto"><option></option>${d.diffs.map((k) => `<option>${k}</option>`).join('')}</select></td><td><input data-f="nat_rate" style="width:60px"></td><td></td></tr>`);
+    };
+    $('#anSaveQ').onclick = async () => {
+      const rows = $$('tr[data-q]').map((tr) => Object.fromEntries($$('[data-f]', tr).map((x) => [x.dataset.f, x.value]))).filter((r) => String(r.no).trim());
+      await api('PUT', `/api/analyses/${a.id}`, { items: rows }); toast('문항을 저장했어요'); reload();
+    };
+    $('#anSaveSum').onclick = async () => { await api('PUT', `/api/analyses/${a.id}`, { summary: $('#anSum').value }); toast('총평을 저장했어요'); };
+    // 학원 학생 결과
+    api('GET', '/api/exam-scores?from=1900-01-01&to=1900-01-01').then((m) => { const sel = $('#anCourse'); if (sel) sel.insertAdjacentHTML('beforeend', m.courses.map((c) => `<option value="${c.id}">${h(c.name)}</option>`).join('')); });
+    const wireRm = () => $$('[data-anrm]').forEach((b) => (b.onclick = () => { const tr = b.closest('tr'); tr.dataset.rm = '1'; tr.style.display = 'none'; }));
+    wireRm();
+    $('#anCourse').onchange = async (e) => {
+      if (!e.target.value) return;
+      const r = await api('GET', `/api/courses/${e.target.value}/pick`);
+      const tb = $('#anAns'); $$('.an-empty', tb).forEach((x) => x.remove());
+      for (const x of r.students) if (!$(`tr[data-sid="${x.id}"]`, tb)) tb.insertAdjacentHTML('beforeend', `<tr data-sid="${x.id}"><td><b>${h(x.name)}</b> <span class="small muted">${h([x.school, x.grade].filter(Boolean).join(' '))}</span></td><td><input data-w></td><td><input type="checkbox" data-ab></td><td></td><td><button type="button" class="linkbtn small" data-anrm>빼기</button></td></tr>`);
+      e.target.value = ''; wireRm();
+    };
+    $('#anSaveAns').onclick = async () => {
+      const answers = $$('#anAns tr[data-sid]').map((tr) => ({ student_id: Number(tr.dataset.sid), wrong: $('[data-w]', tr).value, absent: $('[data-ab]', tr).checked, remove: tr.dataset.rm === '1' }));
+      await api('PUT', `/api/analyses/${a.id}/answers`, { answers }); toast('학생 결과를 저장했어요'); reload();
+    };
+  }
+  async function pageAnalysisList(el, query) {
+    const d = await api('GET', `/api/analyses?kind=${encodeURIComponent(query.kind || '')}&q=${encodeURIComponent(query.q || '')}`);
+    el.innerHTML = `
+      <div class="page-head"><div><h1>📑 시험지 분석</h1><p>내신·모의고사·형성평가 시험지의 문항별 단원·유형·난이도와 정답률(전국·학원)을 모아 둬요. 공개하면 시험 본 학생 새솔 노트에 보여요.</p></div>
+        ${d.can_edit ? '<button class="btn primary" id="anNew">＋ 새 분석</button>' : ''}</div>
+      <div class="card"><div class="row"><span class="seg sm"><button type="button" data-ank="" class="${!query.kind ? 'on' : ''}">전체</button>${d.kinds.map((k) => `<button type="button" data-ank="${k}" class="${k === query.kind ? 'on' : ''}">${k}</button>`).join('')}</span>
+        <input id="anQ" placeholder="시험·학교 이름" value="${h(query.q || '')}" style="width:160px"><span class="space"></span><span class="small muted">${d.ai_ready ? '🤖 AI 분석 켜짐' : '🤖 AI 분석은 설정 후 사용 가능'}</span></div></div>
+      <div class="card"><div class="table-wrap"><table class="list"><thead><tr><th>날짜</th><th>종류</th><th>시험</th><th>학교·학년</th><th>과목</th><th style="text-align:right">문항</th><th style="text-align:right">학원 응시</th><th>공개</th></tr></thead><tbody>
+        ${d.rows.map((r) => `<tr class="clickable" data-ano="${r.id}"><td class="small">${r.exam_date ? prettyDate(r.exam_date) : ''}</td><td>${h(r.kind)}</td><td><b>${h(r.title)}</b></td><td>${h([r.school, r.grade].filter(Boolean).join(' '))}</td><td>${h(r.subject || '')}</td><td style="text-align:right">${r.q_n}</td><td style="text-align:right">${r.took}명</td><td>${r.published ? '<span class="chip green">👀 공개</span>' : '<span class="chip">🔒</span>'}</td></tr>`).join('') || '<tr><td colspan="8" class="muted">아직 분석한 시험지가 없어요</td></tr>'}
+      </tbody></table></div></div>`;
+    $$('[data-ano]').forEach((tr) => (tr.onclick = () => (location.hash = `#/analysis/${tr.dataset.ano}`)));
+    $$('[data-ank]').forEach((b) => (b.onclick = () => (location.hash = `#/analysis?kind=${encodeURIComponent(b.dataset.ank)}`)));
+    $('#anQ').onkeydown = (e) => { if (e.key === 'Enter') location.hash = `#/analysis?q=${encodeURIComponent(e.target.value)}`; };
+    if ($('#anNew')) $('#anNew').onclick = () => analysisMetaModal(null, { kinds: d.kinds, subjects: d.subjects }, null);
+  }
   // 🏆 시험 점수 게시판
   const EXAM_TITLES = ['1학기 중간고사', '1학기 기말고사', '2학기 중간고사', '2학기 기말고사', '3월 모의고사', '6월 모의고사', '9월 모의고사', '11월 모의고사', '월말 평가', '단원 평가', '입학 레벨 테스트'];
   const pubChip = (r) => (r.published ? '<span class="chip green" title="학생에게 보여요">👀 공개</span>' : '<span class="chip" title="선생님만 봐요">🔒</span>');
@@ -6106,6 +6269,7 @@
     word: { render: pageWord },
     wordrank: { render: pageWordRank },
     exams: { render: pageExams },
+    analysis: { render: pageAnalysis },
     progress: { render: pageProgress },
     library: { render: pageLibrary },
     me: { render: pageMe },

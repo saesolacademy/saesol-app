@@ -2643,9 +2643,19 @@ route('GET', '/api/student/home', async ({ env, db, user }) => {
   hw_memos.push(...onMemos.map((x) => ({ ...x, leddi: true })));
   hw_memos.sort((a, b) => String(b.at || b.check_date).localeCompare(String(a.at || a.check_date)));
   hw_memos.splice(20);
+  // 📑 공개한 시험 분석 (내가 본 시험만): 총평, 문항별 내 결과·학원 정답률
+  const myAn = await q.all(db, `SELECT a.id FROM analyses a JOIN analysis_answers x ON x.analysis_id = a.id WHERE a.published = 1 AND x.student_id = ? ORDER BY IFNULL(a.exam_date, a.created_at) DESC LIMIT 6`, sid);
+  const analyses = [];
+  for (const r of myAn) {
+    const f = await analysisFull(db, { role: 'owner' }, r.id);
+    const me = f.answers.find((x) => x.student_id === sid);
+    const w = new Set(parseWrong(me && me.wrong));
+    analyses.push({ id: f.analysis.id, kind: f.analysis.kind, title: f.analysis.title, subject: f.analysis.subject, exam_date: f.analysis.exam_date, scope: f.analysis.scope, summary: f.analysis.summary, total_points: f.total_points, avg: f.avg, my_score: me ? me.score : null, absent: me ? !!me.absent : false,
+      items: f.items.map((it) => ({ no: it.no, points: it.points, unit: it.unit, qtype: it.qtype, difficulty: it.difficulty, nat_rate: it.nat_rate, acad_rate: it.acad_rate, mine: me && !me.absent ? (w.has(it.no) ? 'x' : 'o') : null })) });
+  }
   // 🏆 공개한 시험 점수 (메모는 선생님용이라 빼요)
   const exams = await q.all(db, `SELECT id, exam_date, kind, title, subject, score, max_score, grade_text, rank_text, avg_score FROM exam_scores WHERE student_id = ? AND published = 1 ORDER BY exam_date DESC, id DESC LIMIT 40`, sid);
-  return { today: today(), academy: settings.academy_name, student: st, late, current, hw_results, hw_memos, word_hw, exams, word_tests, retests, makeups, online, rec_ready: !!env.REC };
+  return { today: today(), academy: settings.academy_name, student: st, late, current, hw_results, hw_memos, word_hw, exams, analyses, word_tests, retests, makeups, online, rec_ready: !!env.REC };
 }, STUDENT);
 
 // ───────── 오늘 할 일 ─────────
@@ -4298,6 +4308,129 @@ route('GET', '/api/word/retests', async ({ db, user }) => {
     ORDER BY CASE WHEN w.retest_at IS NULL THEN 1 ELSE 0 END, w.retest_at, w.date`, addDays(today(), -60), ...(mineOnly ? [user.id, user.id] : []));
   return { today: today(), retests: rows.filter((t) => hasRetest(t.book, t.student_grade)).map((t) => ({ ...wordPublic(t), course_name: t.course_name, student_photo_v: t.student_photo_v })) };
 });
+// 📑 시험지 분석기: 내신·모의고사·형성평가. 분석은 ① 채팅에서 만든 파일 ② 앱 AI 분석 ③ 직접 입력 중 편한 걸로
+const ANALYSIS_KINDS = ['내신', '모의고사', '형성평가', '학원 테스트', '기타'];
+const DIFFS = ['하', '중하', '중', '중상', '상'];
+const parseWrong = (t) => [...new Set(String(t || '').split(/[^0-9]+/).map(Number).filter((n) => n > 0 && n < 200))].sort((a, b) => a - b);
+function analysisItem(x, i) {
+  const n = (v) => (v === '' || v == null || !Number.isFinite(Number(v)) ? null : Number(v));
+  const diff = String(x.difficulty || '').trim();
+  return { no: Number(x.no) || i + 1, points: n(x.points), answer: clean(x.answer) ? String(clean(x.answer)).slice(0, 40) : null, unit: clean(x.unit) ? String(clean(x.unit)).slice(0, 60) : null,
+    qtype: clean(x.qtype || x.type) ? String(clean(x.qtype || x.type)).slice(0, 120) : null, difficulty: DIFFS.includes(diff) ? diff : diff ? diff.slice(0, 6) : null,
+    nat_rate: n(String(x.nat_rate ?? '').replace('%', '')), memo: clean(x.memo) ? String(clean(x.memo)).slice(0, 200) : null };
+}
+async function analysisFull(db, user, id) {
+  const a = await q.first(db, 'SELECT * FROM analyses WHERE id = ?', id);
+  if (!a) fail(404, '분석을 찾을 수 없어요');
+  const items = await q.all(db, 'SELECT * FROM analysis_items WHERE analysis_id = ? ORDER BY no', id);
+  let answers = await q.all(db, `SELECT x.student_id, x.wrong, x.absent, s.name, s.school, s.grade FROM analysis_answers x JOIN students s ON s.id = x.student_id WHERE x.analysis_id = ? ORDER BY s.name`, id);
+  // 학원 정답률은 시험 본 학생 전체로 계산 (강사에게는 자기 반 학생 이름만 보여요)
+  const took = answers.filter((x) => !x.absent);
+  const wrongCnt = {};
+  for (const x of took) for (const n of parseWrong(x.wrong)) wrongCnt[n] = (wrongCnt[n] || 0) + 1;
+  const total = items.reduce((t, it) => t + (it.points || 0), 0);
+  for (const it of items) it.acad_rate = took.length ? Math.round(((took.length - (wrongCnt[it.no] || 0)) / took.length) * 1000) / 10 : null;
+  for (const x of answers) { const w = new Set(parseWrong(x.wrong)); x.score = x.absent ? null : items.reduce((t, it) => t + (w.has(it.no) ? 0 : it.points || 0), 0); }
+  if (!seesAll(user)) {
+    const mine = new Set((await q.all(db, 'SELECT e.student_id FROM enrollments e JOIN courses c ON c.id = e.course_id WHERE c.teacher_id = ?', user.id)).map((r) => r.student_id));
+    answers = answers.filter((x) => mine.has(x.student_id));
+  }
+  return { analysis: a, items, answers, total_points: total, took: took.length, avg: took.length ? Math.round((took.reduce((t, x) => { const w = new Set(parseWrong(x.wrong)); return t + items.reduce((s2, it) => s2 + (w.has(it.no) ? 0 : it.points || 0), 0); }, 0) / took.length) * 10) / 10 : null, can_edit: seesAll(user), kinds: ANALYSIS_KINDS, diffs: DIFFS, ai_ready: false };
+}
+route('GET', '/api/analyses', async ({ db, env, user, query }) => {
+  const where = [], params = [];
+  if (query.kind) where.push('a.kind = ?'), params.push(query.kind);
+  if (query.q) where.push('(a.title LIKE ? OR a.school LIKE ?)'), params.push(`%${query.q}%`, `%${query.q}%`);
+  const rows = await q.all(db, `SELECT a.id, a.kind, a.title, a.school, a.grade, a.subject, a.exam_date, a.published, a.source,
+      (SELECT COUNT(*) FROM analysis_items i WHERE i.analysis_id = a.id) AS q_n, (SELECT COUNT(*) FROM analysis_answers x WHERE x.analysis_id = a.id AND x.absent = 0) AS took
+    FROM analyses a ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY IFNULL(a.exam_date, a.created_at) DESC, a.id DESC LIMIT 300`, ...params);
+  return { rows, kinds: ANALYSIS_KINDS, subjects: SUBJECTS, can_edit: seesAll(user), ai_ready: !!env.ANTHROPIC_API_KEY };
+});
+route('GET', '/api/analyses/:id', async ({ db, env, user, params }) => ({ ...(await analysisFull(db, user, Number(params.id))), ai_ready: !!env.ANTHROPIC_API_KEY, subjects: SUBJECTS }));
+function analysisMeta(b) {
+  const title = clean(b.title);
+  if (!title) fail(400, '시험 이름을 적어 주세요');
+  return { kind: ANALYSIS_KINDS.includes(b.kind) ? b.kind : '기타', title: String(title).slice(0, 100), school: clean(b.school) || null, grade: clean(b.grade) || null, subject: clean(b.subject) || null,
+    exam_date: isDate(b.exam_date) ? b.exam_date : null, scope: clean(b.scope) ? String(clean(b.scope)).slice(0, 300) : null, summary: clean(b.summary) ? String(b.summary).slice(0, 6000) : null };
+}
+async function saveItems(db, id, items) {
+  const list = (Array.isArray(items) ? items : []).slice(0, 150).map(analysisItem).filter((x) => x.no > 0);
+  await db.batch([db.prepare('DELETE FROM analysis_items WHERE analysis_id = ?').bind(id),
+    ...list.map((x) => db.prepare('INSERT INTO analysis_items (analysis_id, no, points, answer, unit, qtype, difficulty, nat_rate, memo) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').bind(id, x.no, x.points, x.answer, x.unit, x.qtype, x.difficulty, x.nat_rate, x.memo))]);
+  return list.length;
+}
+route('POST', '/api/analyses', async ({ db, user, body }) => {
+  const m = analysisMeta(body);
+  const r = await q.run(db, 'INSERT INTO analyses (kind, title, school, grade, subject, exam_date, scope, summary, source, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', m.kind, m.title, m.school, m.grade, m.subject, m.exam_date, m.scope, m.summary, clean(body.source) || '직접', user.id);
+  const id = r.meta.last_row_id;
+  if (body.items) await saveItems(db, id, body.items);
+  return { ok: true, id };
+}, OM);
+route('PUT', '/api/analyses/:id', async ({ db, body, params }) => {
+  const a = await q.first(db, 'SELECT * FROM analyses WHERE id = ?', Number(params.id));
+  if (!a) fail(404, '분석을 찾을 수 없어요');
+  const m = analysisMeta({ ...a, ...body });
+  await q.run(db, `UPDATE analyses SET kind = ?, title = ?, school = ?, grade = ?, subject = ?, exam_date = ?, scope = ?, summary = ?, source = COALESCE(?, source), updated_at = datetime('now') WHERE id = ?`, m.kind, m.title, m.school, m.grade, m.subject, m.exam_date, m.scope, m.summary, clean(body.source) || null, a.id);
+  if (body.items) await saveItems(db, a.id, body.items);
+  return { ok: true };
+}, OM);
+route('DELETE', '/api/analyses/:id', async ({ db, params }) => {
+  const id = Number(params.id);
+  await db.batch([db.prepare('DELETE FROM analysis_items WHERE analysis_id = ?').bind(id), db.prepare('DELETE FROM analysis_answers WHERE analysis_id = ?').bind(id), db.prepare('DELETE FROM analyses WHERE id = ?').bind(id)]);
+  return { ok: true };
+}, OM);
+route('POST', '/api/analyses/:id/publish', async ({ db, body, params }) => {
+  await q.run(db, 'UPDATE analyses SET published = ? WHERE id = ?', body.published ? 1 : 0, Number(params.id));
+  return { ok: true };
+}, OM);
+// 학원 학생 답: 틀린 번호만 (예: "3, 7, 15")
+route('PUT', '/api/analyses/:id/answers', async ({ db, body, params }) => {
+  const id = Number(params.id);
+  if (!(await q.first(db, 'SELECT id FROM analyses WHERE id = ?', id))) fail(404, '분석을 찾을 수 없어요');
+  const list = (Array.isArray(body.answers) ? body.answers : []).filter((x) => Number(x.student_id)).slice(0, 500);
+  await db.batch(list.map((x) => (x.remove
+    ? db.prepare('DELETE FROM analysis_answers WHERE analysis_id = ? AND student_id = ?').bind(id, Number(x.student_id))
+    : db.prepare(`INSERT INTO analysis_answers (analysis_id, student_id, wrong, absent, updated_at) VALUES (?, ?, ?, ?, datetime('now')) ON CONFLICT (analysis_id, student_id) DO UPDATE SET wrong = excluded.wrong, absent = excluded.absent, updated_at = excluded.updated_at`).bind(id, Number(x.student_id), parseWrong(x.wrong).join(','), x.absent ? 1 : 0))));
+  return { ok: true, count: list.length };
+}, OM);
+// 🤖 앱에서 바로 AI 분석 (원장님이 Cloudflare에 ANTHROPIC_API_KEY 를 넣었을 때만)
+route('POST', '/api/analyses/:id/ai', async ({ db, env, body, params }) => {
+  if (!env.ANTHROPIC_API_KEY) fail(400, 'AI 분석을 쓰려면 먼저 API 키를 넣어야 해요 (안내를 확인해 주세요)');
+  const a = await q.first(db, 'SELECT * FROM analyses WHERE id = ?', Number(params.id));
+  if (!a) fail(404, '분석을 찾을 수 없어요');
+  const files = (Array.isArray(body.files) ? body.files : []).slice(0, 20);
+  if (!files.length) fail(400, '시험지 사진이나 PDF를 올려 주세요');
+  const content = [];
+  let size = 0;
+  for (const f of files) {
+    const m = String(f.data || '').match(/^data:(image\/(?:jpeg|png|webp)|application\/pdf);base64,([A-Za-z0-9+/=]+)$/);
+    if (!m) fail(400, '사진(jpg·png) 또는 PDF만 올릴 수 있어요');
+    size += m[2].length;
+    content.push(m[1] === 'application/pdf' ? { type: 'document', source: { type: 'base64', media_type: m[1], data: m[2] } } : { type: 'image', source: { type: 'base64', media_type: m[1], data: m[2] } });
+    if (f.label) content.push({ type: 'text', text: `↑ ${String(f.label).slice(0, 40)}` });
+  }
+  if (size > 25 * 1024 * 1024) fail(400, '파일이 너무 커요. 사진 수를 줄여 주세요');
+  content.push({ type: 'text', text: `위 자료는 ${[a.school, a.grade, a.subject].filter(Boolean).join(' ')} "${a.title}" (${a.kind}) 시험지${files.some((f) => /답|정답/.test(f.label || '')) ? '와 답안지' : ''}입니다.
+한국 학원 선생님이 학부모 안내용으로 쓰는 문항 분석을 만들어 주세요. 문제 원문은 옮겨 적지 말고, 각 문항을 직접 풀어 본 뒤 정리해 주세요.
+반드시 아래 JSON 한 개만 답하세요 (설명 문장 없이):
+{"items":[{"no":1,"points":3,"answer":"②","unit":"단원 이름","qtype":"문항 유형을 한 줄로 (예: 그래프 위의 점으로 a 구하기)","difficulty":"하|중하|중|중상|상"}],"scope":"시험 범위 한 줄","summary":"총평 4~6문단: 출제 범위·전체 난이도, 점수를 가른 문항(번호), 단원별 특징, 다음 시험 대비 조언"}
+배점이 안 보이면 null, 답안지가 없으면 직접 푼 답을 쓰세요.` });
+  let res;
+  try {
+    res = await fetch('https://api.anthropic.com/v1/messages', { method: 'POST', signal: AbortSignal.timeout(240000),
+      headers: { 'content-type': 'application/json', 'x-api-key': env.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01' },
+      body: JSON.stringify({ model: env.ANTHROPIC_MODEL || 'claude-sonnet-5-5', max_tokens: 12000, messages: [{ role: 'user', content }] }) });
+  } catch (e) { fail(502, `AI 연결 오류: ${e.message}`); }
+  const j = await res.json().catch(() => ({}));
+  if (!res.ok) fail(502, `AI 오류: ${(j.error && j.error.message) || res.status}`);
+  const text = (j.content || []).filter((c) => c.type === 'text').map((c) => c.text).join('');
+  let out;
+  try { out = JSON.parse(text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1)); } catch { fail(502, 'AI 답을 읽지 못했어요. 한 번 더 눌러 주세요'); }
+  const n = await saveItems(db, a.id, out.items || []);
+  await q.run(db, `UPDATE analyses SET summary = COALESCE(?, summary), scope = COALESCE(scope, ?), source = 'AI', updated_at = datetime('now') WHERE id = ?`, clean(out.summary) ? String(out.summary).slice(0, 6000) : null, clean(out.scope) || null, a.id);
+  return { ok: true, items: n, usage: j.usage || null };
+}, OM);
+
 // 🏆 시험 점수 게시판: 원장·감독만 기록, 강사는 자기 반 학생 점수만 봐요
 const EXAM_KINDS = ['중간고사', '기말고사', '수행평가', '모의고사', '학원 테스트', '레벨 테스트', '단원 평가', '기타'];
 function examRow(b) {

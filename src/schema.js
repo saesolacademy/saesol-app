@@ -243,6 +243,44 @@ export const SCHEMA = [
     PRIMARY KEY (course_id, date)
   )`,
   // 영단어 시험 (본시험 attempt=1, 재시험 2, 3 …)
+  // 📑 시험지 분석기: 내신·모의고사·형성평가 문항 분석 + 학원 학생 정답률
+  `CREATE TABLE IF NOT EXISTS analyses (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind TEXT NOT NULL,
+    title TEXT NOT NULL,
+    school TEXT,
+    grade TEXT,
+    subject TEXT,
+    exam_date TEXT,
+    scope TEXT,
+    summary TEXT,
+    source TEXT,
+    published INTEGER NOT NULL DEFAULT 0,
+    created_by INTEGER,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at TEXT
+  )`,
+  `CREATE TABLE IF NOT EXISTS analysis_items (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    analysis_id INTEGER NOT NULL,
+    no INTEGER NOT NULL,
+    points REAL,
+    answer TEXT,
+    unit TEXT,
+    qtype TEXT,
+    difficulty TEXT,
+    nat_rate REAL,
+    memo TEXT
+  )`,
+  'CREATE INDEX IF NOT EXISTS idx_analysis_items ON analysis_items (analysis_id, no)',
+  `CREATE TABLE IF NOT EXISTS analysis_answers (
+    analysis_id INTEGER NOT NULL,
+    student_id INTEGER NOT NULL,
+    wrong TEXT,
+    absent INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT,
+    PRIMARY KEY (analysis_id, student_id)
+  )`,
   // 🏆 시험 점수 게시판: 학교 중간·기말, 모의고사, 학원 시험 등 모든 점수
   `CREATE TABLE IF NOT EXISTS exam_scores (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
