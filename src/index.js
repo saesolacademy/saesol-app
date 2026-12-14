@@ -2643,7 +2643,9 @@ route('GET', '/api/student/home', async ({ env, db, user }) => {
   hw_memos.push(...onMemos.map((x) => ({ ...x, leddi: true })));
   hw_memos.sort((a, b) => String(b.at || b.check_date).localeCompare(String(a.at || a.check_date)));
   hw_memos.splice(20);
-  return { today: today(), academy: settings.academy_name, student: st, late, current, hw_results, hw_memos, word_hw, word_tests, retests, makeups, online, rec_ready: !!env.REC };
+  // 🏆 공개한 시험 점수 (메모는 선생님용이라 빼요)
+  const exams = await q.all(db, `SELECT id, exam_date, kind, title, subject, score, max_score, grade_text, rank_text, avg_score FROM exam_scores WHERE student_id = ? AND published = 1 ORDER BY exam_date DESC, id DESC LIMIT 40`, sid);
+  return { today: today(), academy: settings.academy_name, student: st, late, current, hw_results, hw_memos, word_hw, exams, word_tests, retests, makeups, online, rec_ready: !!env.REC };
 }, STUDENT);
 
 // ───────── 오늘 할 일 ─────────
@@ -4295,6 +4297,106 @@ route('GET', '/api/word/retests', async ({ db, user }) => {
       ${mineOnly ? 'AND (c.teacher_id = ? OR w.teacher_id = ?)' : ''}
     ORDER BY CASE WHEN w.retest_at IS NULL THEN 1 ELSE 0 END, w.retest_at, w.date`, addDays(today(), -60), ...(mineOnly ? [user.id, user.id] : []));
   return { today: today(), retests: rows.filter((t) => hasRetest(t.book, t.student_grade)).map((t) => ({ ...wordPublic(t), course_name: t.course_name, student_photo_v: t.student_photo_v })) };
+});
+// 🏆 시험 점수 게시판: 원장·감독만 기록, 강사는 자기 반 학생 점수만 봐요
+const EXAM_KINDS = ['중간고사', '기말고사', '수행평가', '모의고사', '학원 테스트', '레벨 테스트', '단원 평가', '기타'];
+function examRow(b) {
+  const r = {
+    exam_date: isDate(b.exam_date) ? b.exam_date : null, kind: clean(b.kind), title: clean(b.title) ? String(clean(b.title)).slice(0, 80) : null, subject: clean(b.subject) || null,
+    score: b.score === '' || b.score == null ? null : Number(b.score), max_score: b.max_score === '' || b.max_score == null ? 100 : Number(b.max_score),
+    grade_text: clean(b.grade_text) ? String(clean(b.grade_text)).slice(0, 20) : null, rank_text: clean(b.rank_text) ? String(clean(b.rank_text)).slice(0, 30) : null,
+    avg_score: b.avg_score === '' || b.avg_score == null ? null : Number(b.avg_score), memo: clean(b.memo) ? String(clean(b.memo)).slice(0, 300) : null,
+  };
+  if (!r.exam_date) fail(400, '시험 날짜를 골라 주세요');
+  if (!r.kind) fail(400, '시험 종류를 골라 주세요');
+  for (const k of ['score', 'max_score', 'avg_score']) if (r[k] != null && !Number.isFinite(r[k])) fail(400, '점수는 숫자로 적어 주세요');
+  if (!(r.max_score > 0)) fail(400, '만점은 0보다 커야 해요');
+  return r;
+}
+const EXAM_COLS = 'e.id, e.student_id, e.exam_date, e.kind, e.title, e.subject, e.score, e.max_score, e.grade_text, e.rank_text, e.avg_score, e.memo, e.school, e.grade, e.published, e.created_at, e.updated_at';
+route('GET', '/api/exam-scores', async ({ db, user, query }) => {
+  const where = [], params = [];
+  const from = isDate(query.from) ? query.from : `${today().slice(0, 4)}-01-01`, to = isDate(query.to) ? query.to : `${today().slice(0, 4)}-12-31`;
+  where.push('e.exam_date BETWEEN ? AND ?'); params.push(from, to);
+  if (query.kind) where.push('e.kind = ?'), params.push(query.kind);
+  if (query.subject) where.push('e.subject = ?'), params.push(query.subject);
+  if (query.q) where.push('(s.name LIKE ? OR e.title LIKE ? OR s.school LIKE ?)'), params.push(`%${query.q}%`, `%${query.q}%`, `%${query.q}%`);
+  if (Number(query.course_id)) where.push('e.student_id IN (SELECT student_id FROM enrollments WHERE course_id = ?)'), params.push(Number(query.course_id));
+  if (!seesAll(user)) where.push('e.student_id IN (SELECT e2.student_id FROM enrollments e2 JOIN courses c2 ON c2.id = e2.course_id WHERE c2.teacher_id = ?)'), params.push(user.id);
+  const rows = await q.all(db, `SELECT ${EXAM_COLS}, s.name AS student_name, s.school AS cur_school, s.grade AS cur_grade, s.status AS student_status
+    FROM exam_scores e JOIN students s ON s.id = e.student_id WHERE ${where.join(' AND ')} ORDER BY e.exam_date DESC, e.kind, e.title, e.subject, e.score DESC LIMIT 3000`, ...params);
+  const courses = seesAll(user) ? await q.all(db, 'SELECT id, name FROM courses WHERE active = 1 ORDER BY name') : await q.all(db, 'SELECT id, name FROM courses WHERE active = 1 AND teacher_id = ? ORDER BY name', user.id);
+  return { from, to, rows, kinds: EXAM_KINDS, subjects: SUBJECTS, courses, can_edit: seesAll(user) };
+});
+route('GET', '/api/students/:id/exam-scores', async ({ db, user, params }) => {
+  const s = await mustSeeStudent(db, user, Number(params.id));
+  const rows = await q.all(db, `SELECT ${EXAM_COLS} FROM exam_scores e WHERE e.student_id = ? ORDER BY e.exam_date DESC, e.id DESC`, s.id);
+  return { rows, kinds: EXAM_KINDS, subjects: SUBJECTS, can_edit: seesAll(user) };
+});
+// 여러 학생 한 번에 (같은 시험) 또는 한 명
+route('POST', '/api/exam-scores', async ({ db, user, body }) => {
+  const base = examRow(body);
+  const list = Array.isArray(body.scores) ? body.scores : [{ student_id: body.student_id, score: body.score, grade_text: body.grade_text, rank_text: body.rank_text, memo: body.memo }];
+  const good = list.filter((x) => x && Number(x.student_id) && (!(x.score === '' || x.score == null) || clean(x.grade_text) || clean(x.rank_text)));
+  if (!good.length) fail(400, '점수를 한 명 이상 적어 주세요');
+  const ids = [...new Set(good.map((x) => Number(x.student_id)))];
+  const studs = new Map((await q.all(db, `SELECT id, school, grade FROM students WHERE id IN (${ids.map(() => '?').join(',')})`, ...ids)).map((r) => [r.id, r]));
+  const stmts = [];
+  for (const x of good) {
+    const st = studs.get(Number(x.student_id));
+    if (!st) continue;
+    const r = examRow({ ...body, ...Object.fromEntries(Object.entries(x).filter(([, v]) => v !== undefined)) });
+    // 같은 학생·같은 날·같은 시험·같은 과목이면 고쳐 써요 (두 번 저장돼도 한 줄)
+    stmts.push(db.prepare(`DELETE FROM exam_scores WHERE student_id = ? AND exam_date = ? AND kind = ? AND IFNULL(title, '') = IFNULL(?, '') AND IFNULL(subject, '') = IFNULL(?, '')`).bind(st.id, r.exam_date, r.kind, r.title, r.subject));
+    stmts.push(db.prepare(`INSERT INTO exam_scores (student_id, exam_date, kind, title, subject, score, max_score, grade_text, rank_text, avg_score, memo, school, grade, created_by, published) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .bind(st.id, r.exam_date, r.kind, r.title, r.subject, r.score, r.max_score, r.grade_text, r.rank_text, r.avg_score, r.memo, st.school || null, st.grade || null, user.id, body.published ? 1 : 0));
+  }
+  if (!stmts.length) fail(400, '학생을 찾을 수 없어요');
+  await db.batch(stmts);
+  return { ok: true, count: stmts.length / 2 };
+}, OM);
+route('PUT', '/api/exam-scores/:id', async ({ db, body, params }) => {
+  const e = await q.first(db, 'SELECT * FROM exam_scores WHERE id = ?', Number(params.id));
+  if (!e) fail(404, '점수 기록을 찾을 수 없어요');
+  const r = examRow({ ...e, ...body });
+  const pub = 'published' in body ? (body.published ? 1 : 0) : e.published;
+  await q.run(db, `UPDATE exam_scores SET exam_date = ?, kind = ?, title = ?, subject = ?, score = ?, max_score = ?, grade_text = ?, rank_text = ?, avg_score = ?, memo = ?, published = ?, updated_at = datetime('now') WHERE id = ?`,
+    r.exam_date, r.kind, r.title, r.subject, r.score, r.max_score, r.grade_text, r.rank_text, r.avg_score, r.memo, pub, e.id);
+  return { ok: true };
+}, OM);
+// 공개·비공개 한꺼번에 (시험 하나 전체)
+route('POST', '/api/exam-scores/publish', async ({ db, body }) => {
+  const ids = (Array.isArray(body.ids) ? body.ids : []).map(Number).filter(Boolean).slice(0, 2000);
+  if (!ids.length) fail(400, '고른 점수가 없어요');
+  await q.run(db, `UPDATE exam_scores SET published = ? WHERE id IN (${ids.map(() => '?').join(',')})`, body.published ? 1 : 0, ...ids);
+  return { ok: true, count: ids.length };
+}, OM);
+route('DELETE', '/api/exam-scores/:id', async ({ db, params }) => {
+  await q.run(db, 'DELETE FROM exam_scores WHERE id = ?', Number(params.id));
+  return { ok: true };
+}, OM);
+
+// 📊 영단어 점수판: 기간 안 첫 시험(재시험 제외) 맞은 개수 합계로 반 등수·전체 등수
+route('GET', '/api/word/rank', async ({ db, user, query }) => {
+  const from = isDate(query.from) ? query.from : today().slice(0, 7) + '-01';
+  const to = isDate(query.to) ? query.to : today();
+  const mineOnly = !seesAll(user);
+  let courses = await q.all(db, `SELECT id, name, teacher_id FROM courses WHERE active = 1 AND subject = '영어' ${mineOnly ? 'AND teacher_id = ?' : ''} ORDER BY name`, ...(mineOnly ? [user.id] : []));
+  courses = courses.filter((c) => !ONLINE_RE.test(c.name || ''));
+  const pick = String(query.courses || '').split(',').map(Number).filter((id) => courses.some((c) => c.id === id));
+  const ids = pick.length ? pick : courses.map((c) => c.id);
+  if (!ids.length) return { from, to, courses, rows: [], picked: [] };
+  const rows = await q.all(db, `SELECT w.student_id, w.course_id, COUNT(*) AS n, SUM(w.score) AS score, SUM(w.total) AS total, SUM(w.passed) AS passed, MAX(w.date) AS last_date,
+      s.name, s.school, s.grade, c.name AS course_name
+    FROM word_tests w JOIN students s ON s.id = w.student_id JOIN courses c ON c.id = w.course_id
+    WHERE w.date BETWEEN ? AND ? AND w.attempt = 1 AND w.course_id IN (${ids.map(() => '?').join(',')}) AND s.status = '재원'
+    GROUP BY w.student_id, w.course_id`, from, to, ...ids);
+  const rate = (r) => (r.total ? r.score / r.total : 0);
+  const cmp = (a, b) => b.score - a.score || rate(b) - rate(a);
+  const rankIn = (list, key) => { list.sort(cmp); let prev = null, rk = 0; list.forEach((r, i) => { if (!prev || cmp(prev, r) !== 0) rk = i + 1; r[key] = rk; prev = r; }); };
+  for (const cid of ids) rankIn(rows.filter((r) => r.course_id === cid), 'class_rank');
+  rankIn(rows, 'all_rank');
+  return { from, to, courses, picked: ids, rows: rows.map((r) => ({ ...r, rate: r.total ? Math.round((r.score / r.total) * 1000) / 10 : 0 })) };
 });
 // 학생별 단어시험 기록
 route('GET', '/api/word/student/:id', async ({ db, user, params }) => {

@@ -249,7 +249,7 @@
   const NAV = [
     { group: null, items: [['', '🏠', '대시보드']] },
     { group: '원장 전용', owner: true, items: [['teachers', '👥', '선생님 계정'], ['work', '🏫', '학원 접속 기록'], ['courses', '🗂️', '반 관리'], ['timetable', '📅', '선생님 시간표'], ['periods', '🗓️', '피드백 기간'], ['bills', '🧾', '청구서 보내기'], ['receipts', '📒', '영수증 원부'], ['payimport', '💳', '결제·입금 대조'], ['finance', '💰', '매출·수익 🔒'], ['reports', '📊', '학습 보고서'], ['settings', '⚙️', '설정']] },
-    { group: '학생 관리', items: [['attendance', '✅', '출결·수업 일지'], ['makeup', '🔁', '보강 수업'], ['online', '💻', 'LEDDI 과제', 'owner'], ['word', '📝', '단어시험 채점'], ['library', '📖', '도서 대여'], ['hwphotos', '📸', '숙제 사진'], ['logs', '📒', '일지 모아 보기'], ['progress', '📈', '진도표'], ['feedback', '📝', '피드백 작성'], ['risks', '🚨', '이탈 신호 관리'], ['messages', '📨', '피드백·문자 발송 기록'], ['consultations', '💬', '상담 정리']] },
+    { group: '학생 관리', items: [['attendance', '✅', '출결·수업 일지'], ['makeup', '🔁', '보강 수업'], ['online', '💻', 'LEDDI 과제', 'owner'], ['word', '📝', '단어시험 채점'], ['exams', '🏆', '시험 점수'], ['library', '📖', '도서 대여'], ['hwphotos', '📸', '숙제 사진'], ['logs', '📒', '일지 모아 보기'], ['progress', '📈', '진도표'], ['feedback', '📝', '피드백 작성'], ['risks', '🚨', '이탈 신호 관리'], ['messages', '📨', '피드백·문자 발송 기록'], ['consultations', '💬', '상담 정리']] },
     { group: '기본 정보', items: [['students', '🎒', '학생 명부'], ['schools', '🏫', '영주 학교 정보'], ['books', '📚', '교재 관리'], ['courses', '🗂️', '반 학생 넣기', 'manager']] },
   ];
 
@@ -1449,6 +1449,176 @@
     return out;
   }
 
+  // 🏆 시험 점수 게시판
+  const EXAM_TITLES = ['1학기 중간고사', '1학기 기말고사', '2학기 중간고사', '2학기 기말고사', '3월 모의고사', '6월 모의고사', '9월 모의고사', '11월 모의고사', '월말 평가', '단원 평가', '입학 레벨 테스트'];
+  const pubChip = (r) => (r.published ? '<span class="chip green" title="학생에게 보여요">👀 공개</span>' : '<span class="chip" title="선생님만 봐요">🔒</span>');
+  const examScoreTxt = (r) => (r.score == null ? '-' : `<b>${+r.score}</b>${+r.max_score !== 100 ? `<span class="small muted"> / ${+r.max_score}</span>` : ''}`);
+  // 점수 입력: 같은 시험을 여러 학생 한 번에 (fixed = 한 학생만)
+  async function examEntryModal({ fixed = null, preset = {}, onDone } = {}) {
+    const meta = await api('GET', `/api/exam-scores?from=1900-01-01&to=1900-01-01`);
+    let studs = fixed ? [fixed] : [];
+    const t = todayStr();
+    modal({
+      title: fixed ? `🏆 ${fixed.name} 시험 점수 넣기` : '🏆 시험 점수 넣기', wide: true, submitText: '저장',
+      body: `<div class="grid2"><label class="field"><span>시험 종류</span><select name="kind">${meta.kinds.map((k) => `<option ${k === (preset.kind || '기말고사') ? 'selected' : ''}>${k}</option>`).join('')}</select></label>
+          <label class="field"><span>시험 이름 <span class="small muted">(예: 2학기 기말고사, 12월 월말 평가)</span></span><input name="title" list="exTitles" value="${h(preset.title || '')}"><datalist id="exTitles">${EXAM_TITLES.map((x) => `<option value="${x}">`).join('')}</datalist></label>
+          <label class="field"><span>날짜</span><input type="date" name="exam_date" value="${h(preset.exam_date || t)}"></label>
+          <label class="field"><span>과목</span><select name="subject"><option value="">(과목 없음)</option>${meta.subjects.map((x) => `<option ${x === (preset.subject || '') ? 'selected' : ''}>${x}</option>`).join('')}</select></label>
+          <label class="field"><span>만점</span><input type="number" name="max_score" value="${h(preset.max_score || 100)}" step="0.1"></label>
+          <label class="field"><span>평균 <span class="small muted">(학교·시험 평균, 있으면)</span></span><input type="number" name="avg_score" step="0.1" value="${h(preset.avg_score ?? '')}"></label></div>
+        <label class="inline-check mt-s"><input type="checkbox" name="published" ${preset.published ? 'checked' : ''}> 👀 <b>학생에게 공개</b> <span class="small muted">(체크하면 학생 새솔 노트에 점수가 보여요 · 메모는 안 보여요)</span></label>
+        ${fixed ? '' : `<div class="row mt-s"><span class="small">반에서 학생 불러오기</span><select id="exCourse" style="width:auto"><option value="">반 고르기</option>${meta.courses.map((c) => `<option value="${c.id}">${h(c.name)}</option>`).join('')}</select><span class="small muted">여러 반을 차례로 고르면 계속 더해져요</span></div>`}
+        <div id="exRows" class="mt-s"></div>
+        <div class="small muted mt-s">점수를 비워 둔 학생은 저장하지 않아요. 같은 학생·같은 날·같은 시험·같은 과목을 다시 저장하면 고쳐져요.</div>`,
+      onOpen: (f) => {
+        const draw = () => {
+          const old = Object.fromEntries($$('[data-exs]', f).map((x) => [x.dataset.exs + '|' + x.dataset.k, x.value]));
+          $('#exRows', f).innerHTML = studs.length ? `<div class="table-wrap"><table class="list"><thead><tr><th>학생</th><th>점수</th><th>등급</th><th>석차 <span class="small muted">(예: 3/120)</span></th><th>메모</th>${fixed ? '' : '<th></th>'}</tr></thead><tbody>
+            ${studs.map((x) => `<tr><td><b>${h(x.name)}</b> <span class="small muted">${h([x.school, x.grade].filter(Boolean).join(' '))}</span></td>
+              <td><input data-exs="${x.id}" data-k="score" type="number" step="0.1" style="width:80px" value="${h(old[x.id + '|score'] ?? '')}"></td>
+              <td><input data-exs="${x.id}" data-k="grade_text" style="width:60px" value="${h(old[x.id + '|grade_text'] ?? '')}"></td>
+              <td><input data-exs="${x.id}" data-k="rank_text" style="width:90px" value="${h(old[x.id + '|rank_text'] ?? '')}"></td>
+              <td><input data-exs="${x.id}" data-k="memo" value="${h(old[x.id + '|memo'] ?? '')}"></td>${fixed ? '' : `<td><button type="button" class="linkbtn small" data-exdel="${x.id}">빼기</button></td>`}</tr>`).join('')}</tbody></table></div>` : '<div class="empty small">위에서 반을 고르면 학생이 나와요</div>';
+          $$('[data-exdel]', f).forEach((b) => (b.onclick = () => { studs = studs.filter((x) => x.id !== Number(b.dataset.exdel)); draw(); }));
+        };
+        if ($('#exCourse', f)) $('#exCourse', f).onchange = async (e) => {
+          if (!e.target.value) return;
+          const r = await api('GET', `/api/courses/${e.target.value}/pick`);
+          for (const x of r.students) if (!studs.some((y) => y.id === x.id)) studs.push(x);
+          e.target.value = ''; draw();
+        };
+        draw();
+      },
+      onSubmit: async (v, f) => {
+        const by = {};
+        $$('[data-exs]', f).forEach((x) => { (by[x.dataset.exs] = by[x.dataset.exs] || { student_id: Number(x.dataset.exs) })[x.dataset.k] = x.value; });
+        const scores = Object.values(by).filter((x) => String(x.score).trim() !== '' || String(x.grade_text).trim() || String(x.rank_text).trim());
+        if (!scores.length) throw new Error('점수를 한 명 이상 적어 주세요');
+        const r = await api('POST', '/api/exam-scores', { ...v, published: !!v.published, scores });
+        toast(`${r.count}명 저장했어요`);
+        onDone && onDone();
+      },
+    });
+  }
+  function examEditModal(r, onDone) {
+    modal({
+      title: `🏆 ${r.student_name || ''} 점수 고치기`, submitText: '저장',
+      body: `<div class="grid2"><label class="field"><span>날짜</span><input type="date" name="exam_date" value="${h(r.exam_date)}"></label><label class="field"><span>시험 이름</span><input name="title" value="${h(r.title || '')}"></label>
+        <label class="field"><span>점수</span><input type="number" step="0.1" name="score" value="${h(r.score ?? '')}"></label><label class="field"><span>만점</span><input type="number" step="0.1" name="max_score" value="${h(r.max_score)}"></label>
+        <label class="field"><span>등급</span><input name="grade_text" value="${h(r.grade_text || '')}"></label><label class="field"><span>석차</span><input name="rank_text" value="${h(r.rank_text || '')}"></label>
+        <label class="field"><span>평균</span><input type="number" step="0.1" name="avg_score" value="${h(r.avg_score ?? '')}"></label><label class="field"><span>메모</span><input name="memo" value="${h(r.memo || '')}"></label></div>
+        <label class="inline-check mt-s"><input type="checkbox" name="published" ${r.published ? 'checked' : ''}> 👀 학생에게 공개</label>
+        <div><button type="button" class="btn sm danger mt-s" id="exDel">이 점수 지우기</button></div>`,
+      onOpen: (f) => { $('#exDel', f).onclick = async () => { if (!confirm('이 점수를 지울까요?')) return; await api('DELETE', `/api/exam-scores/${r.id}`); toast('지웠어요'); f.closest('.modal-back').remove(); onDone && onDone(); }; },
+      onSubmit: async (v) => { await api('PUT', `/api/exam-scores/${r.id}`, { ...v, published: !!v.published }); toast('고쳤어요'); onDone && onDone(); },
+    });
+  }
+  async function pageExams(el, _p, query) {
+    const y = todayStr().slice(0, 4);
+    const from = query.from || `${y}-01-01`, to = query.to || `${y}-12-31`;
+    const qs = new URLSearchParams({ from, to, kind: query.kind || '', subject: query.subject || '', course_id: query.course || '', q: query.q || '' });
+    const d = await api('GET', '/api/exam-scores?' + qs.toString());
+    const view = query.view === 'student' ? 'student' : 'exam';
+    const groups = [];
+    if (view === 'exam') {
+      const m = new Map();
+      for (const r of d.rows) { const k = [r.exam_date, r.kind, r.title || '', r.subject || ''].join('|'); if (!m.has(k)) { m.set(k, { r, list: [] }); groups.push(m.get(k)); } m.get(k).list.push(r); }
+    } else {
+      const m = new Map();
+      for (const r of [...d.rows].sort((a, b) => a.student_name.localeCompare(b.student_name, 'ko') || b.exam_date.localeCompare(a.exam_date))) { if (!m.has(r.student_id)) { m.set(r.student_id, { r, list: [] }); groups.push(m.get(r.student_id)); } m.get(r.student_id).list.push(r); }
+    }
+    const avg = (list) => { const xs = list.filter((x) => x.score != null).map((x) => (x.score / x.max_score) * 100); return xs.length ? Math.round((xs.reduce((a, b) => a + b, 0) / xs.length) * 10) / 10 : null; };
+    const line = (r) => `<tr>${view === 'exam' ? `<td><a href="#/students/${r.student_id}"><b>${h(r.student_name)}</b></a></td><td class="small muted">${h([r.school || r.cur_school, r.grade || r.cur_grade].filter(Boolean).join(' '))}</td>` : `<td class="small">${prettyDate(r.exam_date)}</td><td>${h(r.kind)}${r.title ? ` · ${h(r.title)}` : ''}</td><td>${h(r.subject || '')}</td>`}
+      <td style="text-align:right">${examScoreTxt(r)}</td><td>${h(r.grade_text || '')}</td><td>${h(r.rank_text || '')}</td><td class="small muted">${r.avg_score != null ? `평균 ${+r.avg_score} · ` : ''}${h(r.memo || '')}</td><td>${pubChip(r)}</td>${d.can_edit ? `<td><button class="linkbtn small" data-exe="${r.id}">고치기</button></td>` : ''}</tr>`;
+    el.innerHTML = `
+      <div class="page-head"><div><h1>🏆 시험 점수</h1><p>학교 중간·기말, 모의고사, 학원 시험 점수를 모두 모아 봐요. ${d.can_edit ? '원장님·감독님만 점수를 넣고 고칠 수 있어요.' : '내 반 학생 점수만 보여요.'}</p></div>
+        ${d.can_edit ? '<button class="btn primary" id="exAdd">＋ 점수 넣기</button>' : ''}</div>
+      <div class="card"><div class="row">
+        <input type="date" id="exFrom" value="${from}" style="width:auto"> ~ <input type="date" id="exTo" value="${to}" style="width:auto">
+        <select id="exKind" style="width:auto"><option value="">모든 시험</option>${d.kinds.map((k) => `<option ${k === query.kind ? 'selected' : ''}>${k}</option>`).join('')}</select>
+        <select id="exSub" style="width:auto"><option value="">모든 과목</option>${d.subjects.map((k) => `<option ${k === query.subject ? 'selected' : ''}>${k}</option>`).join('')}</select>
+        <select id="exCrs" style="width:auto"><option value="">모든 반</option>${d.courses.map((c) => `<option value="${c.id}" ${String(c.id) === String(query.course || '') ? 'selected' : ''}>${h(c.name)}</option>`).join('')}</select>
+        <input id="exQ" placeholder="학생·학교·시험 이름" value="${h(query.q || '')}" style="width:160px"><button class="btn sm" id="exGo">찾기</button>
+        <span class="space"></span><span class="seg sm"><button type="button" data-exv="exam" class="${view === 'exam' ? 'on' : ''}">시험별</button><button type="button" data-exv="student" class="${view === 'student' ? 'on' : ''}">학생별</button></span></div></div>
+      ${groups.map((g) => `<div class="card"><div class="row"><h2 style="margin:0">${view === 'exam' ? `${h(g.r.kind)}${g.r.title ? ` · ${h(g.r.title)}` : ''} ${g.r.subject ? `<span class="chip">${h(g.r.subject)}</span>` : ''}` : `<a href="#/students/${g.r.student_id}">${h(g.r.student_name)}</a> <span class="small muted">${h([g.r.cur_school, g.r.cur_grade].filter(Boolean).join(' '))}</span>`}</h2>
+          <span class="small muted">${view === 'exam' ? `${prettyDate(g.r.exam_date)} · ${g.list.length}명` : `${g.list.length}건`}${avg(g.list) != null ? ` · 평균 ${avg(g.list)}점(100점 기준)` : ''}</span>
+          ${view === 'exam' ? (() => { const n = g.list.filter((x) => x.published).length; return ` ${n === g.list.length ? '<span class="chip green">👀 학생 공개</span>' : n ? `<span class="chip orange">👀 ${n}/${g.list.length}명 공개</span>` : '<span class="chip">🔒 비공개</span>'}`; })() : ''}
+          ${view === 'exam' && d.can_edit ? `<span class="space"></span><button class="btn sm" data-expub="${g.list.map((x) => x.id).join(',')}" data-on="${g.list.every((x) => x.published) ? 0 : 1}">${g.list.every((x) => x.published) ? '🔒 비공개로' : '👀 학생에게 공개'}</button><button class="btn sm" data-exmore="${g.r.id}">＋ 학생 더 넣기</button>` : ''}</div>
+        <div class="table-wrap mt-s"><table class="list"><thead><tr>${view === 'exam' ? '<th>학생</th><th>학교·학년</th>' : '<th>날짜</th><th>시험</th><th>과목</th>'}<th style="text-align:right">점수</th><th>등급</th><th>석차</th><th>메모</th><th>학생</th>${d.can_edit ? '<th></th>' : ''}</tr></thead><tbody>${g.list.map(line).join('')}</tbody></table></div></div>`).join('') || '<div class="card empty">이 조건에 맞는 시험 점수가 없어요</div>'}`;
+    const go = (extra = {}) => {
+      const p = new URLSearchParams({ from: $('#exFrom').value, to: $('#exTo').value, kind: $('#exKind').value, subject: $('#exSub').value, course: $('#exCrs').value, q: $('#exQ').value, view, ...extra });
+      for (const [k, v] of [...p.entries()]) if (!v) p.delete(k);
+      location.hash = '#/exams?' + p.toString();
+    };
+    $('#exGo').onclick = () => go();
+    ['#exKind', '#exSub', '#exCrs', '#exFrom', '#exTo'].forEach((id) => ($(id).onchange = () => go()));
+    $('#exQ').onkeydown = (e) => { if (e.key === 'Enter') go(); };
+    $$('[data-exv]').forEach((b) => (b.onclick = () => go({ view: b.dataset.exv })));
+    if ($('#exAdd')) $('#exAdd').onclick = () => examEntryModal({ onDone: router });
+    $$('[data-exmore]').forEach((b) => (b.onclick = () => { const r = d.rows.find((x) => x.id === Number(b.dataset.exmore)); examEntryModal({ preset: r, onDone: router }); }));
+    $$('[data-exe]').forEach((b) => (b.onclick = () => examEditModal(d.rows.find((x) => x.id === Number(b.dataset.exe)), router)));
+    $$('[data-expub]').forEach((b) => (b.onclick = async () => {
+      const on = b.dataset.on === '1';
+      if (on && !confirm('이 시험 점수를 학생 새솔 노트에 공개할까요?\n(메모는 공개되지 않아요)')) return;
+      await api('POST', '/api/exam-scores/publish', { ids: b.dataset.expub.split(',').map(Number), published: on }); toast(on ? '학생에게 공개했어요' : '비공개로 바꿨어요'); router();
+    }));
+  }
+  // 학생 명부: 🏆 시험 점수 카드
+  async function examStudentCard(el, s) {
+    let d;
+    try { d = await api('GET', `/api/students/${s.id}/exam-scores`); } catch { return; }
+    let box = null;
+    for (let i = 0; i < 30 && !(box = $('#examCard', el)); i++) await new Promise((r) => setTimeout(r, 100));
+    if (!box || (!d.rows.length && !d.can_edit)) return;
+    const reload = () => examStudentCard(el, s);
+    box.innerHTML = `<div class="card mt"><div class="row"><h2 style="margin:0">🏆 시험 점수 <span class="small muted">${d.rows.length}건</span></h2><span class="space"></span>${d.can_edit ? '<button class="btn sm no-print" id="exStAdd">＋ 점수 넣기</button>' : ''}</div>
+      ${d.rows.length ? `<div class="table-wrap mt-s"><table class="list"><thead><tr><th>날짜</th><th>시험</th><th>과목</th><th style="text-align:right">점수</th><th>등급</th><th>석차</th><th>메모</th><th>학생</th>${d.can_edit ? '<th></th>' : ''}</tr></thead><tbody>
+        ${d.rows.map((r) => `<tr><td class="small">${prettyDate(r.exam_date)}</td><td>${h(r.kind)}${r.title ? ` · ${h(r.title)}` : ''}</td><td>${h(r.subject || '')}</td><td style="text-align:right">${examScoreTxt(r)}</td><td>${h(r.grade_text || '')}</td><td>${h(r.rank_text || '')}</td><td class="small muted">${r.avg_score != null ? `평균 ${+r.avg_score} · ` : ''}${h(r.memo || '')}</td><td>${pubChip(r)}</td>${d.can_edit ? `<td><button class="linkbtn small" data-exse="${r.id}">고치기</button></td>` : ''}</tr>`).join('')}</tbody></table></div>` : '<div class="empty small mt-s">아직 넣은 시험 점수가 없어요</div>'}</div>`;
+    if ($('#exStAdd', box)) $('#exStAdd', box).onclick = () => examEntryModal({ fixed: { id: s.id, name: s.name, school: s.school, grade: s.grade }, onDone: reload });
+    $$('[data-exse]', box).forEach((b) => (b.onclick = () => examEditModal({ ...d.rows.find((x) => x.id === Number(b.dataset.exse)), student_name: s.name }, reload)));
+  }
+  // 📊 영단어 점수판: 기간별 맞은 개수 합계와 반 등수·전체 등수
+  async function pageWordRank(el, _p, query) {
+    const t = todayStr();
+    const wd = new Date(t + 'T00:00:00Z').getUTCDay();
+    const monday = new Date(Date.parse(t + 'T00:00:00Z') - ((wd + 6) % 7) * 864e5).toISOString().slice(0, 10);
+    const from = query.from || t.slice(0, 7) + '-01', to = query.to || t;
+    const pickQ = query.courses || '';
+    const d = await api('GET', `/api/word/rank?from=${from}&to=${to}&courses=${pickQ}`);
+    const sort = query.sort === 'all' ? 'all' : 'class';
+    const rows = [...d.rows].sort((a, b) => (sort === 'all' ? a.all_rank - b.all_rank : a.course_name.localeCompare(b.course_name, 'ko', { numeric: true }) || a.class_rank - b.class_rank));
+    const medal = (n) => (n === 1 ? '🥇' : n === 2 ? '🥈' : n === 3 ? '🥉' : '');
+    const lm = (y, m) => { const a = new Date(Date.UTC(y, m, 1)).toISOString().slice(0, 10); const b = new Date(Date.UTC(y, m + 1, 0)).toISOString().slice(0, 10); return [a, b]; };
+    const [y, m] = [Number(t.slice(0, 4)), Number(t.slice(5, 7)) - 1];
+    const quick = [['이번 주', monday, t], ['이번 달', t.slice(0, 7) + '-01', t], ['지난달', ...lm(y, m - 1)], ['최근 3개월', lm(y, m - 2)[0], t]];
+    el.innerHTML = `
+      <div class="page-head"><div><h1>📊 영단어 점수판</h1><p>기간 안에 본 단어시험의 <b>맞은 개수 합계</b>로 등수를 매겨요. 같으면 정답률이 높은 학생이 앞이에요. 재시험은 빼고 <b>첫 시험</b>만 세요.</p></div>
+        <div class="row"><a class="btn" href="#/word">← 단어시험 채점</a><button class="btn" id="wrPrint">🖨️ 인쇄</button></div></div>
+      <div class="card">
+        <div class="row"><input type="date" id="wrFrom" value="${from}" style="width:auto"> ~ <input type="date" id="wrTo" value="${to}" style="width:auto"><button class="btn primary sm" id="wrGo">보기</button>
+          <span class="seg sm">${quick.map(([n, a, b]) => `<button type="button" data-wq="${a}|${b}" class="${a === from && b === to ? 'on' : ''}">${n}</button>`).join('')}</span></div>
+        <div class="course-pick mt-s">${d.courses.map((c) => `<label class="inline-check"><input type="checkbox" data-wrc="${c.id}" ${d.picked.includes(c.id) ? 'checked' : ''}> ${h(c.name)}</label>`).join('')}</div>
+        <div class="row mt-s"><span class="small muted">보기</span><span class="seg sm"><button type="button" data-wsort="class" class="${sort === 'class' ? 'on' : ''}">반별 등수</button><button type="button" data-wsort="all" class="${sort === 'all' ? 'on' : ''}">전체 등수 순</button></span></div>
+      </div>
+      <div class="card"><div class="table-wrap"><table class="list" id="wrTable"><thead><tr><th>반</th><th style="text-align:center">반 등수</th><th style="text-align:center">전체 등수</th><th>학생</th><th style="text-align:right">시험</th><th style="text-align:right">맞은 개수 합계</th><th style="text-align:right">정답률</th><th style="text-align:right">통과</th></tr></thead><tbody>
+        ${rows.map((r, i) => `${sort === 'class' && (i === 0 || rows[i - 1].course_id !== r.course_id) ? `<tr class="lib-grp"><td colspan="8">${h(r.course_name)} <span class="small muted">${rows.filter((x) => x.course_id === r.course_id).length}명</span></td></tr>` : ''}<tr>
+          <td class="small">${h(r.course_name)}</td><td style="text-align:center"><b>${medal(r.class_rank)} ${r.class_rank}</b>등</td><td style="text-align:center">${r.all_rank}등</td>
+          <td><b>${h(r.name)}</b> <span class="small muted">${h(r.grade || '')}</span></td><td style="text-align:right">${r.n}회</td>
+          <td style="text-align:right"><b>${r.score}</b> <span class="small muted">/ ${r.total}</span></td><td style="text-align:right">${r.rate}%</td><td style="text-align:right">${r.passed}/${r.n}</td></tr>`).join('') || '<tr><td colspan="8" class="muted">이 기간에 본 단어시험이 없어요</td></tr>'}
+      </tbody></table></div></div>`;
+    const go = (a, b, extra = {}) => {
+      const cs = $$('[data-wrc]').filter((x) => x.checked).map((x) => x.dataset.wrc);
+      const all = cs.length === d.courses.length;
+      const p = new URLSearchParams({ from: a, to: b, sort: extra.sort || sort });
+      if (!all && cs.length) p.set('courses', cs.join(','));
+      location.hash = '#/wordrank?' + p.toString();
+    };
+    $('#wrGo').onclick = () => go($('#wrFrom').value, $('#wrTo').value);
+    $$('[data-wq]').forEach((b) => (b.onclick = () => go(...b.dataset.wq.split('|'))));
+    $$('[data-wrc]').forEach((x) => (x.onchange = () => go(from, to)));
+    $$('[data-wsort]').forEach((b) => (b.onclick = () => go(from, to, { sort: b.dataset.wsort })));
+    $('#wrPrint').onclick = () => window.print();
+  }
   async function pageWord(el, _p, query) {
     const date = query.date || todayStr();
     const [todayRaw, allRaw] = await Promise.all([api('GET', `/api/attendance/today?date=${date}`), api('GET', '/api/courses')]);
@@ -1463,7 +1633,7 @@
     }
     el.innerHTML = `
       <div class="page-head"><div><h1>📝 단어시험 채점</h1><p>채점한 시험지를 찍고 맞은 개수만 누르면 돼요. 결과와 시험지가 학생·담당 선생님께 가고, 수업 일지에 기록돼요.</p></div>
-        <input type="date" id="wdate" value="${h(date)}" style="width:auto"></div>
+        <div class="row"><a class="btn" href="#/wordrank">📊 점수판·등수</a><input type="date" id="wdate" value="${h(date)}" style="width:auto"></div></div>
       <div class="card">
         <div class="small muted" style="margin-bottom:8px">영어 반 ${all.courses.length}개${todayData.courses.length ? ` · 오늘 수업 ${todayData.courses.length}개는 앞에 있어요` : ''}</div>
         <div class="course-pick">${[...todayData.courses.map((c) => ({ ...c, today: true })), ...others].map((c) => `<button data-wc="${c.id}" class="${c.id === courseId ? 'on' : ''}"><b>${h(c.name)}</b><span class="small muted">${c.today ? `오늘 ${h(c.start_time || '')} · ` : ''}${h(c.teacher_name || '')}</span>${c.today ? '<span class="chip green" style="margin-top:4px">오늘</span>' : ''}</button>`).join('')}</div>
@@ -3950,6 +4120,7 @@
     const d = await api('GET', `/api/students/${id}`);
     const s = d.student, v = d.view, own = isOwner(), edit = canEditStudents();
     libStudentCard(el, id); // 📖 읽은 책 카드 (화면이 그려지면 채워요)
+    examStudentCard(el, s); // 🏆 시험 점수 카드
     const LIM = !!d.limited; // 감독: 인적사항·연락처·출결·영단어·재시험만
     const tz = todayStr();
     const since30 = (() => { const t = new Date(); t.setDate(t.getDate() - 30); return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`; })();
@@ -4116,6 +4287,7 @@
       <div class="glance mt">${tiles.join('')}</div>
 
       ${limHtml}
+      <div id="examCard"></div>
       <div id="libCard"></div>
       <div class="card mt" id="recCard" ${LIM ? 'hidden' : ''}>
         <div class="row"><h2 style="margin:0">학습 기록</h2><span class="space"></span>
@@ -5932,6 +6104,8 @@
     books: { render: pageBooks },
     logs: { render: pageLogs },
     word: { render: pageWord },
+    wordrank: { render: pageWordRank },
+    exams: { render: pageExams },
     progress: { render: pageProgress },
     library: { render: pageLibrary },
     me: { render: pageMe },

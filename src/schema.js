@@ -243,6 +243,28 @@ export const SCHEMA = [
     PRIMARY KEY (course_id, date)
   )`,
   // 영단어 시험 (본시험 attempt=1, 재시험 2, 3 …)
+  // 🏆 시험 점수 게시판: 학교 중간·기말, 모의고사, 학원 시험 등 모든 점수
+  `CREATE TABLE IF NOT EXISTS exam_scores (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    student_id INTEGER NOT NULL,
+    exam_date TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    title TEXT,
+    subject TEXT,
+    score REAL,
+    max_score REAL NOT NULL DEFAULT 100,
+    grade_text TEXT,
+    rank_text TEXT,
+    avg_score REAL,
+    memo TEXT,
+    school TEXT,
+    grade TEXT,
+    created_by INTEGER,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at TEXT
+  )`,
+  'CREATE INDEX IF NOT EXISTS idx_exam_scores_student ON exam_scores (student_id, exam_date)',
+  'CREATE INDEX IF NOT EXISTS idx_exam_scores_date ON exam_scores (exam_date)',
   `CREATE TABLE IF NOT EXISTS word_tests (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     student_id INTEGER NOT NULL,
@@ -861,6 +883,7 @@ export const MIGRATIONS = [
   'ALTER TABLE class_logs ADD COLUMN extras TEXT',
   'ALTER TABLE enrollments ADD COLUMN fee INTEGER',
   'ALTER TABLE enrollments ADD COLUMN joined_at TEXT', // 반에 들어온 날 (그 전 과제는 안 보여요)
+  'ALTER TABLE exam_scores ADD COLUMN published INTEGER NOT NULL DEFAULT 0', // 학생 새솔 노트에 공개
   'ALTER TABLE consultations ADD COLUMN subject TEXT',
   // 전화 상담 녹취 원문 + 다음 확인 날짜
   'ALTER TABLE consultations ADD COLUMN transcript TEXT',
