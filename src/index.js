@@ -4388,6 +4388,7 @@ route('PUT', '/api/analyses/:id/answers', async ({ db, body, params }) => {
   const id = Number(params.id);
   if (!(await q.first(db, 'SELECT id FROM analyses WHERE id = ?', id))) fail(404, '분석을 찾을 수 없어요');
   const list = (Array.isArray(body.answers) ? body.answers : []).filter((x) => Number(x.student_id)).slice(0, 500);
+  if (!list.length) return { ok: true, count: 0 }; // 학생이 없으면 저장할 게 없어요 (빈 묶음은 D1 오류가 나요)
   await db.batch(list.map((x) => (x.remove
     ? db.prepare('DELETE FROM analysis_answers WHERE analysis_id = ? AND student_id = ?').bind(id, Number(x.student_id))
     : db.prepare(`INSERT INTO analysis_answers (analysis_id, student_id, wrong, absent, updated_at) VALUES (?, ?, ?, ?, datetime('now')) ON CONFLICT (analysis_id, student_id) DO UPDATE SET wrong = excluded.wrong, absent = excluded.absent, updated_at = excluded.updated_at`).bind(id, Number(x.student_id), parseWrong(x.wrong).join(','), x.absent ? 1 : 0))));

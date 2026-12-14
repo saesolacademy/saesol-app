@@ -1594,6 +1594,7 @@
     };
     $('#anSaveAns').onclick = async () => {
       const answers = $$('#anAns tr[data-sid]').map((tr) => ({ student_id: Number(tr.dataset.sid), wrong: $('[data-w]', tr).value, absent: $('[data-ab]', tr).checked, remove: tr.dataset.rm === '1' }));
+      if (!answers.length) return toast('먼저 오른쪽 위 "반에서 학생 불러오기"로 학생을 넣어 주세요');
       await api('PUT', `/api/analyses/${a.id}/answers`, { answers }); toast('학생 결과를 저장했어요'); reload();
     };
   }
