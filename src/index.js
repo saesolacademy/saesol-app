@@ -2650,7 +2650,7 @@ route('GET', '/api/student/home', async ({ env, db, user }) => {
     const f = await analysisFull(db, { role: 'owner' }, r.id);
     const me = f.answers.find((x) => x.student_id === sid);
     const w = new Set(parseWrong(me && me.wrong));
-    analyses.push({ id: f.analysis.id, kind: f.analysis.kind, title: f.analysis.title, subject: f.analysis.subject, exam_date: f.analysis.exam_date, scope: f.analysis.scope, summary: f.analysis.summary, total_points: f.total_points, avg: f.avg, my_score: me ? me.score : null, absent: me ? !!me.absent : false,
+    analyses.push({ id: f.analysis.id, kind: f.analysis.kind, title: f.analysis.title, subject: f.analysis.subject, exam_date: f.analysis.exam_date, scope: f.analysis.scope, summary: f.analysis.summary, total_points: f.total_points, avg: f.avg, my_score: me ? me.score : null, absent: me ? !!me.absent : false, comment: me ? me.comment || null : null, took: f.took,
       items: f.items.map((it) => ({ no: it.no, points: it.points, unit: it.unit, qtype: it.qtype, difficulty: it.difficulty, nat_rate: it.nat_rate, acad_rate: it.acad_rate, mine: me && !me.absent ? (w.has(it.no) ? 'x' : 'o') : null })) });
   }
   // 🏆 공개한 시험 점수 (메모는 선생님용이라 빼요)
@@ -4323,7 +4323,7 @@ async function analysisFull(db, user, id) {
   const a = await q.first(db, 'SELECT * FROM analyses WHERE id = ?', id);
   if (!a) fail(404, '분석을 찾을 수 없어요');
   const items = await q.all(db, 'SELECT * FROM analysis_items WHERE analysis_id = ? ORDER BY no', id);
-  let answers = await q.all(db, `SELECT x.student_id, x.wrong, x.absent, s.name, s.school, s.grade FROM analysis_answers x JOIN students s ON s.id = x.student_id WHERE x.analysis_id = ? ORDER BY s.name`, id);
+  let answers = await q.all(db, `SELECT x.student_id, x.wrong, x.absent, x.comment, s.name, s.school, s.grade FROM analysis_answers x JOIN students s ON s.id = x.student_id WHERE x.analysis_id = ? ORDER BY s.name`, id);
   // 학원 정답률은 시험 본 학생 전체로 계산 (강사에게는 자기 반 학생 이름만 보여요)
   const took = answers.filter((x) => !x.absent);
   const wrongCnt = {};
@@ -4393,6 +4393,34 @@ route('PUT', '/api/analyses/:id/answers', async ({ db, body, params }) => {
     ? db.prepare('DELETE FROM analysis_answers WHERE analysis_id = ? AND student_id = ?').bind(id, Number(x.student_id))
     : db.prepare(`INSERT INTO analysis_answers (analysis_id, student_id, wrong, absent, updated_at) VALUES (?, ?, ?, ?, datetime('now')) ON CONFLICT (analysis_id, student_id) DO UPDATE SET wrong = excluded.wrong, absent = excluded.absent, updated_at = excluded.updated_at`).bind(id, Number(x.student_id), parseWrong(x.wrong).join(','), x.absent ? 1 : 0))));
   return { ok: true, count: list.length };
+}, OM);
+// 📥 학생 결과를 엑셀로 한꺼번에: 이름으로 학생을 찾아 틀린 번호를 넣고, 적힌 점수와 계산한 점수를 맞춰 봐요
+const nameKey = (v) => String(v ?? '').replace(/\s/g, '');
+const isYes = (v) => /^(o|y|yes|true|1|결시|결석|미응시|○|✓|v)$/i.test(String(v ?? '').trim());
+route('POST', '/api/analyses/:id/answers-import', async ({ db, user, body, params }) => {
+  const id = Number(params.id);
+  if (!(await q.first(db, 'SELECT id FROM analyses WHERE id = ?', id))) fail(404, '분석을 찾을 수 없어요');
+  const rows = (Array.isArray(body.rows) ? body.rows : []).map((r) => ({ name: nameKey(r.name), wrong: parseWrong(r.wrong).join(','), absent: isYes(r.absent), score: r.score === '' || r.score == null || !Number.isFinite(Number(r.score)) ? null : Number(r.score) })).filter((r) => r.name).slice(0, 300);
+  if (!rows.length) fail(400, '파일에서 학생 이름을 찾지 못했어요. 첫 줄에 "이름", "틀린 번호" 칸이 있어야 해요');
+  const saved = [], missing = [], ambiguous = [], stmts = [];
+  for (const r of rows) {
+    let cands = await q.all(db, `SELECT id, name, school, grade, status FROM students WHERE REPLACE(name, ' ', '') = ? ORDER BY CASE status WHEN '재원' THEN 0 WHEN '휴원' THEN 1 ELSE 2 END, id`, r.name);
+    if (cands.length > 1 && cands.filter((c) => c.status === '재원').length === 1) cands = cands.filter((c) => c.status === '재원');
+    if (!cands.length) { missing.push(r.name); continue; }
+    if (cands.length > 1) { ambiguous.push({ ...r, candidates: cands.map((c) => ({ id: c.id, label: [c.name, c.school, c.grade, c.status !== '재원' ? c.status : ''].filter(Boolean).join(' ') })) }); continue; }
+    saved.push({ ...r, student_id: cands[0].id });
+    stmts.push(db.prepare(`INSERT INTO analysis_answers (analysis_id, student_id, wrong, absent, updated_at) VALUES (?, ?, ?, ?, datetime('now')) ON CONFLICT (analysis_id, student_id) DO UPDATE SET wrong = excluded.wrong, absent = excluded.absent, updated_at = excluded.updated_at`).bind(id, cands[0].id, r.wrong, r.absent ? 1 : 0));
+  }
+  if (stmts.length) await db.batch(stmts);
+  const f = await analysisFull(db, user, id);
+  const calc = new Map(f.answers.map((x) => [x.student_id, x.score]));
+  return { saved: saved.map((r) => ({ name: r.name, given: r.score, score: calc.get(r.student_id) ?? null, absent: r.absent })), missing, ambiguous };
+}, OM);
+// 💬 개인별 분석: 학생에게 남기는 선생님 한마디 (공개하면 학생 새솔 노트에도 보여요)
+route('PUT', '/api/analyses/:id/answers/:sid/comment', async ({ db, body, params }) => {
+  const r = await q.run(db, 'UPDATE analysis_answers SET comment = ? WHERE analysis_id = ? AND student_id = ?', clean(body.comment) ? String(clean(body.comment)).slice(0, 3000) : null, Number(params.id), Number(params.sid));
+  if (!r.meta || !r.meta.changes) fail(404, '먼저 학생 결과를 저장해 주세요');
+  return { ok: true };
 }, OM);
 // 🤖 앱에서 바로 AI 분석 (원장님이 Cloudflare에 ANTHROPIC_API_KEY 를 넣었을 때만)
 route('POST', '/api/analyses/:id/ai', async ({ db, env, body, params }) => {

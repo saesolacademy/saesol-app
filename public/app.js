@@ -1505,6 +1505,120 @@
       },
     });
   }
+  // ───── 📊 개인별 시험지 분석 (채팅에서 만든 엑셀 분석처럼) ─────
+  const anWrongSet = (x) => new Set(String((x && x.wrong) || '').split(/[^0-9]+/).map(Number).filter((n) => n > 0));
+  const anRound = (v) => Math.round(v * 10) / 10;
+  function analysisPersonal(d, sid) {
+    const items = d.items, x = d.answers.find((y) => y.student_id === sid);
+    if (!x) return null;
+    const w = anWrongSet(x), took = d.answers.filter((y) => !y.absent && y.score != null);
+    const total = anRound(items.reduce((t, i) => t + (i.points || 0), 0));
+    const right = items.filter((i) => !w.has(i.no)), wrong = items.filter((i) => w.has(i.no));
+    const rank = took.length ? 1 + took.filter((y) => y.score > x.score).length : null;
+    const groups = (keyf) => [...new Set(items.map(keyf))].map((k) => { const l = items.filter((i) => keyf(i) === k); return { k, n: l.length, pts: anRound(l.reduce((t, i) => t + (i.points || 0), 0)), ok: l.filter((i) => !w.has(i.no)).length, lost: anRound(l.filter((i) => w.has(i.no)).reduce((t, i) => t + (i.points || 0), 0)) }; });
+    const units = groups((i) => i.unit || '(단원 없음)');
+    const diffs = d.diffs.map((k) => groups((i) => i.difficulty || '').find((g) => g.k === k)).filter(Boolean);
+    const easy = (i) => (i.nat_rate != null ? i.nat_rate >= 60 : i.acad_rate != null ? i.acad_rate >= 70 : ['하', '중하'].includes(i.difficulty));
+    const hard = (i) => (i.nat_rate != null ? i.nat_rate < 40 : ['상', '중상'].includes(i.difficulty));
+    const missedEasy = wrong.filter(easy), gotHard = right.filter(hard);
+    const runs = []; let st = null;
+    const nos = items.map((i) => i.no).sort((p, q2) => p - q2);
+    nos.forEach((n, k) => { if (w.has(n)) { if (st == null) st = k; } else if (st != null) { if (k - st >= 4) runs.push([nos[st], nos[k - 1], k - st]); st = null; } });
+    if (st != null && nos.length - st >= 4) runs.push([nos[st], nos[nos.length - 1], nos.length - st]);
+    const ptsKinds = [...new Set(items.map((i) => i.points).filter((v) => v != null))].sort((p, q2) => p - q2);
+    const byPts = ptsKinds.map((p) => ({ p, n: items.filter((i) => i.points === p).length, ok: right.filter((i) => i.points === p).length }));
+    const notes = [];
+    const worst = [...units].filter((u) => u.lost > 0).sort((p, q2) => q2.lost - p.lost)[0];
+    const best = units.filter((u) => u.n >= 2 && u.ok === u.n);
+    if (best.length) notes.push(`👍 ${best.map((u) => h(u.k)).join(', ')} 영역은 모두 맞혔어요.`);
+    if (worst) notes.push(`📌 가장 많이 잃은 영역: <b>${h(worst.k)}</b> (${worst.n}문항 중 ${worst.n - worst.ok}개 오답, -${worst.lost}점)`);
+    if (missedEasy.length) notes.push(`⚠️ 정답률이 높은(쉬운) 문항 ${missedEasy.length}개를 놓쳤어요: ${missedEasy.map((i) => i.no + '번').join(', ')} — 실수·시간 관리부터 잡으면 바로 오를 점수예요 (${anRound(missedEasy.reduce((t, i) => t + (i.points || 0), 0))}점).`);
+    if (gotHard.length) notes.push(`🌟 어려운 문항 ${gotHard.map((i) => i.no + '번').join(', ')}을 맞혔어요.`);
+    runs.forEach(([p, q2, n]) => notes.push(`⏱️ ${p}~${q2}번 ${n}문항을 연속으로 틀렸어요 — 시간이 모자랐는지, 이 구간 유형이 약한지 확인해 주세요.`));
+    const common = wrong.filter((i) => i.acad_rate != null && i.acad_rate < 40);
+    if (common.length && took.length > 2) notes.push(`👥 학원 친구들도 많이 틀린 문항: ${common.map((i) => i.no + '번').join(', ')} — 수업에서 함께 다룰 문항이에요.`);
+    return { x, items, w, total, right, wrong, rank, took: took.length, units, diffs, byPts, notes, missedEasy };
+  }
+  function analysisPersonalHtml(d, P) {
+    const a = d.analysis, rate = (v) => (v == null ? '-' : v + '%');
+    const bar = (g) => `<div class="an-bar"><span class="an-bl">${h(g.k || '-')}</span><span class="an-track"><span class="an-fill ${g.ok === g.n ? 'green' : g.ok / g.n < 0.5 ? 'red' : 'gold'}" style="width:${Math.max(3, (g.ok / g.n) * 100)}%"></span></span><span class="an-bv"><b>${g.ok}/${g.n}</b> · -${g.lost}점</span></div>`;
+    return `<div class="row" style="gap:20px;flex-wrap:wrap"><div><span class="small muted">점수</span><br><b style="font-size:26px">${P.x.score ?? '-'}</b><span class="muted"> / ${P.total}</span></div>
+        <div><span class="small muted">맞은 문항</span><br><b style="font-size:20px">${P.right.length}</b><span class="muted"> / ${P.items.length}</span></div>
+        ${d.avg != null ? `<div><span class="small muted">학원 평균</span><br><b style="font-size:20px">${d.avg}</b></div>` : ''}
+        ${P.rank ? `<div><span class="small muted">학원 순위</span><br><b style="font-size:20px">${P.rank}</b><span class="muted"> / ${P.took}명</span></div>` : ''}
+        ${P.byPts.length > 1 ? `<div><span class="small muted">배점별</span><br>${P.byPts.map((b) => `<span class="chip">${b.p}점 ${b.ok}/${b.n}</span>`).join(' ')}</div>` : ''}</div>
+      <h3 class="small mt-s">🩺 진단</h3><ul class="small" style="line-height:1.7;margin:4px 0 0 18px;padding:0">${P.notes.map((n) => `<li>${n}</li>`).join('') || '<li>모두 맞혔어요! 🎉</li>'}</ul>
+      <div class="an-cols mt-s"><div><h3 class="small">단원별 (맞은 수 / 문항)</h3>${P.units.map(bar).join('')}</div><div><h3 class="small">난이도별</h3>${P.diffs.map(bar).join('') || '<div class="small muted">난이도를 넣으면 보여요</div>'}</div></div>
+      <h3 class="small mt-s">❌ 틀린 문항 ${P.wrong.length}개</h3>
+      <div class="table-wrap"><table class="list"><thead><tr><th>번호</th><th>배점</th><th>정답</th><th>단원</th><th>유형</th><th>난이도</th><th style="text-align:right">전국</th><th style="text-align:right">학원</th></tr></thead><tbody>
+        ${P.wrong.map((i) => `<tr${P.missedEasy.includes(i) ? ' style="background:#fff7e6"' : ''}><td><b>${i.no}</b></td><td>${i.points ?? ''}</td><td>${h(i.answer || '')}</td><td>${h(i.unit || '')}</td><td>${h(i.qtype || '')}</td><td>${diffChip(i.difficulty)}</td><td style="text-align:right">${rate(i.nat_rate)}</td><td style="text-align:right">${rate(i.acad_rate)}</td></tr>`).join('') || '<tr><td colspan="8" class="muted">없어요 🎉</td></tr>'}
+      </tbody></table></div><div class="small muted">노란 줄 = 정답률이 높은데 놓친 문항</div>
+      <h3 class="small mt-s">문항별 O·X</h3><div class="an-ox1">${P.items.map((i) => `<span class="${P.w.has(i.no) ? 'x' : 'o'}"><b>${i.no}</b>${P.w.has(i.no) ? '✕' : '○'}</span>`).join('')}</div>`;
+  }
+  function analysisPersonalModal(d, sid, onDone) {
+    const P = analysisPersonal(d, sid); if (!P) return;
+    const a = d.analysis, E = d.can_edit;
+    modal({
+      title: `📊 ${P.x.name} · ${a.title}`, wide: true, submitText: '한마디 저장',
+      body: `<div id="anMeBody">${analysisPersonalHtml(d, P)}</div>
+        <h3 class="small mt-s">💬 선생님 한마디 <span class="muted">${a.published ? '(학생 새솔 노트에도 보여요)' : '(공개하면 학생 새솔 노트에 보여요)'}</span></h3>
+        ${E ? `<textarea name="comment" rows="4" placeholder="예: 듣기는 완벽해요. 빈칸 추론은 앞뒤 문장 근거 찾기 연습을 해 봐요.">${h(P.x.comment || '')}</textarea>` : `<div class="small">${h(P.x.comment || '아직 없어요').replace(/\n/g, '<br>')}</div>`}`,
+      foot: `<button type="button" class="btn" id="anMePrint">🖨️ 인쇄</button><button type="button" class="btn" id="anMeXls">⬇ 엑셀</button>`,
+      onOpen: (f) => {
+        $('#anMePrint', f).onclick = () => {
+          const win = window.open('', '_blank'); if (!win) return toast('팝업을 허용해 주세요');
+          const cmt = E ? $('[name=comment]', f).value : P.x.comment || '';
+          win.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>${h(P.x.name)} 시험 분석</title><link rel="stylesheet" href="/style.css"><style>body{padding:24px;background:#fff}.no-print{display:none}</style></head><body><h2>📊 ${h(P.x.name)} · ${h(a.title)}</h2><div class="small muted">${[a.kind, a.subject, a.exam_date].filter(Boolean).map(h).join(' · ')}</div>${analysisPersonalHtml(d, P)}${cmt ? `<h3 class="small">💬 선생님 한마디</h3><div class="small">${h(cmt).replace(/\n/g, '<br>')}</div>` : ''}<script>setTimeout(()=>print(),400)<\/script></body></html>`);
+          win.document.close();
+        };
+        $('#anMeXls', f).onclick = () => {
+          const strip = (t) => String(t).replace(/<[^>]+>/g, '');
+          downloadXlsx(`${P.x.name}_${a.title}_분석.xlsx`, [
+            { name: '요약', rows: [['항목', '내용'], ['학생', P.x.name], ['시험', a.title], ['점수', `${P.x.score} / ${P.total}`], ['맞은 문항', `${P.right.length} / ${P.items.length}`], ['학원 평균', d.avg ?? ''], ['학원 순위', P.rank ? `${P.rank} / ${P.took}` : ''], ['틀린 번호', [...P.w].sort((p, q2) => p - q2).join(', ')], ...P.notes.map((n, k) => [k ? '' : '진단', strip(n)]), ['선생님 한마디', E ? $('[name=comment]', f).value : P.x.comment || '']] },
+            { name: '단원별', rows: [['단원', '문항 수', '맞은 수', '배점', '잃은 점수'], ...P.units.map((u) => [u.k, u.n, u.ok, u.pts, u.lost])] },
+            { name: '문항', rows: [['번호', '배점', '정답', '단원', '유형', '난이도', '전국 정답률(%)', '학원 정답률(%)', '결과'], ...P.items.map((i) => [i.no, i.points ?? '', i.answer || '', i.unit || '', i.qtype || '', i.difficulty || '', i.nat_rate ?? '', i.acad_rate ?? '', P.w.has(i.no) ? 'X' : 'O'])] },
+          ]);
+        };
+      },
+      onSubmit: E ? async (v) => { await api('PUT', `/api/analyses/${a.id}/answers/${sid}/comment`, { comment: v.comment }); toast('한마디를 저장했어요'); onDone && onDone(); } : null,
+    });
+  }
+  // 학생별 O·X 한눈에 보기 (문항 = 줄, 학생 = 칸)
+  function anOxCard(d) {
+    const st = d.answers.filter((x) => !x.absent && x.score != null);
+    if (!st.length || !d.items.length) return '';
+    const sets = st.map(anWrongSet);
+    return `<div class="card"><div class="row"><h2 style="margin:0">학생별 문항 O·X</h2><span class="small muted">✕ 빨간 칸 = 틀림 · 학생 이름을 누르면 개인 분석</span><span class="space"></span><button class="btn sm no-print" id="anOxXls">⬇ 결과 엑셀</button></div>
+      <div class="table-wrap mt-s"><table class="list an-ox"><thead><tr><th>번호</th><th>배점</th><th>단원</th>${st.map((x) => `<th><button type="button" class="linkbtn" data-anme="${x.student_id}">${h(x.name)}</button></th>`).join('')}<th style="text-align:right">학원 정답률</th></tr></thead><tbody>
+        ${d.items.map((i) => `<tr><td><b>${i.no}</b></td><td>${i.points ?? ''}</td><td class="small">${h(i.unit || '')}</td>${sets.map((w) => (w.has(i.no) ? '<td class="x">✕</td>' : '<td class="o">○</td>')).join('')}<td style="text-align:right">${i.acad_rate == null ? '-' : i.acad_rate + '%'}</td></tr>`).join('')}
+        <tr><td colspan="3"><b>점수</b></td>${st.map((x) => `<td><b>${x.score}</b></td>`).join('')}<td style="text-align:right">평균 ${d.avg ?? '-'}</td></tr>
+      </tbody></table></div></div>`;
+  }
+  function analysisResultXlsx(d) {
+    const a = d.analysis, st = d.answers.filter((x) => !x.absent && x.score != null), sets = st.map(anWrongSet);
+    downloadXlsx(`${a.title}_학생결과.xlsx`, [
+      { name: '문항', rows: [[...AN_HEAD, '학원 정답률(%)', ...st.map((x) => x.name)], ...d.items.map((i) => [i.no, i.points ?? '', i.answer || '', i.unit || '', i.qtype || '', i.difficulty || '', i.nat_rate ?? '', i.memo || '', i.acad_rate ?? '', ...sets.map((w) => (w.has(i.no) ? 'x' : 'o'))])] },
+      { name: '학생 결과', rows: [['이름', '점수', '틀린 번호', '결시'], ...d.answers.map((x) => [x.name, x.score ?? '', String(x.wrong || '').replace(/,/g, ', '), x.absent ? '결시' : ''])] },
+    ]);
+  }
+  // 📥 학생 결과 파일을 넣은 뒤: 몇 명 넣었는지, 못 찾은 이름, 동명이인 고르기, 점수 검산
+  function analysisImportResult(a, res, onDone) {
+    const bad = res.saved.filter((r) => r.given != null && !r.absent && r.score != null && Math.abs(r.given - r.score) > 0.001);
+    modal({
+      title: '📥 학생 결과 넣기 결과', wide: true, submitText: res.ambiguous.length ? '고른 학생도 넣기' : '확인',
+      body: `<p>✅ <b>${res.saved.length}명</b> 넣었어요.</p>
+        ${res.saved.length ? `<div class="table-wrap"><table class="list"><thead><tr><th>이름</th><th style="text-align:right">파일 점수</th><th style="text-align:right">계산 점수</th><th>검산</th></tr></thead><tbody>${res.saved.map((r) => `<tr><td>${h(r.name)}</td><td style="text-align:right">${r.given ?? '-'}</td><td style="text-align:right">${r.absent ? '결시' : r.score ?? '-'}</td><td>${r.absent || r.given == null ? '' : Math.abs(r.given - r.score) > 0.001 ? '<span class="chip red">다름 — 틀린 번호 확인</span>' : '<span class="chip green">일치</span>'}</td></tr>`).join('')}</tbody></table></div>` : ''}
+        ${bad.length ? `<p class="small" style="color:#c62828">⚠️ ${bad.map((r) => h(r.name)).join(', ')}: 파일 점수와 계산 점수가 달라요. 틀린 번호나 배점을 확인해 주세요.</p>` : ''}
+        ${res.missing.length ? `<p class="small">❓ 학생 명부에 없는 이름: <b>${res.missing.map(h).join(', ')}</b> — 이름이 다르게 등록돼 있으면 명부 이름으로 고쳐서 다시 넣거나, "반에서 학생 불러오기"로 넣어 주세요.</p>` : ''}
+        ${res.ambiguous.length ? `<p class="small">👥 같은 이름이 여러 명이에요. 누구인지 골라 주세요.</p>${res.ambiguous.map((r, k) => `<label class="field"><span>${h(r.name)} <span class="muted">(틀린 번호 ${h(r.wrong || '없음')})</span></span><select name="amb${k}"><option value="">(넣지 않기)</option>${r.candidates.map((c) => `<option value="${c.id}">${h(c.label)}</option>`).join('')}</select></label>`).join('')}` : ''}`,
+      onSubmit: async (v) => {
+        const answers = res.ambiguous.map((r, k) => ({ student_id: Number(v['amb' + k]), wrong: r.wrong, absent: r.absent })).filter((x) => x.student_id);
+        if (answers.length) await api('PUT', `/api/analyses/${a.id}/answers`, { answers });
+        onDone && onDone();
+      },
+    });
+    onDone && setTimeout(onDone, 0); // 넣은 학생은 바로 표에 보이게
+  }
   async function pageAnalysis(el, parts, query) {
     const id = Number(parts[0]);
     if (!id) return pageAnalysisList(el, query);
@@ -1538,14 +1652,34 @@
       <div class="card"><div class="row"><h2 style="margin:0">총평</h2><span class="space"></span>${E ? '<button class="btn sm primary no-print" id="anSaveSum">총평 저장</button>' : ''}</div>
         ${E ? `<textarea id="anSum" rows="8" class="mt-s" placeholder="출제 범위·난이도, 점수를 가른 문항, 다음 시험 대비 포인트">${h(a.summary || '')}</textarea>` : `<div class="an-sum mt-s">${h(a.summary || '아직 총평이 없어요').replace(/\n/g, '<br>')}</div>`}</div>
       <div class="card"><div class="row"><h2 style="margin:0">학원 학생 결과</h2><span class="small muted">틀린 번호만 적으면 점수와 학원 정답률이 계산돼요</span><span class="space"></span>
-        ${E ? `<select id="anCourse" style="width:auto" class="no-print"><option value="">반에서 학생 불러오기</option></select><button class="btn sm primary no-print" id="anSaveAns">결과 저장</button>` : ''}</div>
+        ${E ? `<label class="btn sm no-print" style="cursor:pointer" title="첫 줄: 이름 · 틀린 번호 (점수·결시는 있어도 돼요)">📥 파일로 넣기<input type="file" id="anAnsFile" accept=".xlsx,.csv" hidden></label><select id="anCourse" style="width:auto" class="no-print"><option value="">반에서 학생 불러오기</option></select><button class="btn sm primary no-print" id="anSaveAns">결과 저장</button>` : ''}</div>
         <div class="table-wrap mt-s"><table class="list"><thead><tr><th>학생</th><th>틀린 번호 <span class="small muted">(예: 3, 7, 15)</span></th><th>결시</th><th style="text-align:right">점수</th>${E ? '<th></th>' : ''}</tr></thead><tbody id="anAns">
-          ${d.answers.map((x) => E ? `<tr data-sid="${x.student_id}"><td><b>${h(x.name)}</b> <span class="small muted">${h([x.school, x.grade].filter(Boolean).join(' '))}</span></td><td><input data-w value="${h((x.wrong || '').replace(/,/g, ', '))}"></td><td><input type="checkbox" data-ab ${x.absent ? 'checked' : ''}></td><td style="text-align:right">${x.score == null ? '-' : `<b>${x.score}</b>`}</td><td><button type="button" class="linkbtn small" data-anrm>빼기</button></td></tr>`
-            : `<tr><td><b>${h(x.name)}</b></td><td>${h((x.wrong || '').replace(/,/g, ', ')) || '없음 🎉'}</td><td>${x.absent ? '결시' : ''}</td><td style="text-align:right">${x.score == null ? '-' : `<b>${x.score}</b>`}</td></tr>`).join('') || `<tr class="an-empty"><td colspan="5" class="muted">아직 학생 결과가 없어요</td></tr>`}
-        </tbody></table></div></div>`;
+          ${d.answers.map((x) => E ? `<tr data-sid="${x.student_id}"><td><b>${h(x.name)}</b> <span class="small muted">${h([x.school, x.grade].filter(Boolean).join(' '))}</span></td><td><input data-w value="${h((x.wrong || '').replace(/,/g, ', '))}"></td><td><input type="checkbox" data-ab ${x.absent ? 'checked' : ''}></td><td style="text-align:right">${x.score == null ? '-' : `<b>${x.score}</b>`}</td><td style="white-space:nowrap">${x.absent || !items.length ? '' : `<button type="button" class="btn sm" data-anme="${x.student_id}">📊 개인 분석</button> `}<button type="button" class="linkbtn small" data-anrm>빼기</button></td></tr>`
+            : `<tr><td><b>${h(x.name)}</b></td><td>${h((x.wrong || '').replace(/,/g, ', ')) || '없음 🎉'}</td><td>${x.absent ? '결시' : ''}</td><td style="text-align:right">${x.score == null ? '-' : `<b>${x.score}</b>`}${x.absent || !items.length ? '' : ` <button type="button" class="btn sm" data-anme="${x.student_id}">📊 개인 분석</button>`}</td></tr>`).join('') || `<tr class="an-empty"><td colspan="5" class="muted">아직 학생 결과가 없어요</td></tr>`}
+        </tbody></table></div></div>
+      ${anOxCard(d)}`;
     const reload = () => router();
     $('#anPrint').onclick = () => window.print();
+    $$('[data-anme]').forEach((b) => (b.onclick = () => analysisPersonalModal(d, Number(b.dataset.anme), reload)));
+    if ($('#anOxXls')) $('#anOxXls').onclick = () => analysisResultXlsx(d);
     if (!E) return;
+    $('#anAnsFile').onchange = async (e) => {
+      const file = e.target.files[0]; e.target.value = ''; if (!file) return;
+      try {
+        if (!items.length) throw new Error('먼저 위에서 문항(배점)을 넣어 주세요. 점수는 배점으로 계산해요');
+        const grid = /\.csv$/i.test(file.name) ? (await file.text()).replace(/^\uFEFF/, '').split(/\r?\n/).map((l) => l.split(/\t|,(?=(?:[^"]*"[^"]*")*[^"]*$)/).map((v) => v.replace(/^"|"$/g, ''))) : await readXlsx(file, /학생|결과/);
+        const hi = grid.findIndex((r) => (r || []).some((v) => /^(이름|학생|학생명|성명)$/.test(String(v || '').replace(/\s/g, ''))));
+        if (hi < 0) throw new Error('첫 줄에 "이름"과 "틀린 번호" 칸이 있어야 해요 (채팅에서 받은 분석 파일의 "학생 결과" 시트)');
+        const head = grid[hi].map((v) => String(v || '').replace(/\s/g, ''));
+        const col = (re) => head.findIndex((v) => re.test(v));
+        const c = { name: col(/^(이름|학생|학생명|성명)$/), wrong: col(/틀린|오답/), score: col(/점수/), absent: col(/결시|결석/) };
+        if (c.wrong < 0) throw new Error('"틀린 번호" 칸을 찾지 못했어요');
+        const rows = grid.slice(hi + 1).filter((r) => r && String(r[c.name] ?? '').trim()).map((r) => ({ name: r[c.name], wrong: r[c.wrong] ?? '', score: c.score >= 0 ? r[c.score] : '', absent: c.absent >= 0 ? r[c.absent] : '' }));
+        if (!rows.length) throw new Error('넣을 학생이 없어요');
+        const res = await api('POST', `/api/analyses/${a.id}/answers-import`, { rows });
+        analysisImportResult(a, res, reload);
+      } catch (err) { toast(err.message); }
+    };
     $('#anMeta').onclick = () => analysisMetaModal(a, d, reload);
     $('#anDel').onclick = async () => { if (!confirm('이 분석과 학생 결과를 모두 지울까요?')) return; await api('DELETE', `/api/analyses/${a.id}`); location.hash = '#/analysis'; };
     $('#anPub').onclick = async () => { const on = !a.published; if (on && !confirm('시험을 본 학생들 새솔 노트에 이 분석과 자기 결과가 보여요. 공개할까요?')) return; await api('POST', `/api/analyses/${a.id}/publish`, { published: on }); toast(on ? '학생에게 공개했어요' : '비공개로 바꿨어요'); reload(); };
@@ -5366,7 +5500,7 @@
   }
 
   // ───────── 엑셀(.xlsx) 읽기 — 따로 프로그램 없이 브라우저에서 바로 ─────────
-  async function readXlsx(file) {
+  async function readXlsx(file, pick) {
     const buf = new Uint8Array(await file.arrayBuffer());
     const dv = new DataView(buf.buffer);
     if (dv.getUint32(0, true) !== 0x04034b50) throw new Error('엑셀(.xlsx) 파일이 아니에요. 엑셀에서 "다른 이름으로 저장 → Excel 통합 문서(.xlsx)"로 저장해서 올리거나, 내용을 복사해 붙여 넣어 주세요.');
@@ -5397,7 +5531,18 @@
     const shared = [];
     const ss = await read('xl/sharedStrings.xml');
     if (ss) for (const si of xml(ss).getElementsByTagName('si')) shared.push([...si.getElementsByTagName('t')].map((t) => t.textContent).join(''));
-    const sheetName = files['xl/worksheets/sheet1.xml'] ? 'xl/worksheets/sheet1.xml' : Object.keys(files).filter((n) => /^xl\/worksheets\/sheet\d+\.xml$/.test(n)).sort()[0];
+    let sheetName = files['xl/worksheets/sheet1.xml'] ? 'xl/worksheets/sheet1.xml' : Object.keys(files).filter((n) => /^xl\/worksheets\/sheet\d+\.xml$/.test(n)).sort()[0];
+    // pick(정규식): 이름이 맞는 시트를 골라 읽어요 (없으면 첫 시트)
+    if (pick) {
+      try {
+        const wb = xml(await read('xl/workbook.xml')), rl = xml((await read('xl/_rels/workbook.xml.rels')) || '<r/>');
+        const relMap = new Map([...rl.getElementsByTagName('Relationship')].map((r) => [r.getAttribute('Id'), r.getAttribute('Target') || '']));
+        const sh = [...wb.getElementsByTagName('sheet')].find((x) => pick.test(String(x.getAttribute('name') || '').replace(/\s/g, '')));
+        const rid = sh && [...sh.attributes].find((a) => a.localName === 'id')?.value;
+        const tg = rid && relMap.get(rid);
+        if (tg) { const path = tg.startsWith('/') ? tg.slice(1) : 'xl/' + tg.replace(/^\.\//, ''); if (files[path]) sheetName = path; }
+      } catch (e) { /* 못 찾으면 첫 시트 */ }
+    }
     const doc = xml(await read(sheetName));
     const rows = [];
     for (const row of doc.getElementsByTagName('row')) {

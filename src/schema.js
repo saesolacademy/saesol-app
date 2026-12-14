@@ -931,6 +931,8 @@ export const MIGRATIONS = [
   `INSERT OR IGNORE INTO settings (key, value) VALUES ('leddi_time_fix1', '1')`,
   // 교재 숨기기 (목록·고르기 칸에서 안 보이게, 기록은 그대로)
   'ALTER TABLE books ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0',
+  // 📑 시험지 분석: 학생 한 명 한 명에게 남기는 선생님 한마디 (개인별 분석)
+  'ALTER TABLE analysis_answers ADD COLUMN comment TEXT',
 ];
 
 let initialized = false;
