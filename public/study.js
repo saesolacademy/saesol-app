@@ -198,10 +198,9 @@
     box.innerHTML = `<div class="card"><h2>📚 도서 대여 <span class="small muted">읽은 책 ${read.length}권</span></h2>
       ${msg ? `<div class="lib-res ${msg.cls}">${msg.html}</div>` : ''}
       ${now.map((l) => { const late = l.due_date < d.today; return `<div class="s-item ${late ? 'bad' : l.due_date === d.today ? 'warn' : ''}"><div class="s-main">${lv(l)}<b>${h(l.title)}</b><div class="small muted">${pd(kd(l.out_at))} 빌림</div></div><div class="s-when">${late ? '반납 날짜 지났어요!' : l.due_date === d.today ? '오늘 반납' : pd(l.due_date) + '까지'}</div></div>`; }).join('') || '<div class="s-empty">지금 빌린 책이 없어요</div>'}
-      <button class="btn primary big mt-s" id="libScan" style="width:100%">📷 책 바코드 찍어서 빌리기 · 반납하기</button>
-      <div class="small muted mt-s">한 번에 ${d.settings.max}권까지 · ${d.settings.days}일 동안 빌릴 수 있어요. 빌린 책을 다시 찍으면 반납돼요.</div>
+      <div class="small muted mt-s">📚 책은 학원에서 <b>선생님께</b> 빌리고 반납해요 · 한 번에 ${d.settings.max}권까지 · ${d.settings.days}일 동안 빌릴 수 있어요</div>
       ${read.length ? `<details class="mt-s"><summary class="small"><b>📖 지금까지 읽은 책 ${read.length}권 보기</b></summary>${read.map((l) => `<div class="s-item"><div class="s-main">${lv(l)}${h(l.title)}</div><div class="s-when small">${pd(kd(l.in_at))}</div></div>`).join('')}</details>` : ''}</div>`;
-    $('#libScan').onclick = () => {
+    if ($('#libScan')) $('#libScan').onclick = () => {
       if (!window.SaesolBarcode) return toast('잠시 뒤에 다시 눌러 주세요');
       window.SaesolBarcode.camera({
         title: '📷 책 바코드 찍기', hint: '책 뒤에 붙은 새솔 바코드를 네모 안에 맞춰 주세요',

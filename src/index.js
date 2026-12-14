@@ -6044,6 +6044,7 @@ route('GET', '/api/student/library', async ({ db, user }) => {
   return { today: today(), settings: s, loans, member: await libIsMember(db, user.student_id) };
 }, STUDENT);
 route('POST', '/api/student/library/scan', async ({ db, user, body }) => {
+  fail(403, '책은 학원에서 선생님께 빌리고 반납해요'); // 새솔 노트에서 스스로 빌리기·반납하기는 막아요 (원장님 요청)
   const sid = user.student_id;
   const code = libNorm(body.code);
   if (/^9\d{5}$/.test(code)) fail(400, '학생 카드 말고 책에 붙은 바코드를 찍어 주세요');
