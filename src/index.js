@@ -1732,7 +1732,9 @@ async function runOnlineAuto(env, force = false) {
     if (done[c.id] === d) continue;
     done[c.id] = d; // 한 번만: 선생님이 지운 자동 과제는 다시 만들지 않아요
     if (cfg.skip_manual && (await q.first(db, 'SELECT 1 AS y FROM online_tasks WHERE course_id = ? AND assigned_date = ?', c.id, d))) continue;
-    for (const title of cfg.titles) {
+    const md = `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))} (${'일월화수목금토'[new Date(d + 'T00:00:00Z').getUTCDay()]}) `;
+    for (const t0 of cfg.titles) {
+      const title = /^\d{1,2}\/\d{1,2}\s*\(/.test(t0) ? t0 : md + t0; // 예: 12/21 (월) LEDDI 오늘의 학습
       const due = d; // 자동 과제 마감은 그날
       const r = await q.run(db, 'INSERT INTO online_tasks (course_id, title, assigned_date, due_date, memo, created_by) VALUES (?, ?, ?, ?, ?, NULL)', c.id, title, d, due, '⏰ 매일 자동 과제');
       await onlineNotify(env, db, { id: r.meta.last_row_id, course_id: c.id, title, assigned_date: d, due_date: due });

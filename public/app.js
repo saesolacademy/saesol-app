@@ -3582,7 +3582,7 @@
       title: '⏰ LEDDI 매일 자동 과제', wide: true, submitText: '저장',
       body: `<label class="inline-check"><input type="checkbox" name="on" ${d.on ? 'checked' : ''}> <b>매일 자동으로 과제 올리기</b></label>
         <div class="small muted">올라가는 반: ${d.courses.length ? d.courses.map((c) => `<b>${h(c.name)}</b>`).join(', ') : '(반 이름에 LEDDI·레디가 들어간 반이 아직 없어요)'}</div>
-        <label class="field mt"><span>매일 올릴 과제 <span class="small muted">(한 줄에 하나)</span></span><textarea name="titles" rows="3">${h(d.titles.join('\n'))}</textarea></label>
+        <label class="field mt"><span>매일 올릴 과제 <span class="small muted">(한 줄에 하나 · 앞에 날짜·요일이 저절로 붙어요 예: 12/21 (월) LEDDI 오늘의 학습)</span></span><textarea name="titles" rows="3">${h(d.titles.join('\n'))}</textarea></label>
         <div class="grid2"><label class="field"><span>올라가는 시간</span><input type="time" name="time" value="${h(d.time)}"></label>
           <div class="field"><span>요일</span><div class="row" style="gap:4px">${[1, 2, 3, 4, 5, 6, 0].map((i) => `<label class="inline-check"><input type="checkbox" data-wd="${i}" ${d.days.includes(i) ? 'checked' : ''}> ${WD[i]}</label>`).join('')}</div></div></div>
         <div class="small muted">마감은 <b>그날</b>이에요</div>
