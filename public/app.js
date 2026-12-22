@@ -249,7 +249,7 @@
   const NAV = [
     { group: null, items: [['', '🏠', '대시보드']] },
     { group: '원장 전용', owner: true, items: [['teachers', '👥', '선생님 계정'], ['work', '🏫', '학원 접속 기록'], ['courses', '🗂️', '반 관리'], ['timetable', '📅', '선생님 시간표'], ['periods', '🗓️', '피드백 기간'], ['bills', '🧾', '청구서 보내기'], ['receipts', '📒', '영수증 원부'], ['payimport', '💳', '결제·입금 대조'], ['finance', '💰', '매출·수익 🔒'], ['reports', '📊', '학습 보고서'], ['settings', '⚙️', '설정']] },
-    { group: '학생 관리', items: [['attendance', '✅', '출결·수업 일지'], ['makeup', '🔁', '보강 수업'], ['online', '💻', 'LEDDI 과제', 'owner'], ['word', '📝', '단어시험 채점'], ['exams', '🏆', '시험 점수'], ['analysis', '📑', '시험지 분석'], ['library', '📖', '도서 대여'], ['hwphotos', '📸', '숙제 사진'], ['logs', '📒', '일지 모아 보기'], ['progress', '📈', '진도표'], ['feedback', '📝', '피드백 작성'], ['risks', '🚨', '이탈 신호 관리'], ['messages', '📨', '피드백·문자 발송 기록'], ['consultations', '💬', '상담 정리']] },
+    { group: '학생 관리', items: [['attendance', '✅', '출결·수업 일지'], ['makeup', '🔁', '보강 수업'], ['online', '💻', 'LEDDI·과제반', 'owner'], ['word', '📝', '단어시험 채점'], ['exams', '🏆', '시험 점수'], ['analysis', '📑', '시험지 분석'], ['library', '📖', '도서 대여'], ['hwphotos', '📸', '숙제 사진'], ['logs', '📒', '일지 모아 보기'], ['progress', '📈', '진도표'], ['feedback', '📝', '피드백 작성'], ['risks', '🚨', '이탈 신호 관리'], ['messages', '📨', '피드백·문자 발송 기록'], ['consultations', '💬', '상담 정리']] },
     { group: '기본 정보', items: [['students', '🎒', '학생 명부'], ['schools', '🏫', '영주 학교 정보'], ['books', '📚', '교재 관리'], ['courses', '🗂️', '반 학생 넣기', 'manager']] },
   ];
 
@@ -694,7 +694,7 @@
     $('#date').onchange = (e) => go(null, e.target.value);
     $$('[data-course]', el).forEach((b) => (b.onclick = () => go(b.dataset.course)));
     if ($('#other')) $('#other').onchange = (e) => e.target.value && go(e.target.value);
-    const isOnline = /le+d+i|레디|레띠|리디/i.test((all.courses.find((c) => c.id === courseId) || {}).name || '');
+    const isOnline = !!(all.courses.find((c) => c.id === courseId) || {}).online || /le+d+i|레디|레띠|리디|연산반|과제반/i.test((all.courses.find((c) => c.id === courseId) || {}).name || "");
     if (courseId && isOnline) { await renderOnlineDay($('#sheet'), courseId, date); return; } // LEDDI 반: 출결 없이 과제만 체크
     if (courseId) {
       if (!isManager()) renderChanges($('#chgbox'), courseId, date, todayData.courses.find((c) => c.id === courseId), all.courses.find((c) => c.id === courseId));
@@ -3596,34 +3596,119 @@
       },
     });
   }
+  // 📅 숙제 미리 내기: 1주·2주·4주(한 달)치를 한 번에. 날마다 그날 오후 2시에 새솔 노트에 올라가요
   function onlineWeekModal(course, todayS, onDone) {
     const mon = (d0) => { const x = new Date(d0 + 'T00:00:00Z'); x.setUTCDate(x.getUTCDate() - ((x.getUTCDay() + 6) % 7)); return x.toISOString().slice(0, 10); };
     const add = (d0, n) => { const x = new Date(d0 + 'T00:00:00Z'); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
+    const md = (d0) => `${Number(d0.slice(5, 7))}/${Number(d0.slice(8))}`;
     // 토·일에 열면 다음 주를 미리 보여 줘요
     let start = ((new Date(todayS + 'T00:00:00Z').getUTCDay() + 6) % 7) >= 5 ? mon(add(todayS, 7)) : mon(todayS);
+    let weeks = 1, weekend = false;
+    const keep = new Map(); // 날짜 → 적은 숙제 (주를 넘겨도 남아요)
+    const akFiles = new Map(); // 날짜 → 답지 파일
+    const isAiDefault = /연산/.test(course.name || '');
     const WD = ['월', '화', '수', '목', '금', '토', '일'];
-    const rows = () => WD.map((w, i) => { const dt = add(start, i); return `<div class="ow-row ${i >= 5 ? 'we' : ''}"><div class="ow-day"><b>${w}</b><span class="small muted">${Number(dt.slice(5, 7))}/${Number(dt.slice(8))}</span></div><textarea data-owd="${dt}" rows="2" placeholder="${i >= 5 ? '주말 숙제가 없으면 비워 두세요' : '한 줄에 숙제 하나 (예: LEDDI Unit 3 본문 읽기)'}"></textarea></div>`; }).join('');
+    const dates = () => { const out = []; for (let w = 0; w < weeks; w++) for (let i = 0; i < 7; i++) if (weekend || i < 5) out.push({ dt: add(start, w * 7 + i), i, w }); return out; };
+    const rows = () => dates().map(({ dt, i, w }) => `${i === 0 && weeks > 1 ? `<div class="small muted mt-s"><b>${w + 1}주차</b></div>` : ''}<div class="ow-row ${i >= 5 ? 'we' : ''} ${dt < todayS ? 'past' : ''}"><div class="ow-day"><b>${WD[i]}</b><span class="small muted">${md(dt)}</span></div><textarea data-owd="${dt}" rows="${weeks > 1 ? 1 : 2}" placeholder="${i >= 5 ? '주말 숙제가 없으면 비워 두세요' : '한 줄에 숙제 하나 (예: 기적의 계산법 3권 1일차)'}">${h(keep.get(dt) || '')}</textarea>
+      <label class="btn sm ow-ak" title="이 날 숙제 답지 (사진·PDF)">📎${akFiles.get(dt) ? ` ${akFiles.get(dt).length}` : ''}<input type="file" accept="image/*,application/pdf" multiple hidden data-owak="${dt}"></label></div>`).join('');
     modal({
-      title: `📅 ${course.name} 일주일 숙제 내기`, wide: true, submitText: '일주일 숙제 내기',
-      body: `<div class="row"><button type="button" class="btn sm" id="owPrev">◀ 지난주</button><b id="owRange"></b><button type="button" class="btn sm" id="owNext">다음 주 ▶</button><span class="space"></span><button type="button" class="btn sm" id="owCopy">월요일 숙제를 평일에 복사</button></div>
-        <div class="small muted mt-s">미리 내 두어도 <b>그날 오후 2시</b>(⏰ 매일 자동 과제에서 정한 시간)에 새솔 노트에 올라가고 알림이 가요 · 한 줄 = 숙제 한 건 (학생이 건마다 사진으로 내요)</div>
-        <div id="owRows" class="mt-s"></div>
-        <div class="row mt-s"><span class="small muted">마감</span><div class="seg sm" id="owDue"><button type="button" data-v="same" class="on">그날까지</button><button type="button" data-v="next">다음 날까지</button></div></div>`,
+      title: `📅 ${course.name} 숙제 미리 내기`, wide: true, submitText: '숙제 내기',
+      body: `<div class="row"><div class="seg sm" id="owWeeks">${[[1, '1주'], [2, '2주'], [4, '4주 (한 달)']].map(([n, t]) => `<button type="button" data-w="${n}" class="${n === 1 ? 'on' : ''}">${t}</button>`).join('')}</div>
+          <button type="button" class="btn sm" id="owPrev">◀</button><b id="owRange"></b><button type="button" class="btn sm" id="owNext">▶</button>
+          <label class="inline-check small"><input type="checkbox" id="owWe"> 토·일도</label></div>
+        <details class="mt-s ow-fill"><summary class="small"><b>🔢 차례로 채우기</b> <span class="muted">(예: 기적의 계산법 3권 1일차, 2일차, 3일차… 평일마다 자동으로)</span></summary>
+          <div class="row mt-s" style="flex-wrap:wrap;gap:6px"><input type="text" id="owFp" placeholder="앞 글자 (예: 기적의 계산법 3권)" style="max-width:220px">
+            <input type="number" id="owFs" value="1" min="0" style="width:70px" title="시작 번호"><span class="small">부터 하루</span><input type="number" id="owFn" value="1" min="1" style="width:56px" title="하루 분량"><span class="small">개씩</span>
+            <input type="text" id="owFu" value="일차" style="width:70px" title="단위 (일차·쪽·회)"><button type="button" class="btn sm" id="owFill">채우기</button></div>
+          <div class="small muted mt-s">하루 2쪽씩이면: 앞 글자 "기탄 C단계", 시작 1, 하루 2, 단위 "쪽" → 1~2쪽, 3~4쪽… · 빈 칸에만 채워요</div></details>
+        <div class="small muted mt-s">미리 내 두어도 <b>그날 오후 2시</b>에 새솔 노트에 올라가고 알림이 가요 · 한 줄 = 숙제 한 건 · 📎 = 그날 답지 (AI 채점용)</div>
+        <div id="owRows" class="mt-s ow-rows"></div>
+        <div class="row mt-s"><span class="small muted">마감</span><div class="seg sm" id="owDue"><button type="button" data-v="same" class="on">그날까지</button><button type="button" data-v="next">다음 날까지</button></div>
+          <span class="space"></span><label class="inline-check"><input type="checkbox" id="owAi" ${isAiDefault ? 'checked' : ''}> 🤖 학생 사진 AI 채점</label></div>`,
       onOpen: (f) => {
-        const draw = () => { $('#owRows', f).innerHTML = rows(); $('#owRange', f).textContent = `${Number(start.slice(5, 7))}/${Number(start.slice(8))} ~ ${Number(add(start, 6).slice(5, 7))}/${Number(add(start, 6).slice(8))}`; };
+        const save = () => $$('[data-owd]', f).forEach((t) => keep.set(t.dataset.owd, t.value));
+        const draw = () => {
+          $('#owRows', f).innerHTML = rows();
+          $('#owRange', f).textContent = `${md(start)} ~ ${md(add(start, weeks * 7 - 1))}`;
+          $$('[data-owak]', f).forEach((inp) => (inp.onchange = (e) => { save(); const a = akFiles.get(inp.dataset.owak) || []; a.push(...e.target.files); akFiles.set(inp.dataset.owak, a); draw(); }));
+        };
         draw();
-        $('#owPrev', f).onclick = () => { start = add(start, -7); draw(); };
-        $('#owNext', f).onclick = () => { start = add(start, 7); draw(); };
-        $('#owCopy', f).onclick = () => { const v = $$('[data-owd]', f)[0].value; $$('[data-owd]', f).slice(1, 5).forEach((t) => { if (!t.value.trim()) t.value = v; }); };
+        $$('#owWeeks button', f).forEach((b) => (b.onclick = () => { save(); $$('#owWeeks button', f).forEach((x) => x.classList.remove('on')); b.classList.add('on'); weeks = Number(b.dataset.w); draw(); }));
+        $('#owPrev', f).onclick = () => { save(); start = add(start, -7 * weeks); draw(); };
+        $('#owNext', f).onclick = () => { save(); start = add(start, 7 * weeks); draw(); };
+        $('#owWe', f).onchange = (e) => { save(); weekend = e.target.checked; draw(); };
+        $('#owFill', f).onclick = () => {
+          const pre = $('#owFp', f).value.trim(), unit = $('#owFu', f).value.trim(), per = Math.max(1, Number($('#owFn', f).value) || 1);
+          let n = Number($('#owFs', f).value) || 0, cnt = 0;
+          if (!pre && !unit) return toast('앞 글자나 단위를 적어 주세요');
+          $$('[data-owd]', f).forEach((t) => {
+            const i = (new Date(t.dataset.owd + 'T00:00:00Z').getUTCDay() + 6) % 7;
+            if (i >= 5 || t.value.trim() || t.dataset.owd < todayS) return;
+            t.value = `${pre}${pre ? ' ' : ''}${per > 1 ? `${n}~${n + per - 1}` : n}${unit}`; n += per; cnt++;
+          });
+          save(); toast(cnt ? `${cnt}일을 채웠어요` : '채울 빈 칸이 없어요');
+        };
         $$('#owDue button', f).forEach((b) => (b.onclick = () => { $$('#owDue button', f).forEach((x) => x.classList.remove('on')); b.classList.add('on'); }));
       },
-      onSubmit: async () => {
-        const days = $$('[data-owd]').map((t) => ({ date: t.dataset.owd, titles: t.value.split('\n').map((x) => x.trim()).filter(Boolean) })).filter((d2) => d2.titles.length);
+      onSubmit: async (v, f) => {
+        $$('[data-owd]', f).forEach((t) => keep.set(t.dataset.owd, t.value));
+        const days = [...keep.entries()].map(([date, txt]) => ({ date, titles: String(txt || '').split('\n').map((x) => x.trim()).filter(Boolean) })).filter((d2) => d2.titles.length).sort((a, b) => a.date.localeCompare(b.date));
         if (!days.length) throw new Error('숙제를 하나 이상 적어 주세요');
-        const r = await api('POST', '/api/online/tasks/week', { course_id: course.id, days, due: ($('#owDue button.on') || {}).dataset?.v || 'same' });
-        toast(`숙제 ${r.count}건을 냈어요 · 날마다 그날 새솔 노트에 올라가요`);
+        const ai = $('#owAi', f).checked;
+        const r = await api('POST', '/api/online/tasks/week', { course_id: course.id, days, due: ($('#owDue button.on', f) || {}).dataset?.v || 'same', ai });
+        // 답지는 그날 낸 숙제 모두에 붙여요
+        let akN = 0;
+        for (const [dt, files] of akFiles.entries()) {
+          const ids = (r.ids || []).filter((x) => x.date === dt).map((x) => x.id);
+          if (!ids.length || !files.length) continue;
+          const data = []; for (const x of files) data.push({ data: await fileToData(x) });
+          for (const id of ids) { await api('POST', `/api/online/tasks/${id}/answer-key`, { files: data }); akN++; }
+        }
+        toast(`숙제 ${r.count}건을 냈어요${akN ? ` · 답지 ${akN}건` : ''} · 날마다 그날 오후 2시에 새솔 노트에 올라가요`);
         onDone && onDone();
       },
+    });
+  }
+  // 📎 과제 답지: 사진·PDF를 올려 두면 학생 숙제 사진을 AI가 이 답지로 채점해요
+  async function answerKeyModal(t, onDone) {
+    const d = await api('GET', `/api/online/tasks/${t.id}/answer-key`);
+    let files = [];
+    modal({
+      title: `📎 답지 · ${t.title}`, wide: true, submitText: '답지 저장',
+      body: `<div class="small muted">교재 답지 쪽을 찍어 올려 주세요 (사진·PDF, ${10}장까지). 답지가 없으면 AI가 문제를 직접 풀어서 채점해요.</div>
+        ${d.items.length ? `<div class="ak-thumbs mt-s">${d.items.map((x) => x.mime === 'application/pdf' ? `<a class="btn sm" href="/api/online/tasks/${t.id}/answer-key/${x.n}" target="_blank">📄 PDF ${x.n + 1}</a>` : `<a href="/api/online/tasks/${t.id}/answer-key/${x.n}" target="_blank"><img src="/api/online/tasks/${t.id}/answer-key/${x.n}?t=${Date.now()}" alt="답지" style="height:90px;border-radius:6px;border:1px solid var(--line)"></a>`).join(' ')}</div>
+          <div class="row mt-s"><label class="inline-check"><input type="checkbox" name="replace"> 있던 답지를 지우고 새로 올리기</label><span class="space"></span><button type="button" class="btn sm" id="akDel">🗑 답지 지우기</button></div>` : ''}
+        <label class="btn mt-s" style="cursor:pointer">📷 답지 사진·PDF 고르기<input type="file" id="akFiles" accept="image/*,application/pdf" multiple hidden></label>
+        <div id="akList" class="small mt-s"></div>
+        <label class="inline-check mt"><input type="checkbox" name="ai" ${d.ai_on ? 'checked' : ''}> 🤖 이 과제는 학생이 사진을 내면 AI가 채점해요</label>`,
+      onOpen: (f, close) => {
+        $('#akFiles', f).onchange = (e) => { files.push(...e.target.files); e.target.value = ''; $('#akList', f).textContent = files.map((x) => x.name).join(', '); };
+        if ($('#akDel', f)) $('#akDel', f).onclick = async () => { if (!confirm('답지를 지울까요?')) return; await api('DELETE', `/api/online/tasks/${t.id}/answer-key`); toast('답지를 지웠어요'); close(); onDone && onDone(); };
+      },
+      onSubmit: async (v) => {
+        const data = []; for (const x of files) data.push({ data: await fileToData(x) });
+        if (data.length) await api('POST', `/api/online/tasks/${t.id}/answer-key`, { files: data, replace: !!v.replace, ai: !!v.ai });
+        else await api('PUT', `/api/online/tasks/${t.id}/ai`, { on: !!v.ai });
+        toast(data.length ? `답지 ${data.length}장을 올렸어요` : '저장했어요'); onDone && onDone();
+      },
+    });
+  }
+  // 🤖 AI 채점 결과 (선생님용: 학생 답·정답까지)
+  function aiResultModal(x, s0, t, onMark, onRegrade) {
+    const r = x.ai || {};
+    const items = r.items || [];
+    modal({
+      title: `🤖 ${s0 ? s0.name : ''} · ${t.title}`, wide: true, submitText: '닫기',
+      body: `<div class="row"><b style="font-size:20px">${r.unreadable ? '채점 불가' : `${r.correct} / ${r.total}`}</b><span class="small muted">${r.with_key ? '답지로 채점' : 'AI가 직접 풀어서 채점'} · 사진 ${r.photos || 0}장 · ${h(r.at || '')}</span><span class="space"></span>
+          <button type="button" class="btn sm" data-mk="○">○ 다 함</button><button type="button" class="btn sm" data-mk="△">△ 일부</button><button type="button" class="btn sm" data-mk="×">× 안 함</button></div>
+        ${r.note_teacher ? `<div class="box mt-s">👩‍🏫 ${h(r.note_teacher)}</div>` : ''}${r.note_student ? `<div class="small muted mt-s">학생에게 보인 말: ${h(r.note_student)}</div>` : ''}
+        ${items.length ? `<div class="table-wrap mt-s"><table class="list"><thead><tr><th>번호</th><th>학생 답</th><th>정답</th><th>결과</th></tr></thead><tbody>${items.map((i) => `<tr style="${i.ok === false ? 'background:var(--red-bg)' : ''}"><td><b>${h(i.no)}</b></td><td>${h(i.student)}</td><td>${h(i.answer)}</td><td>${i.ok === true ? '<b class="green-t">○</b>' : i.ok === false ? '<b class="red-t">✕</b>' : '<span class="orange-t">?</span>'}</td></tr>`).join('')}</tbody></table></div>` : ''}
+        <div class="row mt-s small muted">AI 채점은 가끔 글씨를 잘못 읽어요. 사진을 눌러 한 번 확인해 주세요.<span class="space"></span><button type="button" class="btn sm" id="aiRe">🤖 다시 채점</button></div>`,
+      onOpen: (f, close) => {
+        $$('[data-mk]', f).forEach((b) => (b.onclick = async () => { try { await onMark(b.dataset.mk); toast(`${b.dataset.mk} 체크했어요`); close(); } catch (e) { toast(e.message); } }));
+        $('#aiRe', f).onclick = async (e) => { e.target.disabled = true; e.target.textContent = '🤖 채점 중…'; try { await api('POST', `/api/hwi/${x.id}/ai`); toast('다시 채점했어요'); close(); onRegrade && onRegrade(); } catch (er) { toast(er.message); e.target.disabled = false; e.target.textContent = '🤖 다시 채점'; } };
+      },
+      onSubmit: () => {},
     });
   }
   // LEDDI 반 '수업 일지': 출결 없이 그날 과제만 체크해요 (학생이 낸 사진도 여기서 봐요)
@@ -3637,14 +3722,15 @@
     const days = [...Array(7)].map((_, i) => { const x = new Date(mon); x.setUTCDate(x.getUTCDate() + i); return x.toISOString().slice(0, 10); });
     box.innerHTML = `<div class="card">
       <div class="row"><h2 style="margin:0">💻 ${h(d.course.name)} · 과제 체크</h2><span class="small muted">출결 없이 과제만 체크해요</span><span class="space"></span>
-        <button class="btn sm" id="odAuto">⏰ 매일 자동 과제</button><button class="btn sm" id="odWeek">📅 일주일 숙제 내기</button><a class="btn sm" href="#/online?course=${courseId}">💻 LEDDI 과제 전체 →</a></div>
+        ${d.course.leddi ? '<button class="btn sm" id="odAuto">⏰ 매일 자동 과제</button>' : ''}<button class="btn sm" id="odWeek">📅 숙제 미리 내기 (1주·한 달)</button>${isOwner() ? `<a class="btn sm" href="#/online?course=${courseId}">💻 과제 전체 →</a>` : ''}</div>
+      ${d.tasks.some((t) => t.ai_on) && !d.ai_ready ? '<div class="small orange-t mt-s">🤖 AI 채점을 쓰려면 원장님이 Cloudflare에 ANTHROPIC_API_KEY 를 넣어야 해요</div>' : ''}
       <div class="od-week mt-s">${days.map((dt, i) => `<a class="od-day ${dt === date ? 'on' : ''} ${dt === d.today ? 'today' : ''}" href="#/attendance?date=${dt}&course=${courseId}"><b>${'월화수목금토일'[i]}</b><span>${Number(dt.slice(5, 7))}/${Number(dt.slice(8))}</span><span class="small">${wk.get(dt) ? `숙제 ${wk.get(dt)}` : '—'}</span></a>`).join('')}</div>
-      ${d.tasks.length ? `<div class="table-wrap mt"><table class="list od-tbl"><thead><tr><th>학생</th>${d.tasks.map((t) => `<th><div class="small">${h(t.title)}</div><button class="linkbtn small" data-allo="${t.id}">모두 ○</button> <button class="linkbtn small red-t" data-odel="${t.id}" title="이 과제 지우기">✕ 삭제</button></th>`).join('')}</tr></thead>
+      ${d.tasks.length ? `<div class="table-wrap mt"><table class="list od-tbl"><thead><tr><th>학생</th>${d.tasks.map((t) => `<th><div class="small">${h(t.title)}</div><button class="linkbtn small" data-allo="${t.id}">모두 ○</button> <button class="linkbtn small red-t" data-odel="${t.id}" title="이 과제 지우기">✕ 삭제</button>${t.ai_on ? `<div class="small"><button class="linkbtn small" data-oak="${t.id}">📎 답지${t.ak_n ? ` ${t.ak_n}장` : ' 올리기'}</button> · <button class="linkbtn small" data-oaiall="${t.id}">🤖 모두 채점</button></div>` : ''}</th>`).join('')}</tr></thead>
         <tbody>${d.students.map((s) => `<tr><td><b>${h(s.name)}</b></td>${d.tasks.map((t) => {
           if (!isFor(t, s.id)) return '<td class="oc-na"></td>';
           const c = ck.get(`${t.id}|${s.id}`), x = sb.get(`${t.id}|${s.id}`);
           return `<td><div class="seg sm od-seg" data-ot="${t.id}" data-os="${s.id}">${['○', '△', '×'].map((m) => `<button type="button" data-m="${m}" class="${c && c.status === m ? 'on' : ''}">${m}</button>`).join('')}</div>
-            ${x && x.photos.length ? `<div class="od-ph">${x.photos.slice(0, 3).map((pid) => `<img src="/api/hw-photos/${pid}?t=${Date.now()}" data-odp="${pid}" data-sub="${x.id}" data-sname="${h(s.name)}" alt="숙제 사진" loading="lazy">`).join('')}${x.status ? '' : '<span class="chip orange">사진 확인</span>'}</div>` : ''}</td>`;
+            ${x && x.photos.length ? `<div class="od-ph">${x.photos.slice(0, 3).map((pid) => `<img src="/api/hw-photos/${pid}?t=${Date.now()}" data-odp="${pid}" data-sub="${x.id}" data-sname="${h(s.name)}" alt="숙제 사진" loading="lazy">`).join('')}${x.status ? '' : '<span class="chip orange">사진 확인</span>'}</div>${t.ai_on ? (x.ai ? `<button type="button" class="chip ${x.ai.unreadable ? 'orange' : x.ai.correct === x.ai.total ? 'green' : 'red'} od-ai" data-oai="${x.id}" title="AI 채점 결과 보기">🤖 ${x.ai.unreadable ? '채점 불가' : `${x.ai.correct}/${x.ai.total}`}</button>` : `<button type="button" class="linkbtn small od-ai" data-oaigo="${x.id}">🤖 AI 채점</button>`) : ''}` : ''}</td>`;
         }).join('')}</tr>`).join('')}</tbody></table></div>`
         : `<div class="empty mt">${prettyDate(date)}에 낸 과제가 없어요. <b>📅 일주일 숙제 내기</b>로 미리 내 둘 수 있어요.</div>`}
     </div>`;
@@ -3660,19 +3746,36 @@
     }));
     $$('[data-odp]', box).forEach((im) => (im.onclick = () => { const x = d.subs.find((y) => y.id === Number(im.dataset.sub)); penMarkModal(Number(im.dataset.odp), { ...x, student_name: im.dataset.sname }, () => renderOnlineDay(box, courseId, date)); }));
     $('#odWeek', box).onclick = () => onlineWeekModal(d.course, d.today, () => renderOnlineDay(box, courseId, date));
+    const re = () => renderOnlineDay(box, courseId, date);
+    $$('[data-oak]', box).forEach((b) => (b.onclick = () => answerKeyModal(d.tasks.find((x) => x.id === Number(b.dataset.oak)), re)));
+    $$('[data-oaigo]', box).forEach((b) => (b.onclick = async () => {
+      b.disabled = true; b.textContent = '🤖 채점 중… (30초~1분)';
+      try { await api('POST', `/api/hwi/${b.dataset.oaigo}/ai`); toast('AI 채점을 마쳤어요'); re(); } catch (e) { toast(e.message); b.disabled = false; b.textContent = '🤖 AI 채점'; }
+    }));
+    $$('[data-oaiall]', box).forEach((b) => (b.onclick = async () => {
+      const tid = Number(b.dataset.oaiall), list = d.subs.filter((x) => x.task_id === tid && x.photos.length && !x.ai);
+      if (!list.length) return toast('새로 채점할 사진이 없어요 (이미 채점했거나 아직 안 냈어요)');
+      b.disabled = true; let n = 0;
+      for (const x of list) { b.textContent = `🤖 채점 중 ${n + 1}/${list.length}…`; try { await api('POST', `/api/hwi/${x.id}/ai`); n++; } catch (e) { toast(e.message); break; } }
+      toast(`${n}명 AI 채점을 마쳤어요`); re();
+    }));
+    $$('[data-oai]', box).forEach((b) => (b.onclick = () => {
+      const x = d.subs.find((y) => y.id === Number(b.dataset.oai)), s0 = d.students.find((y) => y.id === x.student_id), t = d.tasks.find((y) => y.id === x.task_id);
+      aiResultModal(x, s0, t, async (status) => { await save(t.id, [{ student_id: x.student_id, status, score: x.ai && x.ai.total ? Math.round((x.ai.correct / x.ai.total) * 100) : undefined }]); re(); }, re);
+    }));
     $$('[data-odel]', box).forEach((b) => (b.onclick = async () => {
       const t = d.tasks.find((x) => x.id === Number(b.dataset.odel));
       if (!confirm(`"${t.title}" 과제를 지울까요?\n학생 체크와 낸 사진도 같이 지워지고, 새솔 노트에서도 사라져요.`)) return;
       try { await api('DELETE', `/api/online/tasks/${t.id}`); toast('지웠어요'); renderOnlineDay(box, courseId, date); } catch (e) { toast(e.message); }
     }));
-    $('#odAuto', box).onclick = () => leddiAutoModal(() => renderOnlineDay(box, courseId, date));
+    if ($('#odAuto', box)) $('#odAuto', box).onclick = () => leddiAutoModal(() => renderOnlineDay(box, courseId, date));
   }
   async function pageOnline(el, _p, query) {
     const d = await api('GET', `/api/online?${new URLSearchParams({ course_id: query.course || '', month: query.month || '' })}`);
     const link = (o) => `#/online?${new URLSearchParams({ course: d.course ? d.course.id : '', month: d.month, ...o })}`;
     const reload = () => router();
     if (!d.course) {
-      el.innerHTML = `<div class="page-head"><div><h1>💻 LEDDI 과제</h1><p>LEDDI로 낸 과제를 건별로 체크해요.</p></div></div><div class="card empty">LEDDI 반이 없어요. <a href="#/courses">반 관리</a>에서 이름에 <b>LEDDI</b>가 들어간 반을 만들면 여기에 나와요.</div>`;
+      el.innerHTML = `<div class="page-head"><div><h1>💻 LEDDI·과제반</h1><p>LEDDI·초등연산반처럼 수업 일지 없이 과제만 내는 반의 과제를 건별로 체크해요.</p></div></div><div class="card empty">과제만 내는 반이 없어요. <a href="#/courses">반 관리</a>에서 이름에 <b>LEDDI</b>·<b>연산반</b>·<b>과제반</b>이 들어간 반을 만들면 여기에 나와요.</div>`;
       return;
     }
     const ck = new Map(d.checks.map((c) => [`${c.task_id}|${c.student_id}`, c]));

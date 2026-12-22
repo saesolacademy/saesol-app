@@ -780,3 +780,14 @@ tr.cgrp td { background: #f3f8ea; border-top: 2px solid #d9ecb8; padding: 8px 10
 /* 📑 개인별 시험지 분석 · 학생별 O·X */
 .an-ox td.o { color: #2e7d32; text-align: center; } .an-ox td.x { color: #c62828; background: #fdecea; font-weight: 700; text-align: center; } .an-ox th { white-space: nowrap; }
 .an-ox1 { display: flex; flex-wrap: wrap; gap: 4px; } .an-ox1 span { display: inline-flex; flex-direction: column; align-items: center; min-width: 30px; padding: 2px 3px; border-radius: 6px; font-size: 12px; background: #eef7ee; color: #2e7d32; } .an-ox1 span.x { background: #fdecea; color: #c62828; }
+/* 📅 숙제 미리 내기 · 🤖 AI 채점 (과제반) */
+.ow-rows { max-height: 52vh; overflow: auto; padding-right: 4px; }
+.ow-row.past { opacity: .55; }
+.ow-row .ow-ak { flex-shrink: 0; margin-top: 4px; }
+.ow-row textarea[rows="1"] { min-height: 34px; }
+.orange-t { color: #b86e00; }
+.od-ai { display: inline-block; margin-top: 4px; cursor: pointer; border: 0; }
+.modal .box { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; background: #fafdf6; }
+.ai-box { margin-top: 8px; padding: 8px 10px; border-radius: 10px; background: #f5f7f2; line-height: 1.55; }
+.ai-box.good { background: #eef8e6; }
+.ai-box.warn { background: #fff5e6; }

@@ -1595,7 +1595,11 @@ route('DELETE', '/api/sms-queue/:id', async ({ db, user, params }) => {
 
 // ───────── 온라인 과제 (LEDDI) ─────────
 // LEDDI로 낸 과제를 건별로 ○(다 함) △(일부) ×(안 함) 체크해요. 학생 명부·새솔 노트·월간 보고서에 나와요.
-const ONLINE_RE = /le+d+i|레디|레띠|리디/i;
+// 💻 과제만 내는 반 (수업 일지 없음): LEDDI반 + 초등연산반처럼 이름에 '연산반'·'과제반'이 들어간 반
+const LEDDI_RE = /le+d+i|레디|레띠|리디/i;
+const ONLINE_RE = /le+d+i|레디|레띠|리디|연산반|과제반/i;
+const AI_GRADE_RE = /연산/; // 이 반 과제는 기본으로 학생 사진 AI 채점
+const aiOn = (t, courseName) => (t.ai_grade == null ? AI_GRADE_RE.test(courseName || t.course_name || '') : !!t.ai_grade);
 const OK3 = ['○', '△', '×'];
 function taskFor(t, sid) {
   if (!t.student_ids) return true;
@@ -1679,8 +1683,9 @@ route('POST', '/api/online/tasks', async ({ env, db, user, body }) => {
   return { ok: true, id: r.meta.last_row_id };
 });
 async function onlineNotify(env, db, t, riy = false) {
+  const cn = t.course_name || ((await q.first(db, 'SELECT name FROM courses WHERE id = ?', t.course_id)) || {}).name || '';
   const sids = t.student_ids ? JSON.parse(t.student_ids) : (await q.all(db, `SELECT e.student_id FROM enrollments e JOIN students s ON s.id = e.student_id WHERE e.course_id = ? AND s.status = '재원'`, t.course_id)).map((x) => x.student_id);
-  await notifySafe(env, db, await studentUserIds(db, sids), { title: riy ? '📚 새 리딩 숙제' : '💻 오늘의 LEDDI 숙제', body: `${t.title}${t.due_date && t.due_date !== t.assigned_date ? ` · 마감 ${prettyDate(t.due_date)}` : ''}`, url: '/study', dedupe: `ot|${t.id}` });
+  await notifySafe(env, db, await studentUserIds(db, sids), { title: riy ? '📚 새 리딩 숙제' : LEDDI_RE.test(cn) || !cn ? '💻 오늘의 LEDDI 숙제' : `📝 오늘의 ${cn} 숙제`, body: `${t.title}${t.due_date && t.due_date !== t.assigned_date ? ` · 마감 ${prettyDate(t.due_date)}` : ''}`, url: '/study', dedupe: `ot|${t.id}` });
 }
 // ⏰ LEDDI 매일 자동 과제: 정한 요일·시간(기본 평일 오후 2시)에 저절로 올라가요. 공휴일도 올리고, 설·추석 연휴는 쉬어요
 const LEDDI_SKIP_DEFAULT = [
@@ -1702,7 +1707,7 @@ const kstHM = () => new Date(Date.now() + 9 * 3600e3).toISOString().slice(11, 16
 const onlineVisible = (t, cfg) => t.assigned_date < today() || (t.assigned_date === today() && (!ONLINE_RE.test(t.course_name || '') || kstHM() >= cfg.time));
 route('GET', '/api/online/auto', async ({ db }) => {
   const cfg = leddiAuto(await getSettings(db));
-  const courses = (await q.all(db, 'SELECT id, name FROM courses WHERE active = 1 ORDER BY name')).filter((c) => ONLINE_RE.test(c.name || ''));
+  const courses = (await q.all(db, 'SELECT id, name FROM courses WHERE active = 1 ORDER BY name')).filter((c) => LEDDI_RE.test(c.name || ''));
   return { ...cfg, courses, today: today() };
 });
 route('PUT', '/api/online/auto', async ({ db, body }) => {
@@ -1726,7 +1731,7 @@ async function runOnlineAuto(env, force = false) {
   if (!force && kstHM() < cfg.time) return { made: 0, why: 'early' };
   let done = {};
   try { done = set.leddi_auto_done ? JSON.parse(set.leddi_auto_done) : {}; } catch {}
-  const courses = (await q.all(db, 'SELECT id, name FROM courses WHERE active = 1')).filter((c) => ONLINE_RE.test(c.name || ''));
+  const courses = (await q.all(db, 'SELECT id, name FROM courses WHERE active = 1')).filter((c) => LEDDI_RE.test(c.name || '')); // 매일 자동 과제는 LEDDI반만
   let made = 0;
   for (const c of courses) {
     if (done[c.id] === d) continue;
@@ -1752,7 +1757,7 @@ async function runOnlineToday(env) {
   for (const t of ts) if (onlineVisible(t, cfg)) await onlineNotify(env, db, t, !!t.riy_book_id); // 같은 숙제는 한 번만 알려요(dedupe) · LEDDI는 오후 2시에
 }
 // LEDDI 반 '수업 일지' 자리: 그날 과제 + 학생별 체크·사진 (출결은 안 써요)
-route('GET', '/api/online/day', async ({ db, user, query }) => {
+route('GET', '/api/online/day', async ({ env, db, user, query }) => {
   const c = await mustSeeCourse(db, user, Number(query.course_id));
   const date = isDate(query.date) ? query.date : today();
   const students = await q.all(db, `SELECT s.id, s.name, s.grade, s.photo_v FROM enrollments e JOIN students s ON s.id = e.student_id WHERE e.course_id = ? AND s.status = '재원' ORDER BY s.name`, c.id);
@@ -1762,27 +1767,30 @@ route('GET', '/api/online/day', async ({ db, user, query }) => {
   const checks = ids.length ? await q.all(db, `SELECT * FROM online_checks WHERE task_id IN (${ids.map(() => '?').join(',')})`, ...ids) : [];
   const subs = ids.length ? await q.all(db, `SELECT * FROM hwi_subs WHERE kind = 'on' AND check_id IN (${ids.map(() => '?').join(',')})`, ...ids) : [];
   const photos = await hwpPhotos(db, subs.map((x) => x.id));
-  return { course: { id: c.id, name: c.name }, date, today: today(), students, tasks, checks, week,
-    subs: subs.map((x) => ({ id: x.id, task_id: x.check_id, student_id: x.student_id, status: x.status, comment: x.comment, photos: photos.filter((p) => p.sub_id === x.id).map((p) => p.id), marked: photos.filter((p) => p.sub_id === x.id && p.marked_at).map((p) => p.id) })) };
+  return { course: { id: c.id, name: c.name, leddi: LEDDI_RE.test(c.name || '') }, date, today: today(), students, tasks: tasks.map((t) => ({ ...t, ai_on: aiOn(t, c.name), ak_n: akList(t).length, ak_keys: undefined })), checks, week, ai_ready: !!env.ANTHROPIC_API_KEY,
+    subs: subs.map((x) => ({ id: x.id, task_id: x.check_id, student_id: x.student_id, status: x.status, comment: x.comment, ai: aiParse(x.ai_result), photos: photos.filter((p) => p.sub_id === x.id).map((p) => p.id), marked: photos.filter((p) => p.sub_id === x.id && p.marked_at).map((p) => p.id) })) };
 });
 // 📅 일주일 숙제 한 번에: days = [{date, titles:[...]}] — 날마다 그날 새솔 노트에 올라가요
 route('POST', '/api/online/tasks/week', async ({ env, db, user, body }) => {
   const c = await mustSeeCourse(db, user, Number(body.course_id));
-  const days = (Array.isArray(body.days) ? body.days : []).slice(0, 7);
-  let n = 0;
+  const days = (Array.isArray(body.days) ? body.days : []).slice(0, 42); // 한 달치(최대 6주)까지
+  const cfg = leddiAuto(await getSettings(db));
+  const ai = body.ai == null ? null : body.ai ? 1 : 0;
+  let n = 0; const ids = [];
   for (const d of days) {
     if (!isDate(d.date)) continue;
     for (const raw of (Array.isArray(d.titles) ? d.titles : []).slice(0, 10)) {
       const title = (clean(raw) || '').slice(0, 200);
       if (!title) continue;
       const due = body.due === 'next' ? addDays(d.date, 1) : d.date;
-      const r = await q.run(db, 'INSERT INTO online_tasks (course_id, title, assigned_date, due_date, memo, student_ids, created_by) VALUES (?, ?, ?, ?, ?, ?, ?)', c.id, title, d.date, due, null, null, user.id);
-      if (d.date <= today()) await onlineNotify(env, db, { id: r.meta.last_row_id, course_id: c.id, title, assigned_date: d.date, due_date: due, student_ids: null });
+      const r = await q.run(db, 'INSERT INTO online_tasks (course_id, title, assigned_date, due_date, memo, student_ids, created_by, ai_grade) VALUES (?, ?, ?, ?, ?, ?, ?, ?)', c.id, title, d.date, due, null, null, user.id, ai);
+      if (d.date <= today() && onlineVisible({ assigned_date: d.date, course_name: c.name }, cfg)) await onlineNotify(env, db, { id: r.meta.last_row_id, course_id: c.id, course_name: c.name, title, assigned_date: d.date, due_date: due, student_ids: null });
+      ids.push({ date: d.date, id: r.meta.last_row_id });
       n++;
     }
   }
   if (!n) fail(400, '숙제를 하나 이상 적어 주세요');
-  return { ok: true, count: n };
+  return { ok: true, count: n, ids };
 });
 route('PUT', '/api/online/tasks/:id', async ({ db, user, body, params }) => {
   const t = await onlineTaskMust(db, user, Number(params.id));
@@ -1794,6 +1802,7 @@ route('DELETE', '/api/online/tasks/:id', async ({ env, db, user, params }) => {
   const t = await onlineTaskMust(db, user, Number(params.id));
   const recs = await q.all(db, 'SELECT r2_key FROM recordings WHERE task_id = ? AND deleted_at IS NULL', t.id);
   if (recs.length && env.REC) await env.REC.delete(recs.map((x) => x.r2_key));
+  if (akList(t).length && env.REC) await env.REC.delete(akList(t).map((x) => x.key));
   await db.batch([db.prepare('DELETE FROM online_checks WHERE task_id = ?').bind(t.id), db.prepare('DELETE FROM recordings WHERE task_id = ?').bind(t.id), db.prepare('DELETE FROM online_tasks WHERE id = ?').bind(t.id),
     // 학생이 낸 사진·제출 기록도 같이 정리해요 (사진 파일은 정리 작업이 지워요)
     db.prepare(`UPDATE hw_photos SET deleted_at = datetime('now') WHERE deleted_at IS NULL AND sub_id IN (SELECT id FROM hwi_subs WHERE kind = 'on' AND check_id = ?)`).bind(t.id),
@@ -1852,7 +1861,7 @@ async function onlineOfStudent(db, sid, from = null, to = null) {
   const bookIds = [...new Set(mine.map((t) => t.riy_book_id).filter(Boolean))];
   const books = new Map(bookIds.length ? (await q.all(db, `SELECT ${RIY_COLS} FROM riy_books WHERE id IN (${bookIds.map(() => '?').join(',')})`, ...bookIds)).map((b) => [b.id, b]) : []);
   const recs = new Map((await recLatest(db, mine.map((t) => t.id), sid)).map((r) => [r.task_id, recPublic(r)]));
-  return mine.map((t) => { const c = ck.get(t.id); const b = t.riy_book_id ? books.get(t.riy_book_id) : null; return { id: t.id, title: t.title, course_name: t.course_name, assigned_date: t.assigned_date, due_date: t.due_date, memo: t.memo, status: c ? c.status : null, score: c ? c.score : null, check_memo: c ? c.memo : null, done_late_at: c ? c.done_late_at : null, overdue: (t.due_date || t.assigned_date) < now,
+  return mine.map((t) => { const c = ck.get(t.id); const b = t.riy_book_id ? books.get(t.riy_book_id) : null; return { id: t.id, title: t.title, course_name: t.course_name, assigned_date: t.assigned_date, due_date: t.due_date, memo: t.memo, ai_on: aiOn(t), status: c ? c.status : null, score: c ? c.score : null, check_memo: c ? c.memo : null, done_late_at: c ? c.done_late_at : null, overdue: (t.due_date || t.assigned_date) < now,
     riy: b ? { id: b.id, level: b.level, title: b.title, anim_url: b.anim_url, audio_url: b.audio_url, vocab_url: b.vocab_url, cover_v: b.cover_v || null } : null, recording: recs.get(t.id) || null }; });
 }
 
@@ -2610,7 +2619,7 @@ route('GET', '/api/student/home', async ({ env, db, user }) => {
   // 📸 숙제 사진 (건마다): 낸 것 + 최근 채점 결과
   const mySubs = await q.all(db, `SELECT s.*, c.name AS course_name FROM hwi_subs s LEFT JOIN courses c ON c.id = s.course_id WHERE s.student_id = ? AND s.submitted_at >= datetime('now', '-30 days') ORDER BY s.submitted_at DESC`, sid);
   const myPhotos = await hwpPhotos(db, mySubs.map((x) => x.id));
-  const subOf = (x) => ({ id: x.id, ref: x.ref, item_text: x.item_text, status: x.status, score: x.score, comment: x.comment, checked_at: x.checked_at, course_name: x.course_name, photos: myPhotos.filter((p) => p.sub_id === x.id).map((p) => p.id), marked: myPhotos.filter((p) => p.sub_id === x.id && p.marked_at).map((p) => p.id) });
+  const subOf = (x) => ({ id: x.id, ref: x.ref, item_text: x.item_text, status: x.status, score: x.score, comment: x.comment, ai: aiStudent(aiParse(x.ai_result)), ai_tries: x.ai_tries || 0, checked_at: x.checked_at, course_name: x.course_name, photos: myPhotos.filter((p) => p.sub_id === x.id).map((p) => p.id), marked: myPhotos.filter((p) => p.sub_id === x.id && p.marked_at).map((p) => p.id) });
   const subByRef = new Map(mySubs.map((x) => [x.ref, x]));
   const shown = new Set();
   const subFor = (ref) => { shown.add(ref); const m = subByRef.get(ref); return m && !m.status ? subOf(m) : null; };
@@ -2625,6 +2634,7 @@ route('GET', '/api/student/home', async ({ env, db, user }) => {
   // 미리 낸 숙제는 그날이 되어야 보여요
   const online = (await onlineOfStudent(db, sid, addDays(today(), -45), today())).filter((t) => !(t.status === '○' || t.done_late_at)).reverse();
   for (const t of online) { t.ref = `on:${t.id}`; t.sub = subFor(t.ref); }
+  const ai_ready = !!env.ANTHROPIC_API_KEY;
   const wh = await q.all(db, `SELECT w.id, w.date, w.book, w.range, w.score, w.total, w.hw_status, c.name AS course_name FROM word_tests w LEFT JOIN courses c ON c.id = w.course_id
     WHERE w.student_id = ? AND w.score < w.total AND IFNULL(w.hw_status, '') != '○' AND w.date >= ?
       AND NOT EXISTS (SELECT 1 FROM word_tests x WHERE x.parent_id = IFNULL(w.parent_id, w.id) AND x.attempt > w.attempt)
@@ -2657,7 +2667,7 @@ route('GET', '/api/student/home', async ({ env, db, user }) => {
   }
   // 🏆 공개한 시험 점수 (메모는 선생님용이라 빼요)
   const exams = await q.all(db, `SELECT id, exam_date, kind, title, subject, score, max_score, grade_text, rank_text, avg_score FROM exam_scores WHERE student_id = ? AND published = 1 ORDER BY exam_date DESC, id DESC LIMIT 40`, sid);
-  return { today: today(), academy: settings.academy_name, student: st, late, current, hw_results, hw_memos, word_hw, exams, analyses, word_tests, retests, makeups, online, rec_ready: !!env.REC };
+  return { today: today(), academy: settings.academy_name, student: st, late, current, hw_results, hw_memos, word_hw, exams, analyses, word_tests, retests, makeups, online, rec_ready: !!env.REC, ai_ready };
 }, STUDENT);
 
 // ───────── 오늘 할 일 ─────────
@@ -5423,6 +5433,124 @@ async function studentHwLog(db, sid, logId) {
   return { ...l, items };
 }
 // ref 가 이 학생 숙제인지 확인하고 숙제 정보를 돌려줘요
+// ───── 🧮 과제반 AI 채점: 선생님이 답지 사진을 올려 두면, 학생이 낸 숙제 사진을 Claude가 채점해요 ─────
+const AK_MAX = 10;               // 과제 하나에 답지 10장(쪽)까지
+const AI_STUDENT_TRIES = 3;      // 학생은 한 숙제에 3번까지 '채점 받기'
+const akList = (t) => { try { const a = JSON.parse(t.ak_keys || '[]'); return Array.isArray(a) ? a : []; } catch { return []; } };
+const aiParse = (v) => { if (!v) return null; try { return JSON.parse(v); } catch { return null; } };
+// 학생에게는 정답을 보여 주지 않아요 (틀린 번호와 한마디만)
+const aiStudent = (r) => (r ? { total: r.total, correct: r.correct, wrong: (r.items || []).filter((i) => i.ok === false).map((i) => i.no), unclear: (r.items || []).filter((i) => i.ok == null).map((i) => i.no), note: r.note_student || '', unreadable: !!r.unreadable, at: r.at } : null);
+const b64 = (buf) => { const u = new Uint8Array(buf); let s = ''; for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000)); return btoa(s); };
+route('GET', '/api/online/tasks/:id/answer-key', async ({ db, user, params }) => {
+  const t = await onlineTaskMust(db, user, Number(params.id));
+  return { items: akList(t).map((x, i) => ({ n: i, mime: x.mime })), ai_on: aiOn(t, ((await q.first(db, 'SELECT name FROM courses WHERE id = ?', t.course_id)) || {}).name) };
+});
+route('GET', '/api/online/tasks/:id/answer-key/:n', async ({ env, db, user, params }) => {
+  const t = await onlineTaskMust(db, user, Number(params.id));
+  const x = akList(t)[Number(params.n)];
+  if (!x || !env.REC) fail(404, '답지가 없어요');
+  const obj = await env.REC.get(x.key);
+  if (!obj) fail(404, '답지가 없어요');
+  return new Response(obj.body, { headers: { 'content-type': x.mime || 'image/jpeg', 'cache-control': 'private, no-cache' } });
+});
+// 답지 올리기: files = [{data:'data:image/jpeg;base64,...'}] (PDF도 돼요) · replace=true 면 있던 답지를 바꿔요
+route('POST', '/api/online/tasks/:id/answer-key', async ({ env, db, user, params, body }) => {
+  if (!env.REC) fail(503, '사진 저장소가 아직 준비되지 않았어요');
+  const t = await onlineTaskMust(db, user, Number(params.id));
+  let list = body.replace ? [] : akList(t);
+  if (body.replace && akList(t).length) await env.REC.delete(akList(t).map((x) => x.key));
+  for (const f of (Array.isArray(body.files) ? body.files : []).slice(0, AK_MAX)) {
+    const m = String(f.data || '').match(/^data:(image\/(?:jpeg|png|webp)|application\/pdf);base64,([A-Za-z0-9+/=]+)$/);
+    if (!m) fail(400, '답지는 사진(jpg·png) 또는 PDF만 올릴 수 있어요');
+    if (list.length >= AK_MAX) fail(400, `답지는 ${AK_MAX}장까지 올릴 수 있어요`);
+    const buf = Uint8Array.from(atob(m[2]), (c) => c.charCodeAt(0));
+    if (buf.byteLength > 8 * 1024 * 1024) fail(400, '답지 파일이 너무 커요 (8MB까지)');
+    const key = `ak/${t.id}/${Date.now()}-${list.length}.${m[1] === 'application/pdf' ? 'pdf' : 'jpg'}`;
+    await env.REC.put(key, buf, { httpMetadata: { contentType: m[1] } });
+    list.push({ key, mime: m[1] });
+  }
+  await q.run(db, 'UPDATE online_tasks SET ak_keys = ?, ai_grade = COALESCE(?, ai_grade) WHERE id = ?', list.length ? JSON.stringify(list) : null, body.ai == null ? null : body.ai ? 1 : 0, t.id);
+  return { ok: true, n: list.length };
+});
+route('DELETE', '/api/online/tasks/:id/answer-key', async ({ env, db, user, params }) => {
+  const t = await onlineTaskMust(db, user, Number(params.id));
+  if (akList(t).length && env.REC) await env.REC.delete(akList(t).map((x) => x.key));
+  await q.run(db, 'UPDATE online_tasks SET ak_keys = NULL WHERE id = ?', t.id);
+  return { ok: true };
+});
+route('PUT', '/api/online/tasks/:id/ai', async ({ db, user, params, body }) => {
+  const t = await onlineTaskMust(db, user, Number(params.id));
+  await q.run(db, 'UPDATE online_tasks SET ai_grade = ? WHERE id = ?', body.on ? 1 : 0, t.id);
+  return { ok: true };
+});
+// Claude에게 답지 + 학생 사진을 보내 채점해요
+async function aiGradeSub(env, db, sub) {
+  if (!env.ANTHROPIC_API_KEY) fail(400, 'AI 채점을 쓰려면 먼저 Cloudflare에 ANTHROPIC_API_KEY 를 넣어야 해요');
+  if (!env.REC) fail(503, '사진 저장소가 아직 준비되지 않았어요');
+  const t = await q.first(db, 'SELECT t.*, c.name AS course_name FROM online_tasks t JOIN courses c ON c.id = t.course_id WHERE t.id = ?', sub.check_id);
+  if (!t) fail(404, '과제를 찾을 수 없어요');
+  const photos = await q.all(db, 'SELECT * FROM hw_photos WHERE sub_id = ? AND deleted_at IS NULL ORDER BY id', sub.id);
+  if (!photos.length) fail(400, '채점할 숙제 사진이 없어요');
+  const content = [];
+  const put = async (key, mime, label) => {
+    const obj = await env.REC.get(key); if (!obj) return;
+    const data = b64(await obj.arrayBuffer());
+    content.push(mime === 'application/pdf' ? { type: 'document', source: { type: 'base64', media_type: mime, data } } : { type: 'image', source: { type: 'base64', media_type: /^image\/(jpeg|png|webp)$/.test(mime || '') ? mime : 'image/jpeg', data } });
+    content.push({ type: 'text', text: `↑ ${label}` });
+  };
+  const ak = akList(t);
+  for (const [i, x] of ak.entries()) await put(x.key, x.mime, `답지 ${i + 1}`);
+  for (const [i, p] of photos.entries()) await put(p.r2_key, p.mime, `학생 숙제 사진 ${i + 1}`);
+  const st = await q.first(db, 'SELECT grade FROM students WHERE id = ?', sub.student_id);
+  content.push({ type: 'text', text: `${st && st.grade ? st.grade + ' ' : ''}학생의 "${t.title}" 숙제(${t.course_name}) 사진입니다.
+${ak.length ? '위의 답지와 비교해서' : '답지가 없으니 문제를 직접 정확히 풀어서'} 학생이 쓴 답을 문제마다 채점해 주세요.
+- 학생이 연필로 쓴 답을 그대로 읽고, 답지${ak.length ? '' : '(직접 푼 답)'}와 같으면 맞음이에요. 단위·표기만 다른 경우(예: 0.5와 1/2이 같은 값이고 문제에서 형식을 정하지 않았을 때)는 맞음.
+- 답을 안 썼거나 지운 자국만 있으면 틀림, 글씨를 정말 알아볼 수 없으면 ok를 null로.
+- 숙제 사진에 이미 선생님 채점 표시(○, /)가 있어도 무시하고 새로 채점해요.
+- 사진이 이 숙제와 상관없거나 너무 흐려서 채점이 안 되면 unreadable을 true로.
+반드시 아래 JSON 한 개만 답하세요 (설명 문장 없이):
+{"total":20,"correct":18,"unreadable":false,"items":[{"no":"1","student":"학생 답","answer":"정답","ok":true}],"note_student":"초등학생에게 하는 따뜻한 한두 문장 (틀린 문제를 다시 풀어 보라는 말, 정답은 쓰지 말 것)","note_teacher":"선생님께: 자주 틀린 유형·실수 습관 한두 줄"}
+no는 교재에 적힌 문제 번호를 그대로 (쪽이 여러 개면 "12쪽-3"처럼).` });
+  let res;
+  try {
+    res = await fetch('https://api.anthropic.com/v1/messages', { method: 'POST', signal: AbortSignal.timeout(180000),
+      headers: { 'content-type': 'application/json', 'x-api-key': env.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01' },
+      body: JSON.stringify({ model: env.ANTHROPIC_MODEL || 'claude-sonnet-5-5', max_tokens: 8000, messages: [{ role: 'user', content }] }) });
+  } catch (e) { fail(502, `AI 연결 오류: ${e.message}`); }
+  const j = await res.json().catch(() => ({}));
+  if (!res.ok) fail(502, `AI 오류: ${(j.error && j.error.message) || res.status}`);
+  const text = (j.content || []).filter((c) => c.type === 'text').map((c) => c.text).join('');
+  let out;
+  try { out = JSON.parse(text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1)); } catch { fail(502, 'AI 답을 읽지 못했어요. 한 번 더 눌러 주세요'); }
+  const items = (Array.isArray(out.items) ? out.items : []).slice(0, 300).map((i) => ({ no: String(i.no ?? '').slice(0, 20), student: String(i.student ?? '').slice(0, 40), answer: String(i.answer ?? '').slice(0, 40), ok: i.ok === true ? true : i.ok === false ? false : null }));
+  const r = { total: items.length || Number(out.total) || 0, correct: items.filter((i) => i.ok === true).length, unreadable: !!out.unreadable, items, note_student: String(out.note_student || '').slice(0, 300), note_teacher: String(out.note_teacher || '').slice(0, 400), with_key: ak.length > 0, photos: photos.length, at: new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 16).replace('T', ' ') };
+  await q.run(db, `UPDATE hwi_subs SET ai_result = ?, ai_at = datetime('now') WHERE id = ?`, JSON.stringify(r), sub.id);
+  return r;
+}
+// 학생: 🤖 채점 받기 (한 숙제에 3번까지)
+route('POST', '/api/student/hw-ai', async ({ env, db, user, query }) => {
+  const sid = user.student_id;
+  const info = await hwRefInfo(db, sid, query.ref);
+  if (info.kind !== 'on') fail(400, '이 숙제는 AI 채점이 없어요');
+  const t = await q.first(db, 'SELECT t.*, c.name AS course_name FROM online_tasks t JOIN courses c ON c.id = t.course_id WHERE t.id = ?', info.online_task_id);
+  if (!aiOn(t)) fail(400, '이 숙제는 선생님이 직접 채점해요');
+  const sub = await q.first(db, 'SELECT * FROM hwi_subs WHERE ref = ? AND student_id = ?', query.ref, sid);
+  if (!sub) fail(400, '먼저 숙제 사진을 올려 주세요');
+  if (sub.status) fail(400, '선생님이 이미 확인한 숙제예요');
+  if ((sub.ai_tries || 0) >= AI_STUDENT_TRIES) fail(400, `채점 받기는 한 숙제에 ${AI_STUDENT_TRIES}번까지예요. 선생님이 확인해 주실 거예요`);
+  if (!env.ANTHROPIC_API_KEY) fail(400, 'AI 채점이 아직 준비되지 않았어요. 선생님께 말씀해 주세요');
+  await q.run(db, 'UPDATE hwi_subs SET ai_tries = IFNULL(ai_tries, 0) + 1 WHERE id = ?', sub.id);
+  let r;
+  try { r = await aiGradeSub(env, db, sub); } catch (e) { await q.run(db, 'UPDATE hwi_subs SET ai_tries = MAX(0, IFNULL(ai_tries, 1) - 1) WHERE id = ?', sub.id); throw e; } // 오류 난 건 횟수에서 빼요
+  return { ok: true, result: aiStudent(r), tries_left: AI_STUDENT_TRIES - (sub.ai_tries || 0) - 1 };
+}, { roles: ['student'] });
+// 선생님: 🤖 AI 채점 (몇 번이든)
+route('POST', '/api/hwi/:id/ai', async ({ env, db, user, params }) => {
+  const sub = await q.first(db, `SELECT * FROM hwi_subs WHERE id = ? AND kind = 'on'`, Number(params.id));
+  if (!sub) fail(404, '제출한 숙제를 찾을 수 없어요');
+  await mustSeeCourse(db, user, sub.course_id);
+  return { ok: true, result: await aiGradeSub(env, db, sub) };
+});
 async function hwRefInfo(db, sid, ref) {
   const mo = String(ref || '').match(/^on:(\d+)$/);
   if (mo) {
@@ -5476,7 +5604,7 @@ route('POST', '/api/student/hw-photos', async ({ env, db, user, request, query }
   await env.REC.put(key, buf, { httpMetadata: { contentType: mime } });
   const r = await q.run(db, 'INSERT INTO hw_photos (sub_id, r2_key, mime, size) VALUES (?, ?, ?, ?)', sub.id, key, mime, buf.byteLength);
   // 덜 함·안 함으로 채점된 걸 다시 내면 다시 채점 대기로 돌아가요
-  await q.run(db, `UPDATE hwi_subs SET submitted_at = datetime('now'), item_text = ?, status = CASE WHEN status IN ('△', '×') THEN NULL ELSE status END WHERE id = ?`, info.item_text, sub.id);
+  await q.run(db, `UPDATE hwi_subs SET submitted_at = datetime('now'), item_text = ?, ai_result = NULL, status = CASE WHEN status IN ('△', '×') THEN NULL ELSE status END WHERE id = ?`, info.item_text, sub.id);
   const c = info.course_id ? await q.first(db, 'SELECT teacher_id FROM courses WHERE id = ?', info.course_id) : null;
   const stn = await q.first(db, 'SELECT name FROM students WHERE id = ?', sid);
   await notifySafe(env, db, [c && c.teacher_id], { title: `📸 ${stn ? stn.name : ''} 숙제 사진`, body: `${info.course_name || ''} · ${String(info.item_text || '').slice(0, 60)}`, url: `/app#/hwphotos?sub=${sub.id}`, dedupe: `hwp|${sub.id}|${today()}` });
@@ -6100,7 +6228,7 @@ const libOpenLoan = (db, copyId) => q.first(db, `SELECT l.*, s.name AS student_n
 const libBookOut = (c) => ({ copy_id: c.id, code: c.code, book_id: c.book_id, title: c.title, level: c.level, series: c.series });
 // 도서 대여는 LEDDI반 수강생만 (반 이름에 LEDDI·레디가 들어간 반)
 async function libCourseIds(db) {
-  return (await q.all(db, 'SELECT id, name FROM courses WHERE active = 1')).filter((c) => ONLINE_RE.test(c.name || '')).map((c) => c.id);
+  return (await q.all(db, 'SELECT id, name FROM courses WHERE active = 1')).filter((c) => LEDDI_RE.test(c.name || '')).map((c) => c.id);
 }
 async function libIsMember(db, sid) {
   const ids = await libCourseIds(db);

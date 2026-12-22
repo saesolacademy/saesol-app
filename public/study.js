@@ -66,7 +66,7 @@
     const state = t.status === '△' ? ' · 조금 덜 했어요' : t.status === '×' ? ' · 아직 안 했어요' : '';
     const when = t.due_date ? `${t.overdue ? '마감 지남 ' : '마감 '}${pd(t.due_date)}` : '';
     const fb = t.check_memo ? `<div class="hwmemo-s">💬 ${lk(t.check_memo)}</div>` : '';
-    if (!r) return `<div class="s-item ${t.overdue ? 'bad' : ''}"><div class="s-main"><b>${h(t.title)}</b><div class="small muted">${pd(t.assigned_date)} 과제${state}${when ? ` · ${when}` : ''}</div>${fb}${hwPhotoBox(t.sub)}</div>${hwPhotoBtn(t.ref)}</div>`;
+    if (!r) return `<div class="s-item ${t.overdue ? 'bad' : ''}"><div class="s-main"><b>${h(t.title)}</b><div class="small muted">${pd(t.assigned_date)} 과제${state}${when ? ` · ${when}` : ''}</div>${fb}${hwPhotoBox(t.sub)}${aiBox(t, d)}</div>${hwPhotoBtn(t.ref)}</div>`;
     const btn = (u, label) => (u ? `<a class="riy-btn" href="${h(u)}" target="_blank" rel="noopener">${label}</a>` : '');
     const cover = r.cover_v ? `<img class="riy-cover" src="/api/riy-covers/${r.id}?v=${r.cover_v}" alt="" style="width:76px">` : '';
     return `<div class="riy ${t.overdue && !t.recording ? 'bad' : ''}" data-task="${t.id}">
@@ -78,6 +78,22 @@
         <button class="riy-btn rec" data-rec="${t.id}" ${d.rec_ready ? '' : 'disabled'}>🎙 ${t.recording ? '다시 녹음하기' : '녹음하기'}</button></div>
       ${t.recording ? `<div class="riy-done">✅ 제출했어요 · ${h(new Date(Date.parse(t.recording.created_at.replace(' ', 'T') + 'Z') + 9 * 3600e3).toISOString().slice(5, 16).replace('-', '/').replace('T', ' '))}${t.recording.seconds ? ` · ${mmss(t.recording.seconds)}` : ''} <audio controls preload="none" src="/api/student/recordings/${t.recording.id}/audio"></audio></div>` : d.rec_ready ? '' : '<div class="small muted">녹음은 곧 열려요</div>'}
     </div>`;
+  }
+  // 🤖 AI 채점: 사진을 내고 '채점 받기'를 누르면 틀린 번호를 알려 줘요 (정답은 안 알려 줘요)
+  const AI_TRIES = 3;
+  function aiBox(t, d) {
+    if (!t.ai_on || !d.ai_ready) return '';
+    const sub = t.sub, left = AI_TRIES - ((sub && sub.ai_tries) || 0);
+    if (!sub || !sub.photos.length) return '<div class="ai-box muted small">🤖 숙제 사진을 내면 바로 채점 받을 수 있어요</div>';
+    const btn = (label) => (left > 0 ? `<button type="button" class="btn sm primary" data-aigo="${h(t.ref)}">${label} <span class="small">(${left}번 남음)</span></button>` : '<span class="small muted">채점 받기를 다 썼어요 · 선생님이 확인해 주실 거예요</span>');
+    const a = sub.ai;
+    if (!a) return `<div class="ai-box">${btn('🤖 채점 받기')}</div>`;
+    if (a.unreadable) return `<div class="ai-box warn">😥 사진을 알아보기 어려워요. 밝은 곳에서 숙제가 다 보이게 다시 찍어 올려 주세요.<div class="mt-s">${btn('🤖 다시 채점 받기')}</div></div>`;
+    const all = a.correct === a.total;
+    return `<div class="ai-box ${all ? 'good' : 'warn'}"><div><b>🤖 ${all ? '다 맞았어요! 🎉' : `${a.total}문제 중 ${a.correct}개 맞았어요`}</b></div>
+      ${a.wrong.length ? `<div>❌ 틀린 문제: <b>${a.wrong.map(h).join(', ')}</b>번</div>` : ''}${a.unclear.length ? `<div class="small">❔ 글씨를 못 읽은 문제: ${a.unclear.map(h).join(', ')}번</div>` : ''}
+      ${a.note ? `<div class="small mt-s">${h(a.note)}</div>` : ''}
+      ${all ? '<div class="small muted mt-s">선생님이 확인하면 숙제가 끝나요</div>' : `<div class="small muted mt-s">틀린 문제를 다시 풀고, 고친 사진을 새로 올린 다음 다시 채점 받아요</div><div class="mt-s">${btn('🤖 다시 채점 받기')}</div>`}</div>`;
   }
   // 녹음기: 녹음 → 들어 보기 → 제출
   function recorder(task) {
@@ -248,7 +264,7 @@
       ${(d.makeups || []).length ? `<div class="card"><h2>🔁 보강 수업</h2>${d.makeups.map((m) => `<div class="s-item ${m.date === today ? 'warn' : ''}"><div class="s-main"><b>${h(m.course_name || '보강')}</b><div class="small muted">${h(m.teacher_name || '')} 선생님</div></div><div class="s-when">${m.date === today ? '오늘' : pd(m.date)} ${h(m.start_time || '')}${m.end_time ? `~${h(m.end_time)}` : ''}</div></div>`).join('')}</div>` : ''}
 
       ${(d.hw_memos || []).length ? `<div class="card"><h2>💬 선생님 숙제 피드백</h2>${d.hw_memos.map((x) => `<div class="s-item ${x.status === '○' ? 'ok' : x.status === '△' ? 'warn' : 'bad'}"><div class="s-main"><b>${h(x.item_text || '숙제')}</b><div class="small muted">${x.leddi ? '💻 ' : ''}${h(x.course_name || '')} · ${pd(x.check_date)} ${x.leddi ? '과제' : '검사'}</div><div class="hwmemo-s">💬 ${lk(x.memo)}</div></div><span class="chip ${x.status === '○' ? 'green' : x.status === '△' ? 'orange' : 'red'}">${x.status === '○' ? '해 옴' : x.status === '△' ? '덜 함' : '안 함'}</span></div>`).join('')}</div>` : ''}
-      ${(d.online || []).length ? `<div class="card"><h2>💻 LEDDI 숙제 <span class="${d.online.some((t) => t.overdue) ? 'red-t' : ''}">${d.online.length}</span></h2>${d.online.map((t) => onlineItem(t, d)).join('')}</div>` : ''}
+      ${(d.online || []).length ? `<div class="card"><h2>💻 ${d.online.every((t) => /le+d+i|레디/i.test(t.course_name || '')) ? 'LEDDI 숙제' : '온라인 숙제'} <span class="${d.online.some((t) => t.overdue) ? 'red-t' : ''}">${d.online.length}</span></h2>${d.online.map((t) => onlineItem(t, d)).join('')}</div>` : ''}
 
       <div id="libBox"></div>
 
@@ -295,6 +311,10 @@
     document.querySelectorAll('[data-wph]').forEach((b) => (b.onclick = () => window.open(`/api/student/word-photos/${b.dataset.wph}`, '_blank')));
     document.querySelectorAll('[data-zoom]').forEach((im) => (im.onclick = () => window.open(im.src, '_blank')));
     document.querySelectorAll('[data-rec]').forEach((b) => (b.onclick = () => recorder(d.online.find((t) => t.id === Number(b.dataset.rec)))));
+    document.querySelectorAll('[data-aigo]').forEach((b) => (b.onclick = async () => {
+      b.disabled = true; b.textContent = '🤖 채점하는 중… 잠깐만 기다려요 (30초쯤)';
+      try { await api('POST', `/api/student/hw-ai?ref=${encodeURIComponent(b.dataset.aigo)}`); home(); } catch (e) { toast(e.message); b.disabled = false; b.textContent = '🤖 채점 받기'; }
+    }));
     if (window.SaesolPush) SaesolPush.state().then((st) => {
       // [켜기]를 누른 폰에는 다시 안 보여요 · [나중에]를 누르면 다음 날 다시 물어봐요
       let later = false, done = false; try { later = Number(localStorage.getItem('pushAskLater') || 0) > Date.now(); done = localStorage.getItem('pushAskDone') === '1'; } catch {}

@@ -933,6 +933,12 @@ export const MIGRATIONS = [
   'ALTER TABLE books ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0',
   // 📑 시험지 분석: 학생 한 명 한 명에게 남기는 선생님 한마디 (개인별 분석)
   'ALTER TABLE analysis_answers ADD COLUMN comment TEXT',
+  // 🧮 과제반(초등연산반 등): 답지 사진 + 학생 사진 AI 채점
+  'ALTER TABLE online_tasks ADD COLUMN ai_grade INTEGER',
+  'ALTER TABLE online_tasks ADD COLUMN ak_keys TEXT',
+  'ALTER TABLE hwi_subs ADD COLUMN ai_result TEXT',
+  'ALTER TABLE hwi_subs ADD COLUMN ai_at TEXT',
+  'ALTER TABLE hwi_subs ADD COLUMN ai_tries INTEGER',
 ];
 
 let initialized = false;
