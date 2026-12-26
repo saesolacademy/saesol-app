@@ -5890,15 +5890,20 @@
       : { date: find(/일시|일자|날짜/), method: find(/구분|수단|방법|상품권종류/), payer: find(/결제자|이름|성명|고객|사용자|구매자|회원/), amount: find(/결제금액|사용금액|거래금액|금액/, /할인|수수료|잔액/), status: find(/상태/), memo: find(/메모|비고/) };
     // 영주사랑 상품권: 이름은 가려져 있어도 휴대폰 번호(010-****-1234) 칸이 따로 있으면 뒷자리 4개로 찾아요
     col.phone = find(/휴대폰|핸드폰|전화|연락처|폰번호/);
+    col.time = col.date >= 0 && !/일시/.test(head[col.date]) ? find(/시간|시각/) : -1; // 결제날짜·결제시간이 따로 있으면 합쳐요
     if ((col.payer < 0 && col.phone < 0) || col.amount < 0) throw new Error(bank ? '입금자 또는 입금액 칸을 찾지 못했어요' : '결제자(또는 휴대폰 번호)·결제금액 칸을 찾지 못했어요');
     const get = (r, k) => (col[k] >= 0 ? String(r[col[k]] ?? '').trim() : '');
     const out = [];
     grid.slice(hi + 1).forEach((r, k) => {
       let payer = get(r, 'payer');
-      const ph = get(r, 'phone').replace(/[^0-9*]/g, '');
+      let ph = get(r, 'phone').replace(/[^0-9*]/g, '');
+      if (/^\d{1,3}$/.test(ph)) ph = ph.padStart(4, '0'); // 엑셀이 앞자리 0을 지운 경우 (0923 → 923)
       const last4 = /\d{4}$/.test(ph) ? ph.slice(-4) : '';
       if (last4 && !/\(\d{4}\)\s*$/.test(payer)) payer = `${payer.replace(/\s+/g, '') || '***'}(${last4})`;
-      const row = { date: excelDate(get(r, 'date')), method: bank ? '계좌이체' : get(r, 'method'), payer, amount: get(r, 'amount'), status: get(r, 'status'), memo: get(r, 'memo') };
+      let dv = get(r, 'date'); const tv = get(r, 'time');
+      if (/^\d{5}$/.test(dv) && /^0?\.\d+$/.test(tv)) dv = String(Number(dv) + Number(tv));
+      else if (/^\d{4}\D\d{1,2}\D\d{1,2}$/.test(dv) && /^\d{1,2}:\d{2}/.test(tv)) dv = `${dv} ${tv}`;
+      const row = { date: excelDate(dv), method: bank ? '계좌이체' : get(r, 'method'), payer, amount: get(r, 'amount'), status: get(r, 'status'), memo: get(r, 'memo') };
       if (row.payer && row.amount && Number(String(row.amount).replace(/[^0-9]/g, '')) > 0) { Object.defineProperty(row, '_line', { value: hi + 1 + k }); out.push(row); }
     });
     Object.defineProperty(out, '_grid', { value: grid }); Object.defineProperty(out, '_head', { value: hi });
@@ -6110,7 +6115,19 @@
         const byLine = new Map();
         rows.forEach((r, k) => { const o = original[r.i != null ? r.i : k]; if (o) byLine.set(o._line, r); });
         const width = Math.max(...g.slice(hi).map((x) => x.length));
-        const pad = (x) => { const a = x.map((c) => (/^-?[1-9]\d{0,11}$/.test(String(c).trim()) ? Number(c) : c)); while (a.length < width) a.push(''); return a; };
+        // 엑셀 날짜 숫자(46327)는 2026-10-31처럼, 시간 숫자(0.4)는 09:36처럼 바꿔서 적어요
+        const hd = g[hi].map((c) => String(c).replace(/\s/g, ''));
+        const fix = (c, i) => {
+          const t = String(c ?? '').trim(), hn = hd[i] || '';
+          if (/^\d+(\.\d+)?$/.test(t)) {
+            const v = Number(t);
+            if (/날짜|일자|일시|date/i.test(hn) && v >= 20000 && v < 80000) { const d0 = excelDate(t); return /일시/.test(hn) && v % 1 ? d0.slice(0, 16) : d0.slice(0, 10); }
+            if (/시간|시각|time/i.test(hn) && v >= 0 && v < 1) { const m = Math.round(v * 1440); return `${String(Math.floor(m / 60) % 24).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`; }
+            if (/핸드폰|휴대폰|전화|연락처|뒷자리/.test(hn) && t.length < 4 && !t.includes('.')) return t.padStart(4, '0');
+          }
+          return /^-?[1-9]\d{0,11}$/.test(t) && !/핸드폰|휴대폰|전화|연락처|뒷자리/.test(hn) ? Number(t) : c;
+        };
+        const pad = (x) => { const a = x.map(fix); while (a.length < width) a.push(''); return a; };
         const out = [[...pad(g[hi]), '학생', '학교·학년', '대조 결과', '찾은 근거']];
         g.slice(hi + 1).forEach((x, k) => {
           const r = byLine.get(hi + 1 + k);
