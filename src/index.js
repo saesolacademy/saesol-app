@@ -3157,6 +3157,97 @@ route('POST', '/api/attendance', async ({ db, env, user, body }) => {
   };
 });
 
+// ───────── 💳 교육비 납부 현황 (원장 전용): 원장님 엑셀 항목 그대로 · 현금영수증 번호·금액 ─────────
+const SUBJ_SHORT = { 국어: '국', 영어: '영', 수학: '수' };
+route('GET', '/api/tuition-board', async ({ db, query }) => {
+  const month = /^\d{4}-\d{2}$/.test(query.month || '') ? query.month : today().slice(0, 7);
+  const settings = await getSettings(db);
+  const di = discountItems(settings), xi = extraItems(settings);
+  const ratio = (() => { try { return JSON.parse(settings.tuition_ratio || '{}') || {}; } catch { return {}; } })();
+  const owner = await q.first(db, `SELECT id, name FROM users WHERE role = 'owner' ORDER BY id LIMIT 1`);
+  const pays = await q.all(db, `SELECT * FROM payments WHERE kind = '교육비' AND month = ? ORDER BY paid_date, id`, month);
+  const paidIds = new Set(pays.map((p) => p.student_id));
+  const students = (await q.all(db, `SELECT id, name, school, grade, status, family_id FROM students`)).filter((s) => s.status === '재원' || paidIds.has(s.id));
+  const enr = await q.all(db, `SELECT e.student_id, c.id AS course_id, c.name AS course_name, c.subject, c.teacher_id, IFNULL(e.fee, c.fee) AS fee FROM enrollments e JOIN courses c ON c.id = e.course_id WHERE c.active = 1`);
+  const sd = await q.all(db, 'SELECT student_id, item_id FROM student_discounts');
+  const crs = await q.all(db, 'SELECT * FROM cash_receipts WHERE month = ? ORDER BY id', month);
+  const tUsers = new Map((await q.all(db, `SELECT id, name FROM users WHERE role IN ('owner','teacher')`)).map((u) => [u.id, u.name]));
+  const teacherTotals = new Map();
+  const rows = students.map((s) => {
+    const my = enr.filter((e) => e.student_id === s.id);
+    const subj = { 국: 0, 영: 0, 수: 0 }, byT = {};
+    let gross = 0;
+    const mine = new Set(sd.filter((x) => x.student_id === s.id).map((x) => x.item_id));
+    const dis = di.filter((i) => mine.has(i.id));
+    const FAM = /형제|자매|남매|가족/;
+    const sib = dis.filter((i) => FAM.test(i.name || '')).reduce((a, i) => a + (Number(i.amount) || 0), 0);
+    const sub = dis.filter((i) => !FAM.test(i.name || '')).reduce((a, i) => a + (Number(i.amount) || 0), 0);
+    const extra = xi.filter((i) => mine.has(i.id)).reduce((a, i) => a + (Number(i.amount) || 0), 0);
+    // 선생님 매출 = 반 수강료 − 나눠 맡은 할인 (원장님 규칙)
+    //  · 과목 할인: 과목 수대로 똑같이 (2과목 2만 → 1만씩). 3과목 이상이고 국어가 있으면 국어 2만, 나머지는 다른 과목끼리 똑같이 (4만 → 영1·수1·국2, 5만 → 영1.5·수1.5·국2)
+    //  · 가족(형제) 할인·추가 수업료: 과목 수대로 똑같이
+    const paidC = my.filter((e) => (Number(e.fee) || 0) > 0);
+    const share = new Map(paidC.map((e) => [e, 0]));
+    const even = (amt, list) => { if (!list.length || !amt) return; const base = Math.floor(amt / list.length); let left = amt - base * list.length; list.forEach((e) => { const add = left > 0 ? 1 : 0; left -= add; share.set(e, share.get(e) + base + add); }); };
+    const kor = paidC.filter((e) => e.subject === '국어');
+    if (sub && paidC.length >= 3 && kor.length && paidC.length > kor.length) {
+      const k = Math.min(sub, 20000); even(k, kor); even(sub - k, paidC.filter((e) => e.subject !== '국어'));
+    } else even(sub, paidC);
+    even(sib, paidC);
+    even(-extra, paidC);
+    for (const e of my) {
+      const f = Number(e.fee) || 0; gross += f;
+      const k = SUBJ_SHORT[e.subject]; if (k) subj[k] += f;
+      const tid = e.teacher_id && tUsers.has(e.teacher_id) ? e.teacher_id : owner ? owner.id : 0;
+      byT[tid] = (byT[tid] || 0) + Math.max(0, f - (share.get(e) || 0));
+    }
+    for (const [tid, v] of Object.entries(byT)) teacherTotals.set(Number(tid), (teacherTotals.get(Number(tid)) || 0) + v);
+    const fee = Math.max(0, gross - sub - sib + extra);
+    const ps = pays.filter((p) => p.student_id === s.id);
+    const paid = ps.reduce((a, p) => a + (Number(p.amount) || 0), 0);
+    // 과목 표시: 몬스터매스는 '몬매', 나머지는 국·영·수 줄임말
+    const tags = [...new Set(my.map((e) => (/몬스터|몬매/.test(e.course_name || '') ? '몬매' : SUBJ_SHORT[e.subject] || (e.subject || '').slice(0, 1))))];
+    const order = ['몬매', '국', '영', '수'];
+    tags.sort((a, b) => (order.indexOf(a) + 9) % 13 - (order.indexOf(b) + 9) % 13);
+    const cr = crs.filter((c) => c.student_id === s.id);
+    // 비율제: 고등학생이면 고등 %, 나머지(유·초·중)는 초중등 %
+    const high = /고\s*\d/.test(s.grade || '') || /(고|고등학교|여고)$/.test(String(s.school || '').trim());
+    const ratio_amt = {};
+    for (const [tid, rr] of Object.entries(ratio)) { const pct = typeof rr === 'object' ? Number(high ? rr.h : rr.e) || 0 : Number(rr) || 0; if (pct && byT[tid]) ratio_amt[tid] = Math.round((byT[tid] * pct) / 100); }
+    return {
+      id: s.id, name: s.name, school: s.school, grade: s.grade, status: s.status, high, ratio_amt,
+      subjects: tags.join(''), subj, gross, net: Object.values(byT).reduce((a, v) => a + v, 0), sub_disc: sub, sib_disc: sib, extra, fee, by_teacher: byT,
+      paid, state: tuitionStatus(fee, paid).state, due: Math.max(0, fee - paid),
+      pay_dates: [...new Set(ps.map((p) => p.paid_date))], methods: [...new Set(ps.map((p) => p.method).filter(Boolean))], payments: ps.map((p) => ({ id: p.id, date: p.paid_date, amount: p.amount, method: p.method })),
+      receipts: cr.map((c) => ({ id: c.id, no: c.no, amount: c.amount, issued_date: c.issued_date, memo: c.memo })), receipt_total: cr.reduce((a, c) => a + (Number(c.amount) || 0), 0),
+    };
+  });
+  // 학년 순서: 유치(세) → 초 → 중 → 고 → 그 밖
+  const gkey = (r) => { const g = String(r.grade || ''); const m = g.match(/(\d+)\s*세/); if (m) return [0, Number(m[1])]; const n = g.match(/(유|초|중|고)\s*(\d)/); if (n) return [{ 유: 0, 초: 1, 중: 2, 고: 3 }[n[1]], Number(n[2])]; return [4, 0]; };
+  rows.sort((a, b) => { const x = gkey(a), y = gkey(b); return x[0] - y[0] || x[1] - y[1] || a.name.localeCompare(b.name, 'ko'); });
+  const rOf = (id) => { const rr = ratio[id]; if (!rr) return null; return typeof rr === 'object' ? { e: Number(rr.e) || 0, h: Number(rr.h) || 0 } : { e: Number(rr) || 0, h: Number(rr) || 0 }; };
+  const teachers = [...teacherTotals.keys()].map((id) => ({ id, name: tUsers.get(id) || '담당 없음', owner: owner && id === owner.id, ratio: rOf(id) }))
+    .sort((a, b) => (b.owner - a.owner) || a.name.localeCompare(b.name, 'ko'));
+  return { month, rows, teachers };
+}, OWNER);
+route('PUT', '/api/tuition-board/ratio', async ({ db, body }) => {
+  const out = {};
+  const pct = (v) => { const n = Number(v); return n > 0 && n <= 100 ? n : 0; };
+  for (const [k, v] of Object.entries(body.ratio || {})) { if (!(Number(k) > 0)) continue; const e = pct(v && typeof v === 'object' ? v.e : v), h = pct(v && typeof v === 'object' ? v.h : v); if (e || h) out[k] = { e, h }; }
+  await q.run(db, 'INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)', 'tuition_ratio', JSON.stringify(out));
+  return { ok: true, ratio: out };
+}, OWNER);
+// 현금영수증: 학생·월마다 여러 줄 (발급일·번호·금액·메모)를 통째로 저장
+route('PUT', '/api/cash-receipts', async ({ db, user, body }) => {
+  const sid = Number(body.student_id), month = String(body.month || '');
+  if (!sid || !/^\d{4}-\d{2}$/.test(month)) fail(400, '학생과 월을 확인해 주세요');
+  if (!(await q.first(db, 'SELECT id FROM students WHERE id = ?', sid))) fail(404, '학생을 찾을 수 없어요');
+  const items = (Array.isArray(body.items) ? body.items : []).slice(0, 20).map((i) => ({ no: clean(i.no), amount: won0(i.amount), issued_date: isDate(i.issued_date) ? i.issued_date : null, memo: clean(i.memo) })).filter((i) => i.no || i.amount);
+  const stmts = [db.prepare('DELETE FROM cash_receipts WHERE student_id = ? AND month = ?').bind(sid, month)];
+  for (const i of items) stmts.push(db.prepare('INSERT INTO cash_receipts (student_id, month, no, amount, issued_date, memo, created_by) VALUES (?, ?, ?, ?, ?, ?, ?)').bind(sid, month, i.no, i.amount, i.issued_date, i.memo, user.id));
+  await db.batch(stmts);
+  return { ok: true, n: items.length };
+}, OWNER);
 // ───────── 영주사랑(지역화폐) 결제 대조 ─────────
 // 결제자 "최*희(2650)" = 학부모 이름 첫·끝 글자 + 핸드폰 뒷자리 4개
 // 메모에 학생 이름이 있으면 그 학생으로 확정합니다.

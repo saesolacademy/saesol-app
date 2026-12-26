@@ -7,6 +7,18 @@
 //   student = 학생 (나중에 학생 앱을 붙일 때 사용. users.student_id 로 학생과 연결)
 
 export const SCHEMA = [
+  // 🧾 현금영수증 (학생 × 월, 한 달치 모아서 발급 · 여러 줄 가능)
+  `CREATE TABLE IF NOT EXISTS cash_receipts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    student_id INTEGER NOT NULL,
+    month TEXT NOT NULL,
+    no TEXT,
+    amount INTEGER NOT NULL DEFAULT 0,
+    issued_date TEXT,
+    memo TEXT,
+    created_by INTEGER,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  )`,
   `CREATE TABLE IF NOT EXISTS users (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     login_id TEXT NOT NULL UNIQUE,

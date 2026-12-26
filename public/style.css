@@ -791,3 +791,12 @@ tr.cgrp td { background: #f3f8ea; border-top: 2px solid #d9ecb8; padding: 8px 10
 .ai-box { margin-top: 8px; padding: 8px 10px; border-radius: 10px; background: #f5f7f2; line-height: 1.55; }
 .ai-box.good { background: #eef8e6; }
 .ai-box.warn { background: #fff5e6; }
+/* 📋 교육비 납부 현황 */
+.tb-wrap { max-height: 70vh; overflow: auto; }
+.tb-table th { position: sticky; top: 0; background: #f3f9ea; z-index: 1; white-space: nowrap; font-size: 12px; }
+.tb-table td { font-size: 12.5px; white-space: nowrap; vertical-align: top; }
+.tb-table td.num { text-align: right; }
+.tb-table tfoot td { background: #fafdf6; font-weight: 600; border-top: 2px solid var(--line); }
+.tb-table tr.tb-unpaid td { background: #fff6f4; }
+.tb-table .tb-rc { cursor: pointer; }
+.tb-table .tb-rc:hover { background: #eef8e6; }

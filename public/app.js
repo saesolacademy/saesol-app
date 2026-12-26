@@ -248,7 +248,7 @@
   // ───────── 메뉴 ─────────
   const NAV = [
     { group: null, items: [['', '🏠', '대시보드']] },
-    { group: '원장 전용', owner: true, items: [['teachers', '👥', '선생님 계정'], ['work', '🏫', '학원 접속 기록'], ['courses', '🗂️', '반 관리'], ['timetable', '📅', '선생님 시간표'], ['periods', '🗓️', '피드백 기간'], ['bills', '🧾', '청구서 보내기'], ['receipts', '📒', '영수증 원부'], ['payimport', '💳', '결제·입금 대조'], ['finance', '💰', '매출·수익 🔒'], ['reports', '📊', '학습 보고서'], ['settings', '⚙️', '설정']] },
+    { group: '원장 전용', owner: true, items: [['teachers', '👥', '선생님 계정'], ['work', '🏫', '학원 접속 기록'], ['courses', '🗂️', '반 관리'], ['timetable', '📅', '선생님 시간표'], ['periods', '🗓️', '피드백 기간'], ['bills', '🧾', '청구서 보내기'], ['receipts', '📒', '영수증 원부'], ['tuition', '📋', '교육비 납부 현황'], ['payimport', '💳', '결제·입금 대조'], ['finance', '💰', '매출·수익 🔒'], ['reports', '📊', '학습 보고서'], ['settings', '⚙️', '설정']] },
     { group: '학생 관리', items: [['attendance', '✅', '출결·수업 일지'], ['makeup', '🔁', '보강 수업'], ['online', '💻', 'LEDDI·과제반', 'owner'], ['word', '📝', '단어시험 채점'], ['exams', '🏆', '시험 점수'], ['analysis', '📑', '시험지 분석'], ['library', '📖', '도서 대여'], ['hwphotos', '📸', '숙제 사진'], ['logs', '📒', '일지 모아 보기'], ['progress', '📈', '진도표'], ['feedback', '📝', '피드백 작성'], ['risks', '🚨', '이탈 신호 관리'], ['messages', '📨', '피드백·문자 발송 기록'], ['consultations', '💬', '상담 정리']] },
     { group: '기본 정보', items: [['students', '🎒', '학생 명부'], ['schools', '🏫', '영주 학교 정보'], ['books', '📚', '교재 관리'], ['courses', '🗂️', '반 학생 넣기', 'manager']] },
   ];
@@ -336,7 +336,7 @@
   // 표가 있는 화면에는 언제나 [⬇ 엑셀] 버튼을 달아요 (학생 명부·매출은 따로 있어요)
   const XLS_TITLES = { library: '도서대여', attendance: '출결', logs: '일지모아보기', progress: '진도표', messages: '문자발송기록', consultations: '상담', books: '교재', bills: '청구서', courses: '반', teachers: '선생님', risks: '이탈신호', payimport: '입금대조', feedback: '피드백' };
   function addXlsButton(main, key) {
-    if (SCORE || key === 'students' || key === 'finance' || key === 'timetable' || key === 'makeup' || key === 'online' || key === 'riy' || key === 'reports' || key === 'work' || key === 'schools' || key === '' || $('#xlsBtn', main)) return;
+    if (SCORE || key === 'students' || key === 'tuition' || key === 'finance' || key === 'timetable' || key === 'makeup' || key === 'online' || key === 'riy' || key === 'reports' || key === 'work' || key === 'schools' || key === '' || $('#xlsBtn', main)) return;
     const head = $('.page-head', main);
     if (!head) return;
     const btn = document.createElement('button');
@@ -5997,6 +5997,96 @@
       w.document.open(); w.document.write(html); w.document.close();
     };
   }
+  // ───────── 📋 교육비 납부 현황 (원장 전용) — 원장님 엑셀 항목 그대로 ─────────
+  async function pageTuition(el, parts, query) {
+    const month = /^\d{4}-\d{2}$/.test(query.month || '') ? query.month : thisMonth();
+    const d = await api('GET', `/api/tuition-board?month=${month}`);
+    const yy = month.slice(2, 4), mm = Number(month.slice(5));
+    let flt = query.f || '';
+    const n0 = (v) => (v ? won(v).replace('원', '') : '');
+    const dt = (x) => x.slice(5).replace('-', '/');
+    const stChip = (r) => r.state === '완납' ? '<span class="chip green">완납</span>' : r.state === '부분' ? `<span class="chip orange">${n0(r.due)} 남음</span>` : r.state === '미납' ? '<span class="chip red">미납</span>' : '';
+    const T = d.teachers;
+    const ratioT = T.filter((t) => t.ratio);
+    const head = ['번호', '학년', '이름', '과목', '국', '영', '수', '교육비', '납입날짜', '결제방법', '현금영수증', '발급', '과목 할인', '형제 할인', ...T.map((t) => t.name), '총교육비', ...ratioT.map((t) => `${t.name} 비율제`)];
+    const cells = (r, i) => [i + 1, r.grade || '', r.name, r.subjects, r.subj.국 || '', r.subj.영 || '', r.subj.수 || '', r.fee || '', r.pay_dates.join(', '), r.methods.join(', '),
+      r.receipts.map((c) => c.no).filter(Boolean).join(', '), r.receipt_total || '', r.sub_disc || '', r.sib_disc || '', ...T.map((t) => r.by_teacher[t.id] || ''), r.net || '', ...ratioT.map((t) => r.ratio_amt[t.id] || '')];
+    const draw = () => {
+      const list = d.rows.filter((r) => !flt || (flt === 'unpaid' ? r.state === '미납' || r.state === '부분' : flt === 'noreceipt' ? r.paid > r.receipt_total : true));
+      const sum = (f) => list.reduce((a, r) => a + (Number(f(r)) || 0), 0);
+      const cnt = (f) => d.rows.filter(f).length;
+      el.innerHTML = `
+        <div class="page-head"><div><h1>📋 교육비 납부 현황 (${yy}년 ${mm}월)</h1><p>학생 명부에 들어가지 않아도 이번 달 납부·현금영수증을 한눈에 봐요. 수강료·할인은 반 관리·학생 할인 설정에서, 납입은 수납 기록·결제 대조에서 자동으로 채워져요.</p></div>
+          <div class="row"><input type="month" id="tbM" value="${month}" style="width:170px"><button class="btn" id="tbRatio">⚙ 비율제</button><button class="btn primary" id="tbXls">⬇ 백업 엑셀</button></div></div>
+        <div class="card">
+          <div class="row" style="gap:6px">${[['', `전체 ${d.rows.length}`], ['unpaid', `미납·부분 ${cnt((r) => r.state === '미납' || r.state === '부분')}`], ['noreceipt', `현금영수증 덜 발급 ${cnt((r) => r.paid > r.receipt_total)}`]].map(([k, l]) => `<button class="btn sm ${flt === k ? 'primary' : ''}" data-f="${k}">${l}</button>`).join('')}
+            <span class="space"></span><span class="small muted">교육비 합계 <b>${won(sum((r) => r.fee))}</b> · 받은 돈 <b>${won(sum((r) => r.paid))}</b> · 현금영수증 <b>${won(sum((r) => r.receipt_total))}</b></span></div>
+          <div class="table-wrap mt tb-wrap"><table class="list tb-table"><thead><tr>${head.map((x) => `<th>${h(x)}</th>`).join('')}</tr></thead>
+            <tbody>${list.map((r, i) => `<tr class="${r.state === '미납' ? 'tb-unpaid' : ''}">
+              <td>${i + 1}</td><td>${h(r.grade || '')}</td><td><a href="#/students/${r.id}"><b>${h(r.name)}</b></a>${r.status !== '재원' ? ` <span class="chip">${h(r.status)}</span>` : ''}</td><td>${h(r.subjects)}</td>
+              <td class="num">${n0(r.subj.국)}</td><td class="num">${n0(r.subj.영)}</td><td class="num">${n0(r.subj.수)}</td>
+              <td class="num"><b>${n0(r.fee)}</b><div>${stChip(r)}</div></td>
+              <td class="small">${r.pay_dates.map(dt).join('<br>')}<div><button class="linkbtn small" data-pay="${r.id}">＋ 수납</button></div></td>
+              <td class="small">${h(r.methods.join(', '))}</td>
+              <td class="small tb-rc" data-rc="${r.id}" title="눌러서 현금영수증 번호·금액 적기">${r.receipts.length ? r.receipts.map((c) => `${h(c.no || '(번호 없음)')}${r.receipts.length > 1 ? ` <span class="muted">${n0(c.amount)}</span>` : ''}`).join('<br>') : '<span class="muted">＋ 적기</span>'}</td>
+              <td class="num tb-rc" data-rc="${r.id}">${n0(r.receipt_total)}${r.paid > r.receipt_total && r.receipts.length ? `<div class="small orange-t">${n0(r.paid - r.receipt_total)} 덜 발급</div>` : ''}</td>
+              <td class="num">${n0(r.sub_disc)}</td><td class="num">${n0(r.sib_disc)}</td>
+              ${T.map((t) => `<td class="num">${n0(r.by_teacher[t.id])}</td>`).join('')}
+              <td class="num">${n0(r.net)}</td>${ratioT.map((t) => `<td class="num" title="${r.high ? '고등' : '초중등'} ${r.high ? t.ratio.h : t.ratio.e}%">${n0(r.ratio_amt[t.id])}</td>`).join('')}</tr>`).join('')}</tbody>
+            <tfoot><tr><td colspan="4"><b>합계</b></td><td class="num">${n0(sum((r) => r.subj.국))}</td><td class="num">${n0(sum((r) => r.subj.영))}</td><td class="num">${n0(sum((r) => r.subj.수))}</td><td class="num"><b>${n0(sum((r) => r.fee))}</b></td><td></td><td></td><td></td><td class="num">${n0(sum((r) => r.receipt_total))}</td><td class="num">${n0(sum((r) => r.sub_disc))}</td><td class="num">${n0(sum((r) => r.sib_disc))}</td>${T.map((t) => `<td class="num">${n0(sum((r) => r.by_teacher[t.id]))}</td>`).join('')}<td class="num">${n0(sum((r) => r.net))}</td>${ratioT.map((t) => `<td class="num">${n0(sum((r) => r.ratio_amt[t.id]))}</td>`).join('')}</tr></tfoot></table></div>
+          ${list.length ? '' : '<div class="empty">해당하는 학생이 없어요</div>'}
+          <div class="small muted mt">현금영수증 칸을 누르면 번호와 금액을 적을 수 있어요 (한 달치 모아서 · 여러 줄 가능). 선생님별 칸은 그 선생님 반 수강료에서 할인을 나눠 뺀 매출이에요 (과목 할인은 과목 수대로, 3과목이면 국어 2만·나머지 똑같이 · 가족 할인은 과목 수대로 똑같이).</div>
+        </div>`;
+      $('#tbM').onchange = (e) => { if (e.target.value) location.hash = `#/tuition?month=${e.target.value}`; };
+      $$('[data-f]', el).forEach((b) => (b.onclick = () => { flt = b.dataset.f; draw(); }));
+      $$('[data-rc]', el).forEach((c) => (c.onclick = () => receiptModal(d.rows.find((r) => r.id === Number(c.dataset.rc)))));
+      $$('[data-pay]', el).forEach((b) => (b.onclick = () => { const r = d.rows.find((x) => x.id === Number(b.dataset.pay)); payModal({ sid: r.id, name: r.name, kind: '교육비', month, amount: r.due || '', sub: `${mm}월 교육비 ${won(r.fee)} 중 ${won(r.paid)} 받음`, done: () => pageTuition(el, parts, { ...query, f: flt }) }); }));
+      $('#tbXls').onclick = () => {
+        const rows = d.rows;
+        const main = [[`교육비 납부 현황(${yy}년 ${mm}월)`], head, ...rows.map(cells)];
+        main.push(['합계', '', '', '', ...[4, 5, 6, 7].map((k) => rows.reduce((a, r, i) => a + (Number(cells(r, i)[k]) || 0), 0)), '', '', '', rows.reduce((a, r) => a + r.receipt_total, 0), rows.reduce((a, r) => a + r.sub_disc, 0), rows.reduce((a, r) => a + r.sib_disc, 0), ...T.map((t) => rows.reduce((a, r) => a + (r.by_teacher[t.id] || 0), 0)), rows.reduce((a, r) => a + r.net, 0), ...ratioT.map((t) => rows.reduce((a, r) => a + (r.ratio_amt[t.id] || 0), 0))]);
+        const rc = [['이름', '학년', '발급일', '현금영수증 번호', '발급 금액', '메모', '그달 받은 돈']];
+        rows.forEach((r) => r.receipts.forEach((c) => rc.push([r.name, r.grade || '', c.issued_date || '', c.no || '', c.amount || 0, c.memo || '', r.paid])));
+        const py = [['이름', '학년', '납입날짜', '금액', '결제방법']];
+        rows.forEach((r) => r.payments.forEach((p) => py.push([r.name, r.grade || '', p.date, p.amount, p.method || ''])));
+        downloadXlsx(`교육비납부현황_${month}.xlsx`, [{ name: `${mm}월 납부 현황`, rows: main }, { name: '현금영수증', rows: rc }, { name: '납입 내역', rows: py }]);
+        toast('백업 엑셀을 내려받았어요');
+      };
+      $('#tbRatio').onclick = () => modal({
+        title: '⚙ 비율제 선생님', submitText: '저장',
+        body: `<div class="small muted">비율제로 정산하는 선생님만 % 를 적어 주세요. 학생이 고등학생이면 고등 %, 유·초·중이면 초중등 % 로 그 선생님 매출(할인 나눠 뺀 금액)에 곱해서 "○○ 비율제" 칸에 나와요.</div>
+          ${T.filter((t) => !t.owner).map((t) => `<div class="mt-s"><b>${h(t.name)}</b><div class="grid g2"><label class="field"><span>초중등 (유·초·중) %</span><input type="number" name="e${t.id}" min="0" max="100" step="0.1" value="${t.ratio ? t.ratio.e || '' : ''}" placeholder="비율제가 아니면 비워 두세요"></label><label class="field"><span>고등 %</span><input type="number" name="h${t.id}" min="0" max="100" step="0.1" value="${t.ratio ? t.ratio.h || '' : ''}"></label></div></div>`).join('') || '<div class="muted mt">선생님 반이 없어요</div>'}`,
+        onSubmit: async (v) => {
+          const ratio = {}; for (const t of T) { const e = Number(v['e' + t.id]) || 0, hh = Number(v['h' + t.id]) || 0; if (e || hh) ratio[t.id] = { e, h: hh }; }
+          await api('PUT', '/api/tuition-board/ratio', { ratio }); toast('저장했어요'); pageTuition(el, parts, { ...query, f: flt });
+        },
+      });
+    };
+    const receiptModal = (r) => {
+      const items = r.receipts.length ? r.receipts.map((c) => ({ ...c })) : [{ no: '', amount: r.paid || '', issued_date: todayStr(), memo: '' }];
+      const line = (c, i) => `<div class="row rc-line" style="gap:6px;margin-top:6px"><input type="date" name="d${i}" value="${h(c.issued_date || '')}" style="width:150px"><input type="text" name="n${i}" value="${h(c.no || '')}" placeholder="현금영수증 승인번호" style="flex:1"><input type="text" name="a${i}" inputmode="numeric" value="${c.amount || ''}" placeholder="발급 금액" style="width:120px"><input type="text" name="m${i}" value="${h(c.memo || '')}" placeholder="메모" style="width:120px"><button type="button" class="btn sm" data-rm="${i}">✕</button></div>`;
+      modal({
+        title: `🧾 ${r.name} · ${mm}월 현금영수증`, wide: true, submitText: '저장',
+        body: `<div class="small muted">${mm}월 교육비 ${won(r.fee)} · 받은 돈 <b>${won(r.paid)}</b>${r.payments.length > 1 ? ` (${r.payments.length}번 나눠 냄: ${r.payments.map((p) => `${dt(p.date)} ${won(p.amount)}`).join(', ')})` : ''}</div>
+          <div id="rcLines">${items.map(line).join('')}</div>
+          <div class="row mt-s"><button type="button" class="btn sm" id="rcAdd">＋ 한 줄 더</button><span class="space"></span><span class="small" id="rcSum"></span></div>`,
+        onOpen: (f) => {
+          const sync = () => { items.forEach((c, i) => { if (!$(`[name=n${i}]`, f)) return; c.issued_date = $(`[name=d${i}]`, f).value; c.no = $(`[name=n${i}]`, f).value; c.amount = $(`[name=a${i}]`, f).value; c.memo = $(`[name=m${i}]`, f).value; }); };
+          const total = () => { const t = items.reduce((a, c) => a + (Number(String(c.amount).replace(/[^0-9]/g, '')) || 0), 0); $('#rcSum', f).innerHTML = `발급 합계 <b>${won(t)}</b>${r.paid > t ? ` · <span class="orange-t">${won(r.paid - t)} 덜 발급</span>` : r.paid < t ? ` · <span class="red-t">받은 돈보다 ${won(t - r.paid)} 많아요</span>` : ' · ✅ 받은 돈과 같아요'}`; };
+          const redraw = () => { $('#rcLines', f).innerHTML = items.map(line).join(''); bind(); total(); };
+          const bind = () => { $$('#rcLines input', f).forEach((x) => (x.oninput = () => { sync(); total(); })); $$('[data-rm]', f).forEach((b) => (b.onclick = () => { sync(); items.splice(Number(b.dataset.rm), 1); redraw(); })); };
+          $('#rcAdd', f).onclick = () => { sync(); items.push({ no: '', amount: '', issued_date: todayStr(), memo: '' }); redraw(); };
+          bind(); total();
+        },
+        onSubmit: async (v, f) => {
+          const out = items.map((c, i) => ({ issued_date: v['d' + i], no: v['n' + i], amount: v['a' + i], memo: v['m' + i] })).filter((c) => c.no || c.amount);
+          await api('PUT', '/api/cash-receipts', { student_id: r.id, month, items: out });
+          toast('현금영수증을 저장했어요'); pageTuition(el, parts, { ...query, f: flt });
+        },
+      });
+    };
+    draw();
+  }
   async function pagePayImport(el) {
     el.innerHTML = `
       <div class="page-head"><div><h1>결제·입금 대조</h1><p>영주사랑 결제 엑셀이나 은행 입출금 내역 엑셀을 올리면, 학부모 이름·핸드폰 뒷자리·입금자명·메모로 학생을 찾아 수납 기록을 넣어 드려요.</p></div></div>
@@ -6655,6 +6745,7 @@
     periods: { render: pagePeriods, owner: true },
     teachers: { render: pageTeachers, owner: true },
     settings: { render: pageSettings, owner: true },
+    tuition: { render: pageTuition, owner: true },
     payimport: { render: pagePayImport, owner: true },
     receipts: { render: pageReceipts, owner: true },
     bills: { render: pageBills, owner: true },
