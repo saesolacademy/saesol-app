@@ -6023,14 +6023,15 @@
       el.innerHTML = `
         <div class="page-head"><div><h1>📋 교육비 납부 현황 (${yy}년 ${mm}월)</h1><p>학생 명부에 들어가지 않아도 이번 달 납부·현금영수증을 한눈에 봐요. 수강료·할인은 반 관리·학생 할인 설정에서, 납입은 수납 기록·결제 대조에서 자동으로 채워져요.</p></div>
           <div class="row"><input type="month" id="tbM" value="${month}" style="width:170px"><button class="btn" id="tbCr">🧾 발급 대상 결제</button><button class="btn" id="tbRatio">⚙ 비율제</button><button class="btn primary" id="tbXls">⬇ 백업 엑셀</button></div></div>
-        <div class="card">
+        ${d.calc_on ? '' : `<div class="card" style="background:#fff8e6"><b>📅 ${yy}년 ${mm}월은 교육비를 계산하지 않아요.</b> <span class="small">교육비·미납 계산은 <b>${Number(d.tuition_start.slice(0, 4))}년 ${Number(d.tuition_start.slice(5))}월</b>부터예요. 이 달은 받은 돈·현금영수증 기록만 보여요.</span> <button class="btn sm" id="tbStart">시작 달 바꾸기</button></div>`}
+        <div class="card ${d.calc_on ? '' : 'mt'}">
           <div class="row" style="gap:6px">${[['', `전체 ${d.rows.length}`], ['unpaid', `미납·부분 ${cnt((r) => r.state === '미납' || r.state === '부분')}`], ['noreceipt', `현금영수증 덜 발급 ${cnt((r) => r.cr_need > r.receipt_total)}`]].map(([k, l]) => `<button class="btn sm ${flt === k ? 'primary' : ''}" data-f="${k}">${l}</button>`).join('')}
             <span class="space"></span><span class="small muted">교육비 합계 <b>${won(sum((r) => r.fee))}</b> · 받은 돈 <b>${won(sum((r) => r.paid))}</b> · 현금영수증 <b>${won(sum((r) => r.receipt_total))}</b> / 발급 대상 ${won(sum((r) => r.cr_need))}</span></div>
           <div class="table-wrap mt tb-wrap"><table class="list tb-table"><thead><tr>${head.map((x) => `<th>${h(x)}</th>`).join('')}</tr></thead>
             <tbody>${list.map((r, i) => `<tr class="${r.state === '미납' ? 'tb-unpaid' : ''}">
               <td>${i + 1}</td><td>${h(r.grade || '')}</td><td><a href="#/students/${r.id}"><b>${h(r.name)}</b></a>${r.status !== '재원' ? ` <span class="chip">${h(r.status)}</span>` : ''}</td><td>${h(r.subjects)}</td>
               <td class="num">${n0(r.subj.국)}</td><td class="num">${n0(r.subj.영)}</td><td class="num">${n0(r.subj.수)}</td>
-              <td class="num"><b>${n0(r.fee)}</b><div>${stChip(r)}</div></td>
+              <td class="num tb-fee" data-fee="${r.id}" title="${d.calc_on ? '눌러서 이달 교육비 직접 정하기 (첫 달 등)' : ''}">${d.calc_on ? `<b>${n0(r.fee)}</b>${r.override ? '<div><span class="chip gold" title="직접 정한 교육비">✏ 직접</span></div>' : ''}<div>${stChip(r)}</div>` : '<span class="muted small">-</span>'}</td>
               <td class="small">${r.pay_dates.map(dt).join('<br>')}<div><button class="linkbtn small" data-pay="${r.id}">＋ 수납</button></div></td>
               <td class="small">${h(r.methods.join(', '))}</td>
               <td class="small tb-rc" data-rc="${r.id}" title="눌러서 발급번호·발급 금액 적기">${r.cr_no ? h(r.cr_no) : '<span class="muted">＋ 번호</span>'}</td>
@@ -6045,6 +6046,12 @@
       $('#tbM').onchange = (e) => { if (e.target.value) location.hash = `#/tuition?month=${e.target.value}`; };
       $$('[data-f]', el).forEach((b) => (b.onclick = () => { flt = b.dataset.f; draw(); }));
       $$('[data-rc]', el).forEach((c) => (c.onclick = () => receiptModal(d.rows.find((r) => r.id === Number(c.dataset.rc)))));
+      if (d.calc_on) $$('[data-fee]', el).forEach((c) => (c.onclick = () => feeModal(d.rows.find((r) => r.id === Number(c.dataset.fee)))));
+      if ($('#tbStart')) $('#tbStart').onclick = () => modal({
+        title: '📅 교육비 계산 시작 달', submitText: '저장',
+        body: `<div class="small muted">이 달부터 교육비·미납을 계산해요. 그 전 달은 청구서·학생 명부·납부 현황에서 교육비를 계산하지 않아요.</div><label class="field mt"><span>시작 달</span><input type="month" name="m" value="${d.tuition_start}" required></label>`,
+        onSubmit: async (v) => { await api('PUT', '/api/tuition-board/start', { month: v.m }); toast('저장했어요'); pageTuition(el, parts, { ...query, f: flt }); },
+      });
       $$('[data-pay]', el).forEach((b) => (b.onclick = () => { const r = d.rows.find((x) => x.id === Number(b.dataset.pay)); payModal({ sid: r.id, name: r.name, kind: '교육비', month, amount: r.due || '', sub: `${mm}월 교육비 ${won(r.fee)} 중 ${won(r.paid)} 받음`, done: () => pageTuition(el, parts, { ...query, f: flt }) }); }));
       $('#tbXls').onclick = () => {
         const rows = d.rows;
@@ -6074,6 +6081,26 @@
         },
       });
     };
+    // ✏ 이달 교육비 직접 정하기 (달 중간에 들어온 첫 달 등)
+    const feeModal = async (r) => {
+      const sg = await api('GET', `/api/tuition-override/suggest?student_id=${r.id}&month=${month}`).catch(() => null);
+      modal({
+        title: `✏ ${r.name} · ${mm}월 교육비`, submitText: '저장',
+        body: `<div class="small muted">원래 계산된 교육비 <b>${won(r.auto_fee)}</b> (수강료 ${won(r.gross)} − 할인 ${won(r.sub_disc + r.sib_disc)}${r.extra ? ` + 추가 ${won(r.extra)}` : ''})</div>
+          <div class="box mt-s small" id="sgBox">${sg ? sgHtml(sg) : '추천 금액을 불러오지 못했어요'}</div>
+          <div class="row mt-s small"><span>들어온 날</span><input type="date" id="sgFrom" value="${sg ? sg.start : `${month}-01`}" style="width:160px"><button type="button" class="btn sm" id="sgRe">다시 계산</button><button type="button" class="btn sm" id="sgUse">추천 금액 쓰기</button></div>
+          <label class="field mt"><span>${mm}월 교육비 (직접 정한 금액)</span><input type="text" name="amount" inputmode="numeric" value="${r.override ? r.override.amount : ''}" placeholder="비워 두면 원래 계산대로"></label>
+          <label class="field"><span>메모</span><input type="text" name="memo" value="${h((r.override && r.override.memo) || '')}" placeholder="예: 12/15 입학 첫 달"></label>
+          <div class="small muted">이 달에만 적용돼요. 다음 달부터는 원래 교육비로 돌아가요. 선생님 매출도 같은 비율로 맞춰져요.</div>`,
+        onOpen: (f) => {
+          let cur = sg;
+          $('#sgRe', f).onclick = async () => { try { cur = await api('GET', `/api/tuition-override/suggest?student_id=${r.id}&month=${month}&from=${$('#sgFrom', f).value}`); $('#sgBox', f).innerHTML = sgHtml(cur); } catch (e) { toast(e.message); } };
+          $('#sgUse', f).onclick = () => { if (cur) { $('[name=amount]', f).value = cur.amount; if (!$('[name=memo]', f).value) $('[name=memo]', f).value = `${dt(cur.start)} 입학 첫 달`; } };
+        },
+        onSubmit: async (v) => { await api('PUT', '/api/tuition-override', { student_id: r.id, month, amount: v.amount === '' ? null : v.amount, memo: v.memo }); toast(v.amount === '' ? '원래 계산대로 돌렸어요' : '이달 교육비를 정했어요'); pageTuition(el, parts, { ...query, f: flt }); },
+      });
+    };
+    const sgHtml = (sg) => `<b>📅 남은 수업으로 계산한 추천: ${won(sg.amount)}</b> <span class="muted">(${dt(sg.start)}부터)</span><br>${sg.items.map((i) => `${h(i.course)}: ${won(i.fee)} × ${i.left}/${i.total}회 = ${won(i.amount)}`).join('<br>')}${sg.discount ? `<br>할인 ${won(sg.discount)} × 같은 비율 = −${won(sg.discount_pro)}` : ''}<br><span class="muted">천 원 단위로 맞췄어요</span>`;
     const receiptModal = (r) => {
       const items = r.receipts.length ? r.receipts.map((c) => ({ ...c })) : [{ no: '', amount: r.cr_need || '', issued_date: todayStr(), memo: '' }];
       const line = (c, i) => `<div class="row rc-line" style="gap:6px;margin-top:6px"><input type="date" name="d${i}" value="${h(c.issued_date || '')}" style="width:160px"><input type="text" name="a${i}" inputmode="numeric" value="${c.amount || ''}" placeholder="발급 금액" style="width:140px"><input type="text" name="m${i}" value="${h(c.memo || '')}" placeholder="메모" style="flex:1"><input type="hidden" name="n${i}" value="${h(c.no || '')}"><button type="button" class="btn sm" data-rm="${i}">✕</button></div>`;

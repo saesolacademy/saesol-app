@@ -408,6 +408,16 @@ function tuitionStatus(fee, paid) {
   return { state: '미납', fee, paid, due: fee };
 }
 
+// 💳 교육비 계산 시작 달 (그 전 달은 앱에서 교육비·미납을 계산하지 않아요) + 달마다 직접 정한 교육비
+const TUITION_START_DEFAULT = '2027-01';
+const tuitionStart = (settings) => (/^\d{4}-\d{2}$/.test(settings.tuition_start || '') ? settings.tuition_start : TUITION_START_DEFAULT);
+async function tuitionCtx(db, month) {
+  const start = tuitionStart(await getSettings(db));
+  const on = month >= start;
+  const ov = on ? new Map((await q.all(db, 'SELECT student_id, amount, memo FROM tuition_overrides WHERE month = ?', month)).map((r) => [r.student_id, r])) : new Map();
+  return { start, on, ov, fee: (sid, auto) => (!on ? 0 : ov.has(sid) ? ov.get(sid).amount : auto) };
+}
+
 // 문자 받을 번호 (어머니 / 아버지 / 둘 다)
 function recipients(s) {
   const t = s.sms_target || '어머니';
@@ -459,6 +469,7 @@ route('GET', '/api/students', async ({ db, user, query }) => {
   );
   const view = view0;
   const disc = view.fees ? await discountTotals(db) : new Map();
+  const tc = await tuitionCtx(db, today().slice(0, 7));
   const xNames = new Map(extraItems(await getSettings(db)).map((i) => [i.id, i.name]));
   const xOf = new Map();
   for (const r of await q.all(db, "SELECT student_id, item_id FROM student_discounts WHERE item_id LIKE 'x%'")) if (xNames.has(r.item_id)) xOf.set(r.student_id, [...(xOf.get(r.student_id) || []), xNames.get(r.item_id)]);
@@ -466,7 +477,7 @@ route('GET', '/api/students', async ({ db, user, query }) => {
     const o = shapeStudent(s, view);
     if (!view.siblings) delete o.sibling_count;
     if (xOf.has(s.id)) o.extras = xOf.get(s.id);
-    if (view.tuition && view.fees) o.tuition = tuitionStatus(Math.max(0, s.fee_month - (disc.get(s.id) || 0)), s.tuition_paid);
+    if (view.tuition && view.fees && tc.on) o.tuition = tuitionStatus(tc.fee(s.id, Math.max(0, s.fee_month - (disc.get(s.id) || 0))), s.tuition_paid);
     if (view.bookpay) o.book_due = Math.max(0, s.book_total - s.book_paid), o.book_total = s.book_total, o.book_paid = s.book_paid;
     for (const k of ['fee_month', 'tuition_paid']) delete o[k];
     if (!view.bookpay) delete o.book_total, delete o.book_paid;
@@ -544,7 +555,9 @@ route('GET', '/api/students/:id', async ({ db, user, params }) => {
   }
   if (view.tuition) {
     out.tuition_paid_this_month = out.tuition.some((p) => p.month === month);
-    if (view.fees) out.tuition_status = tuitionStatus(out.monthly_fee, out.tuition.filter((p) => p.month === month).reduce((a, p) => a + p.amount, 0));
+    const tc = await tuitionCtx(db, month);
+    if (view.fees && tc.on) out.tuition_status = tuitionStatus(tc.fee(out.id, out.monthly_fee), out.tuition.filter((p) => p.month === month).reduce((a, p) => a + p.amount, 0));
+    if (view.fees && tc.ov.has(out.id)) out.tuition_override = tc.ov.get(out.id);
     // 달마다 합계 (나눠 낸 경우를 한 줄로)
     const byMonth = {};
     for (const p of out.tuition) if (p.month) (byMonth[p.month] = byMonth[p.month] || { month: p.month, paid: 0, count: 0 }), (byMonth[p.month].paid += p.amount), byMonth[p.month].count++;
@@ -3184,6 +3197,7 @@ route('GET', '/api/tuition-board', async ({ db, query }) => {
   const crs = await q.all(db, 'SELECT * FROM cash_receipts WHERE month = ? ORDER BY id', month);
   const tUsers = new Map((await q.all(db, `SELECT id, name FROM users WHERE role IN ('owner','teacher')`)).map((u) => [u.id, u.name]));
   const teacherTotals = new Map();
+  const tc = await tuitionCtx(db, month);
   const rows = students.map((s) => {
     const my = enr.filter((e) => e.student_id === s.id);
     const subj = { 국: 0, 영: 0, 수: 0 }, byT = {};
@@ -3212,8 +3226,12 @@ route('GET', '/api/tuition-board', async ({ db, query }) => {
       const tid = e.teacher_id && tUsers.has(e.teacher_id) ? e.teacher_id : owner ? owner.id : 0;
       byT[tid] = (byT[tid] || 0) + Math.max(0, f - (share.get(e) || 0));
     }
+    // 이달 교육비를 직접 정했으면(첫 달 등) 선생님 매출도 같은 비율로 줄여요 · 계산 시작 전 달은 0
+    const autoFee = Math.max(0, gross - sub - sib + extra);
+    const fee0 = tc.fee(s.id, autoFee);
+    if (fee0 !== autoFee) { const k2 = autoFee ? fee0 / autoFee : 0; let acc = 0; const keys = Object.keys(byT); keys.forEach((t2, j) => { const v = j === keys.length - 1 ? fee0 - acc : Math.round(byT[t2] * k2); acc += v; byT[t2] = Math.max(0, v); }); }
     for (const [tid, v] of Object.entries(byT)) teacherTotals.set(Number(tid), (teacherTotals.get(Number(tid)) || 0) + v);
-    const fee = Math.max(0, gross - sub - sib + extra);
+    const fee = fee0;
     const ps = pays.filter((p) => p.student_id === s.id);
     const paid = ps.reduce((a, p) => a + (Number(p.amount) || 0), 0);
     const cr_need = ps.filter((p) => needCr(p.method)).reduce((a, p) => a + (Number(p.amount) || 0), 0);
@@ -3229,7 +3247,7 @@ route('GET', '/api/tuition-board', async ({ db, query }) => {
     return {
       id: s.id, name: s.name, school: s.school, grade: s.grade, status: s.status, cr_no: s.cr_no || '', high, ratio_amt,
       subjects: tags.join(''), subj, gross, net: Object.values(byT).reduce((a, v) => a + v, 0), sub_disc: sub, sib_disc: sib, extra, fee, by_teacher: byT,
-      paid, cr_need, state: tuitionStatus(fee, paid).state, due: Math.max(0, fee - paid),
+      auto_fee: autoFee, override: tc.ov.get(s.id) || null, paid, cr_need, state: tc.on ? tuitionStatus(fee, paid).state : '-', due: Math.max(0, fee - paid),
       pay_dates: [...new Set(ps.map((p) => p.paid_date))], methods: [...new Set(ps.map((p) => p.method).filter(Boolean))], payments: ps.map((p) => ({ id: p.id, date: p.paid_date, amount: p.amount, method: p.method, cr: needCr(p.method) })),
       receipts: cr.map((c) => ({ id: c.id, no: c.no, amount: c.amount, issued_date: c.issued_date, memo: c.memo })), receipt_total: cr.reduce((a, c) => a + (Number(c.amount) || 0), 0),
     };
@@ -3242,7 +3260,44 @@ route('GET', '/api/tuition-board', async ({ db, query }) => {
     .sort((a, b) => (b.owner - a.owner) || a.name.localeCompare(b.name, 'ko'));
   const used = (await q.all(db, `SELECT DISTINCT method FROM payments WHERE method IS NOT NULL`)).flatMap((r) => String(r.method).split(/\s*,\s*/));
   const all_methods = [...new Set([...PAY_METHODS_ALL, ...used].filter(Boolean))];
-  return { month, rows, teachers, cr_methods: crMethods, all_methods };
+  return { month, rows, teachers, cr_methods: crMethods, all_methods, calc_on: tc.on, tuition_start: tc.start };
+}, OWNER);
+route('PUT', '/api/tuition-board/start', async ({ db, body }) => {
+  if (!/^\d{4}-\d{2}$/.test(body.month || '')) fail(400, '시작 달을 골라 주세요');
+  await q.run(db, 'INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)', 'tuition_start', body.month);
+  return { ok: true };
+}, OWNER);
+// 이달 교육비 직접 정하기 (예: 달 중간에 들어온 첫 달) · amount 비우면 원래대로
+route('PUT', '/api/tuition-override', async ({ db, body }) => {
+  const sid = Number(body.student_id), month = String(body.month || '');
+  if (!sid || !/^\d{4}-\d{2}$/.test(month)) fail(400, '학생과 달을 확인해 주세요');
+  if (body.amount === '' || body.amount == null) { await q.run(db, 'DELETE FROM tuition_overrides WHERE student_id = ? AND month = ?', sid, month); return { ok: true, cleared: true }; }
+  const amount = won0(body.amount);
+  if (amount < 0) fail(400, '금액을 확인해 주세요');
+  await q.run(db, `INSERT OR REPLACE INTO tuition_overrides (student_id, month, amount, memo, updated_at) VALUES (?, ?, ?, ?, datetime('now'))`, sid, month, amount, clean(body.memo));
+  return { ok: true };
+}, OWNER);
+// 첫 달 교육비 추천: 들어온 날부터 그달 남은 수업 횟수 ÷ 그달 전체 수업 횟수 (반마다)
+route('GET', '/api/tuition-override/suggest', async ({ db, query }) => {
+  const sid = Number(query.student_id), month = String(query.month || ''), from = isDate(query.from) ? query.from : null;
+  if (!sid || !/^\d{4}-\d{2}$/.test(month)) fail(400, '학생과 달을 확인해 주세요');
+  const st = await q.first(db, 'SELECT enrolled_date FROM students WHERE id = ?', sid);
+  const start = from || (st && st.enrolled_date && st.enrolled_date.slice(0, 7) === month ? st.enrolled_date : `${month}-01`);
+  const cs = await q.all(db, `SELECT c.*, IFNULL(e.fee, c.fee) AS my_fee FROM enrollments e JOIN courses c ON c.id = e.course_id WHERE e.student_id = ? AND c.active = 1`, sid);
+  const y0 = Number(month.slice(0, 4)), m0 = Number(month.slice(5));
+  const last = addDays(m0 === 12 ? `${y0 + 1}-01-01` : `${y0}-${String(m0 + 1).padStart(2, '0')}-01`, -1);
+  const chg = await changesBetween(db, `${month}-01`, last);
+  const items = cs.map((c) => {
+    let total = 0, left = 0;
+    for (let d = `${month}-01`; d <= last; d = addDays(d, 1)) { if (sessionOn(c, d, chg).meets) { total++; if (d >= start) left++; } }
+    const fee = Number(c.my_fee) || 0;
+    return { course: c.name, fee, total, left, amount: total ? Math.round((fee * left) / total) : fee };
+  });
+  const disc = (await discountTotals(db)).get(sid) || 0;
+  const gross = items.reduce((a, i) => a + i.fee, 0), pro = items.reduce((a, i) => a + i.amount, 0);
+  const discPro = gross ? Math.round((disc * pro) / gross) : 0; // 할인도 같은 비율로
+  const amount = Math.max(0, Math.round((pro - discPro) / 1000) * 1000);
+  return { start, items, discount: disc, discount_pro: discPro, amount };
 }, OWNER);
 route('PUT', '/api/tuition-board/cr-methods', async ({ db, body }) => {
   const list = [...new Set((Array.isArray(body.methods) ? body.methods : []).map((x) => String(x || '').trim()).filter(Boolean))].slice(0, 30);
@@ -3304,7 +3359,8 @@ route('POST', '/api/payments/import/preview', async ({ db, body }) => {
      FROM students s`
   );
   const disc = await discountTotals(db);
-  for (const s of students) s.fee_month = Math.max(0, s.fee_month - (disc.get(s.id) || 0));
+  const tcNow = await tuitionCtx(db, today().slice(0, 7));
+  for (const s of students) s.fee_month = tcNow.fee(s.id, Math.max(0, s.fee_month - (disc.get(s.id) || 0)));
   const paidRows = await q.all(db, `SELECT student_id, month, SUM(amount) AS paid FROM payments WHERE kind = '교육비' AND month IS NOT NULL GROUP BY student_id, month`);
   const paidOf = new Map(paidRows.map((r) => [`${r.student_id}|${r.month}`, r.paid]));
   const refs = new Set((await q.all(db, `SELECT ref FROM payments WHERE ref LIKE 'ys|%'`)).map((r) => r.ref.replace(/#\d+$/, '')));
@@ -3668,9 +3724,10 @@ async function billRows(db, month, kind = 'all') {
   const last = new Map((await q.all(db, `SELECT student_id, MAX(id) AS id FROM bills WHERE month = ? AND IFNULL(kind, 'all') = ? GROUP BY student_id`, month, kind)).map((r) => [r.student_id, r.id]));
   const lastBills = last.size ? new Map((await q.all(db, `SELECT * FROM bills WHERE id IN (${[...last.values()].join(',')})`)).map((b) => [b.student_id, b])) : new Map();
   const counts = new Map((await q.all(db, `SELECT student_id, COUNT(*) AS n FROM bills WHERE month = ? AND IFNULL(kind, 'all') = ? GROUP BY student_id`, month, kind)).map((r) => [r.student_id, r.n]));
+  const tc = await tuitionCtx(db, month);
   return rows.map((r) => {
     const discount = discOnly.get(r.id) || 0, extra = extraOnly.get(r.id) || 0;
-    const fee = Math.max(0, r.gross + extra - discount);
+    const fee = tc.fee(r.id, Math.max(0, r.gross + extra - discount));
     const tuition_due = Math.max(0, fee - r.paid);
     let left = r.book_paid;
     const book_items = [];
