@@ -5047,7 +5047,7 @@
       <div class="card mt"><div class="table-wrap"><table class="list">
         <thead><tr><th>반 이름</th><th>과목</th><th>담당</th><th>요일·시간</th>${own ? '<th>월 수강료</th>' : ''}<th>학생</th><th></th></tr></thead>
         <tbody>${groups.map(([gname, list]) => `${G === 'none' ? '' : `<tr class="cgrp"><td colspan="${own ? 7 : 6}"><b>${h(gname)}</b> <span class="small muted">${list.length}반 · 학생 ${list.reduce((a, c) => a + (c.student_count || 0), 0)}명</span></td></tr>`}${list.map((c) => `<tr style="${c.active ? '' : 'opacity:.5'}">
-          <td><b>${h(c.name)}</b>${c.active ? '' : ' <span class="chip">종료</span>'}${c.room ? `<div class="small muted">${h(c.room)}</div>` : ''}</td>
+          <td><b>${h(c.name)}</b>${c.active ? '' : ' <span class="chip">종료</span>'}${c.period_start || c.period_end ? (() => { const t = todayStr(), md = (x) => (x ? `${Number(x.slice(5, 7))}/${Number(x.slice(8))}` : ''); const st = c.period_end && t > c.period_end ? ['기간 끝남', ''] : c.period_start && t < c.period_start ? ['시작 전', 'gold'] : ['기간 중', 'green']; return ` <span class="chip ${st[1]}" title="운영 기간">📅 ${md(c.period_start)}~${md(c.period_end)} · ${st[0]}</span>`; })() : ''}${c.room ? `<div class="small muted">${h(c.room)}</div>` : ''}</td>
           <td>${h(c.subject)}</td><td>${c.teacher_name ? withAvatar(c.teacher_id, c.teacher_photo_v, c.teacher_name) : '-'}</td>
           <td class="small">${h(scheduleText(c))}</td>
           ${own ? `<td>${c.fee != null ? Number(c.fee).toLocaleString('ko-KR') + '원' : '-'}</td>` : ''}
@@ -5080,15 +5080,18 @@
             <td><input type="time" name="end_${d}" value="${h(times[d] ? times[d].end : '')}"></td></tr>`).join('')}</table>
           <button type="button" class="btn sm" data-copytime style="margin-top:6px">⤵ 첫 번째 요일 시간을 체크한 요일에 모두 똑같이 넣기</button>
         </div>
+        <div class="field"><span class="small muted">운영 기간 (선택) — 내신분반처럼 정해진 기간에만 하는 반은 시작일·종료일을 적어 주세요. 이 기간에만 출결·수업 일지에 나오고 일지 알림이 가요. 비워 두면 늘 운영해요.</span>
+          <div class="row" style="gap:6px"><input type="date" name="period_start" value="${h(c.period_start || '')}" style="width:170px"><span class="muted">~</span><input type="date" name="period_end" value="${h(c.period_end || '')}" style="width:170px"><button type="button" class="btn sm" data-clrperiod>기간 지우기</button></div></div>
         ${c.id ? `<label class="inline-check"><input type="checkbox" name="active" ${c.active ? 'checked' : ''}> 운영 중인 반 (끄면 종료된 반 · 종료된 반은 반 목록에서 삭제할 수 있어요)</label>` : ''}`;
     };
     const toBody = (d, editing) => ({
-      name: d.name, subject: d.subject, teacher_id: d.teacher_id || null, room: d.room, fee: d.fee,
+      name: d.name, subject: d.subject, teacher_id: d.teacher_id || null, room: d.room, fee: d.fee, period_start: d.period_start || null, period_end: d.period_end || null,
       times: Object.fromEntries(DAYS.filter((x) => d['day_' + x]).map((x) => [x, { start: d['start_' + x] || null, end: d['end_' + x] || null }])),
       ...(editing ? { active: !!d.active } : {}),
     });
     // 시간표 칸 동작: 시간을 적으면 그 요일 자동 체크, "똑같이 넣기" 버튼
     const wireTimes = (f) => {
+      const cp = $('[data-clrperiod]', f); if (cp) cp.onclick = () => { $('[name=period_start]', f).value = ''; $('[name=period_end]', f).value = ''; };
       $$('.timetable tr', f).forEach((tr) => {
         const box = $('input[type=checkbox]', tr);
         const sync = () => tr.classList.toggle('on', box.checked);

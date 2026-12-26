@@ -2886,12 +2886,15 @@ function courseValues(body, base = {}) {
   if ('fee' in body) v.fee = body.fee === '' || body.fee == null ? null : money(body.fee);
   if ('teacher_id' in body) v.teacher_id = body.teacher_id ? Number(body.teacher_id) : null;
   if ('active' in body) v.active = body.active ? 1 : 0;
+  if ('period_start' in body) v.period_start = isDate(body.period_start) ? body.period_start : null;
+  if ('period_end' in body) v.period_end = isDate(body.period_end) ? body.period_end : null;
+  if (v.period_start && v.period_end && v.period_end < v.period_start) fail(400, '종료일이 시작일보다 빨라요');
   if (!v.name) fail(400, '반 이름을 입력해 주세요');
   if (!SUBJECTS.includes(v.subject)) fail(400, '과목을 골라 주세요');
   if (v.days) v.days = v.days.split(/[,\s]+/).filter((d) => WEEK.includes(d)).join(',');
   return v;
 }
-const COURSE_FIELDS = ['name', 'subject', 'teacher_id', 'days', 'times', 'start_time', 'end_time', 'room', 'fee', 'active'];
+const COURSE_FIELDS = ['name', 'subject', 'teacher_id', 'days', 'times', 'start_time', 'end_time', 'room', 'fee', 'active', 'period_start', 'period_end'];
 
 route(
   'POST',
@@ -2956,6 +2959,8 @@ function sessionOn(c, date, changes) {
     return { meets: true, start: moved.start_time || base.start, end: moved.end_time || base.end, change: moved };
   }
   if (changes.some((x) => x.course_id === c.id && x.orig_date === date && x.new_date !== date)) return { meets: false, movedTo: changes.find((x) => x.course_id === c.id && x.orig_date === date) };
+  // 운영 기간(시작일~종료일)을 정한 반은 그 기간에만 수업이 있어요
+  if ((c.period_start && date < c.period_start) || (c.period_end && date > c.period_end)) return { meets: false, outOfPeriod: true };
   const wd = weekdayOf(date);
   if (!(',' + (c.days || '') + ',').includes(',' + wd + ',')) return { meets: false };
   const t = timeOn(c, wd);
@@ -3024,7 +3029,7 @@ route('GET', '/api/attendance/today', async ({ db, user, query }) => {
   if (!seesAll(user)) (mine = 'AND c.teacher_id = ?'), params.push(user.id);
   const courses = await q.all(
     db,
-    `SELECT c.id, c.name, c.subject, c.days, c.start_time, c.end_time, c.times, c.room, c.teacher_id, u.name AS teacher_name, u.photo_v AS teacher_photo_v,
+    `SELECT c.id, c.name, c.subject, c.days, c.start_time, c.end_time, c.times, c.room, c.teacher_id, c.period_start, c.period_end, u.name AS teacher_name, u.photo_v AS teacher_photo_v,
       (SELECT COUNT(*) FROM enrollments e JOIN students s ON s.id = e.student_id WHERE e.course_id = c.id AND s.status = '재원') AS student_count,
       (SELECT COUNT(*) FROM attendance a WHERE a.course_id = c.id AND a.date = ?) AS checked_count
      FROM courses c LEFT JOIN users u ON u.id = c.teacher_id
@@ -4867,7 +4872,7 @@ async function missingLogs(db, { from, to, teacherId = null, courseId = null, af
   const floor = startDate && startDate > LOG_START ? startDate : LOG_START;
   if (from < floor) from = floor;
   if (from > to) return [];
-  const courses = await q.all(db, `SELECT c.id, c.name, c.subject, c.days, c.times, c.start_time, c.end_time, c.teacher_id, c.created_at, u.name AS teacher_name, u.phone AS teacher_phone, u.photo_v AS teacher_photo_v
+  const courses = await q.all(db, `SELECT c.id, c.name, c.subject, c.days, c.times, c.start_time, c.end_time, c.teacher_id, c.created_at, c.period_start, c.period_end, u.name AS teacher_name, u.phone AS teacher_phone, u.photo_v AS teacher_photo_v
     FROM courses c LEFT JOIN users u ON u.id = c.teacher_id WHERE c.active = 1 ${teacherId ? 'AND c.teacher_id = ?' : ''} ${courseId ? 'AND c.id = ?' : ''}`, ...[teacherId, courseId].filter(Boolean)).then((r) => r.filter((c) => !ONLINE_RE.test(c.name || ''))); // LEDDI 반은 일지를 안 써요
   if (!courses.length) return [];
   const have = new Set((await q.all(db, 'SELECT course_id, date FROM class_logs WHERE date BETWEEN ? AND ? AND IFNULL(draft, 0) = 0', from, to)).map((r) => `${r.course_id}|${r.date}`));
@@ -5362,7 +5367,7 @@ route('GET', '/api/dashboard', async ({ db, user }) => {
   const wd = weekdayOf(now);
   const todayCourses = await q.all(
     db,
-    `SELECT c.id, c.name, c.subject, c.days, c.start_time, c.end_time, c.times, c.room, c.teacher_id, u.name AS teacher_name, u.photo_v AS teacher_photo_v,
+    `SELECT c.id, c.name, c.subject, c.days, c.start_time, c.end_time, c.times, c.room, c.teacher_id, c.period_start, c.period_end, u.name AS teacher_name, u.photo_v AS teacher_photo_v,
       (SELECT COUNT(*) FROM attendance a WHERE a.course_id = c.id AND a.date = ?) AS checked_count,
       (SELECT COUNT(*) FROM enrollments e JOIN students s ON s.id = e.student_id WHERE e.course_id = c.id AND s.status = '재원') AS student_count
      FROM courses c LEFT JOIN users u ON u.id = c.teacher_id
