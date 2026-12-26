@@ -433,7 +433,15 @@ route('GET', '/api/students', async ({ db, user, query }) => {
   const where = [sc.sql];
   const params = [...sc.params];
   if (query.status) where.push('s.status = ?'), params.push(query.status);
-  if (query.q) where.push('(s.name LIKE ? OR s.school LIKE ?)'), params.push(`%${query.q}%`, `%${query.q}%`);
+  const view0 = await viewOf(db, user);
+  if (query.q) {
+    // 부모님 성함·연락처 뒷자리로도 찾아요 (부모님 정보를 볼 수 있는 분만)
+    const qq = `%${String(query.q).trim()}%`, dig = String(query.q).replace(/\D/g, '');
+    if (view0.parents) {
+      where.push(`(s.name LIKE ? OR s.school LIKE ? OR s.mother_name LIKE ? OR s.father_name LIKE ?${dig.length >= 4 ? " OR REPLACE(IFNULL(s.mother_phone, ''), '-', '') LIKE ? OR REPLACE(IFNULL(s.father_phone, ''), '-', '') LIKE ?" : ''})`);
+      params.push(qq, qq, qq, qq, ...(dig.length >= 4 ? [`%${dig}%`, `%${dig}%`] : []));
+    } else where.push('(s.name LIKE ? OR s.school LIKE ?)'), params.push(qq, qq);
+  }
   const rows = await q.all(
     db,
     `SELECT s.*,
@@ -449,7 +457,7 @@ route('GET', '/api/students', async ({ db, user, query }) => {
     today().slice(0, 7),
     ...params
   );
-  const view = await viewOf(db, user);
+  const view = view0;
   const disc = view.fees ? await discountTotals(db) : new Map();
   const xNames = new Map(extraItems(await getSettings(db)).map((i) => [i.id, i.name]));
   const xOf = new Map();
@@ -3217,7 +3225,10 @@ route('POST', '/api/payments/import/preview', async ({ db, body }) => {
       if (full && full === s.name) (score += 6), why.push('입금자 = 학생 이름');
       for (const [who, nm, ph] of [['어머니', s.mother_name, s.mother_phone], ['아버지', s.father_name, s.father_phone]]) {
         const phoneHit = payer.last4 && last4(ph) === payer.last4;
-        const nameHit = payer.re && nm && payer.re.test(nm);
+        // 상품권처럼 이름이 다 가려져 있으면(***) 뒷자리 4개만으로 찾아요
+        const hidden = !payer.mask || /^\*+$/.test(payer.mask);
+        if (phoneHit && hidden) { score += 5; why.push(`${who} 핸드폰 뒷자리 ${payer.last4}`); continue; }
+        const nameHit = !hidden && payer.re && nm && payer.re.test(nm);
         if (full && nm && full === nm.replace(/\s/g, '') && !phoneHit) { score += 5; why.push(`입금자 = ${who} ${nm}`); continue; }
         if (phoneHit && nameHit) (score += 5), why.push(`${who} ${nm}·뒷자리 일치`);
         else if (phoneHit) (score += 3), why.push(`${who} 뒷자리 일치`);

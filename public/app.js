@@ -4452,12 +4452,30 @@
     const bUnpaid = (x) => x.book_due > 0;
     const pay = query.pay || (query.unpaid ? 'any' : '');
     const ko = (a, b) => String(a).localeCompare(String(b), 'ko', { numeric: true });
-    const schools = [...new Set(students.map((x) => x.school).filter(Boolean))].sort(ko);
-    const grades = [...new Set(students.filter((x) => !query.school || x.school === query.school).map((x) => x.grade).filter(Boolean))].sort(ko);
+    // 학교급(초등·중등·고등) → 학년(초1~초6·중1~중3·고1~고3) → 학교
+    const LV = { 초: '초등', 중: '중등', 고: '고등', 유: '유치' };
+    const gk = (x) => {
+      const g = String(x.grade || '').replace(/\s/g, ''), sc = String(x.school || '').replace(/\s/g, '');
+      let m = g.match(/(유|초|중|고)(\d)/);
+      if (m) return { lv: LV[m[1]], g: m[1] + m[2] };
+      const n = (g.match(/(\d)/) || [])[1];
+      const l = /초(등학교)?$|초등/.test(sc) ? '초' : /중(학교)?$/.test(sc) ? '중' : /고(등학교)?$|여고|고교/.test(sc) ? '고' : /유치|어린이집/.test(sc + g) ? '유' : /^초/.test(g) ? '초' : /^중/.test(g) ? '중' : /^고/.test(g) ? '고' : '';
+      return { lv: l ? LV[l] : '', g: l && n ? l + n : '' };
+    };
+    for (const x of students) { const k = gk(x); x._lv = k.lv; x._g = k.g; }
+    const LV_ORDER = ['유치', '초등', '중등', '고등'];
+    const levels = LV_ORDER.filter((l) => students.some((x) => x._lv === l));
+    const GR_ALL = { 유치: ['유5', '유6', '유7'], 초등: ['초1', '초2', '초3', '초4', '초5', '초6'], 중등: ['중1', '중2', '중3'], 고등: ['고1', '고2', '고3'] };
+    const lvSel = query.level || '';
+    const inLv = (x) => !lvSel || x._lv === lvSel;
+    const grades = (lvSel ? GR_ALL[lvSel] || [] : LV_ORDER.flatMap((l) => GR_ALL[l])).filter((g) => students.some((x) => x._g === g));
+    const schools = [...new Set(students.filter((x) => inLv(x) && (!query.grade || x._g === query.grade)).map((x) => x.school).filter(Boolean))].sort(ko);
+    const nOf = (f) => students.filter(f).length;
     const myCourses = courses.filter((c) => c.active !== 0).sort((a, b) => ko(a.subject + a.name, b.subject + b.name));
     const list = students.filter((x) =>
+      inLv(x) &&
       (!query.school || x.school === query.school) &&
-      (!query.grade || x.grade === query.grade) &&
+      (!query.grade || x._g === query.grade) &&
       (!query.course || String(x.course_ids || '').split(',').includes(String(query.course))) &&
       (pay === 'tuition' ? tUnpaid(x) : pay === 'book' ? bUnpaid(x) : pay === 'any' ? tUnpaid(x) || bUnpaid(x) : true));
     const tChip = (t) => !t ? '' : t.state === '완납' ? '<span class="chip green">완납</span>' : t.state === '부분' ? `<span class="chip orange">${won(t.due)} 남음</span>` : t.state === '미납' ? '<span class="chip red">미납</span>' : '<span class="muted small">-</span>';
@@ -4471,15 +4489,16 @@
         <form class="row" id="filter">
           <div class="tabs">${[['재원', '재원생'], ['휴원', '휴원생'], ['퇴원', '퇴원생'], ['', '전체']].map(([v, l]) => `<button type="button" class="btn sm ${st === v ? 'primary' : ''}" data-st="${v}">${l}</button>`).join('')}</div>
           <span class="space"></span>
-          <input type="search" name="q" placeholder="이름·학교 검색" value="${h(query.q || '')}" style="width:180px">
+          <input type="search" name="q" placeholder="${view.parents ? '학생·부모님 이름, 학교, 번호 뒷자리' : '이름·학교 검색'}" value="${h(query.q || '')}" style="width:${view.parents ? 250 : 180}px">
           <button class="btn">찾기</button>
         </form>
         <div class="row mt filters" style="gap:8px">
+          <div class="tabs">${[['', '전체'], ...levels.map((l) => [l, l])].map(([v, l]) => `<button type="button" class="btn sm ${lvSel === v ? 'primary' : ''}" data-lv="${v}">${l} <span class="small">${v ? nOf((x) => x._lv === v) : students.length}</span></button>`).join('')}</div>
+          <select id="fGrade"><option value="">학년 전체</option>${grades.map((x) => `<option value="${x}" ${query.grade === x ? 'selected' : ''}>${x} (${nOf((s2) => s2._g === x)}명)</option>`).join('')}</select>
           <select id="fSchool"><option value="">학교 전체</option>${schools.map((x) => `<option ${query.school === x ? 'selected' : ''}>${h(x)}</option>`).join('')}</select>
-          <select id="fGrade"><option value="">학년 전체</option>${grades.map((x) => `<option ${query.grade === x ? 'selected' : ''}>${h(x)}</option>`).join('')}</select>
           <select id="fCourse"><option value="">반 전체</option>${myCourses.map((c) => `<option value="${c.id}" ${String(query.course) === String(c.id) ? 'selected' : ''}>${h(c.subject)} · ${h(c.name)}</option>`).join('')}</select>
           ${showT || showB ? `<div class="tabs">${[['', '전체'], ...(showT ? [['tuition', `교육비 미납 ${nT}`]] : []), ...(showB ? [['book', `교재비 미납 ${nB}`]] : [])].map(([v, l]) => `<button type="button" class="btn sm ${pay === v || (pay === 'any' && !v && false) ? 'primary' : ''} ${v ? 'warn-tab' : ''}" data-pay="${v}">${l}</button>`).join('')}</div>` : ''}
-          ${query.school || query.grade || query.course || pay ? '<button type="button" class="btn sm" id="fReset">조건 지우기</button>' : ''}
+          ${lvSel || query.school || query.grade || query.course || pay ? '<button type="button" class="btn sm" id="fReset">조건 지우기</button>' : ''}
         </div>
         <div class="table-wrap mt"><table class="list">
           <thead><tr>${canMsg ? '<th style="width:30px"><input type="checkbox" id="selAll" title="모두 고르기"></th>' : ''}<th></th><th>이름</th><th>학교</th><th>학년</th>${view.birth ? '<th>생년월일</th>' : ''}<th>수강</th>${view.parents ? '<th>어머니 / 아버지</th>' : ''}${showT ? `<th>${Number(month.slice(5))}월 교육비</th>` : ''}${showB ? '<th>교재비</th>' : ''}<th>상태</th></tr></thead>
@@ -4491,7 +4510,7 @@
             <td style="white-space:nowrap">${h(s.grade || '')}</td>
             ${view.birth ? `<td class="small" style="white-space:nowrap">${h(s.birth_date || '')}</td>` : ''}
             <td class="small" style="min-width:180px">${h(s.courses || '-')}${s.extras ? s.extras.map((x) => ` <span class="chip">🧮 ${h(x)}</span>`).join('') : ''}</td>
-            ${view.parents ? `<td class="small" style="white-space:nowrap">${h(fmtPhone(s.mother_phone)) || '-'}<br>${h(fmtPhone(s.father_phone)) || '-'}</td>` : ''}
+            ${view.parents ? `<td class="small" style="white-space:nowrap">${s.mother_name ? `<b>${h(s.mother_name)}</b> ` : ''}${h(fmtPhone(s.mother_phone)) || '-'}<br>${s.father_name ? `<b>${h(s.father_name)}</b> ` : ''}${h(fmtPhone(s.father_phone)) || '-'}</td>` : ''}
             ${showT ? `<td style="white-space:nowrap">${tChip(s.tuition)}${isOwner() && s.tuition ? ` <button class="btn sm paybtn" data-payt="${s.id}">수납</button>` : ''}</td>` : ''}
             ${showB ? `<td style="white-space:nowrap">${s.book_due ? `<span class="chip red">${won(s.book_due)} 미납</span>` : s.book_total ? '<span class="chip green">정산</span>' : '<span class="muted small">-</span>'}${isOwner() ? ` <button class="btn sm paybtn" data-payb="${s.id}">수납</button>` : ''}</td>` : ''}
             <td>${statusChip(s.status)}${s.has_phone ? '' : ' <span class="chip red">번호 없음</span>'}</td></tr>`).join('')}</tbody>
@@ -4499,15 +4518,16 @@
         ${list.length ? `<div class="small muted mt">${list.length}명${pay === 'tuition' ? ' (교육비 미납)' : pay === 'book' ? ' (교재비 미납)' : ''}${st === '' ? ` (재원 ${count('재원')} · 휴원 ${count('휴원')} · 퇴원 ${count('퇴원')})` : ''}${canMsg ? ' · <span id="selCount"></span>' : ''}</div>` : '<div class="empty">조건에 맞는 학생이 없어요</div>'}
       </div>`;
     const go = (patch) => {
-      const q = { status: st, q: query.q, school: query.school, grade: query.grade, course: query.course, pay, ...patch };
+      const q = { status: st, q: query.q, level: lvSel, school: query.school, grade: query.grade, course: query.course, pay, ...patch };
       location.hash = '#/students?' + new URLSearchParams(Object.entries(q).filter(([k, v]) => v || k === 'status').map(([k, v]) => [k, v ?? ''])).toString();
     };
     $$('[data-st]', el).forEach((b) => (b.onclick = () => go({ status: b.dataset.st })));
     $$('[data-pay]', el).forEach((b) => (b.onclick = () => go({ pay: b.dataset.pay })));
-    $('#fSchool').onchange = (e) => go({ school: e.target.value, grade: '' });
-    $('#fGrade').onchange = (e) => go({ grade: e.target.value });
+    $$('[data-lv]', el).forEach((b) => (b.onclick = () => go({ level: b.dataset.lv, grade: '', school: '' })));
+    $('#fGrade').onchange = (e) => go({ grade: e.target.value, school: '' });
+    $('#fSchool').onchange = (e) => go({ school: e.target.value });
     $('#fCourse').onchange = (e) => go({ course: e.target.value });
-    if ($('#fReset')) $('#fReset').onclick = () => go({ school: '', grade: '', course: '', pay: '' });
+    if ($('#fReset')) $('#fReset').onclick = () => go({ level: '', school: '', grade: '', course: '', pay: '' });
     $('#filter').onsubmit = (e) => { e.preventDefault(); go({ q: new FormData(e.target).get('q') }); };
     $$('tr[data-id]', el).forEach((tr) => (tr.onclick = (e) => { if (e.target.closest('.nosel')) return; location.hash = `#/students/${tr.dataset.id}`; }));
     const selected = () => $$('.sel:checked', el).map((c) => Number(c.value));
@@ -5860,19 +5880,29 @@
   // 제목 줄을 찾아 칸을 맞춰요
   function payRowsFromGrid(grid) {
     // 영주사랑: 거래일시·결제자·결제금액 / 통장: 거래일시·입금자(적요·내용)·입금액(맡기신 금액)
-    const hi = grid.findIndex((r) => r.some((c) => /결제자|결제금액|입금자|입금액|맡기신|적요|기재내용|보낸분/.test(String(c).replace(/\s/g, ''))));
+    const hi = grid.findIndex((r) => r.some((c) => /결제자|결제금액|입금자|입금액|맡기신|적요|기재내용|보낸분|사용자|구매자|휴대폰|핸드폰|전화번호|연락처|사용금액|거래금액/.test(String(c).replace(/\s/g, ''))));
     if (hi < 0) throw new Error('제목 줄을 찾지 못했어요. 영주사랑 결제 내역이나 은행 입출금 내역 엑셀인지 확인해 주세요.');
     const head = grid[hi].map((c) => String(c).replace(/\s/g, ''));
     const find = (re, not) => head.findIndex((c) => re.test(c) && !(not && not.test(c)));
     const bank = head.some((c) => /입금자|입금액|맡기신|적요|기재내용|보낸분|의뢰인/.test(c));
     const col = bank
       ? { date: find(/일시|일자|날짜/), method: -1, payer: find(/입금자|보낸분|의뢰인|기재내용|적요|내용/), amount: find(/입금액|맡기신|입금금액|입금(?!자)/, /출금/), status: -1, memo: find(/메모|비고/) }
-      : { date: find(/일시|일자|날짜/), method: find(/구분|수단|방법/), payer: find(/결제자|이름|성명|고객/), amount: find(/금액/), status: find(/상태/), memo: find(/메모|비고/) };
-    if (col.payer < 0 || col.amount < 0) throw new Error(bank ? '입금자 또는 입금액 칸을 찾지 못했어요' : '결제자 또는 결제금액 칸을 찾지 못했어요');
+      : { date: find(/일시|일자|날짜/), method: find(/구분|수단|방법|상품권종류/), payer: find(/결제자|이름|성명|고객|사용자|구매자|회원/), amount: find(/결제금액|사용금액|거래금액|금액/, /할인|수수료|잔액/), status: find(/상태/), memo: find(/메모|비고/) };
+    // 영주사랑 상품권: 이름은 가려져 있어도 휴대폰 번호(010-****-1234) 칸이 따로 있으면 뒷자리 4개로 찾아요
+    col.phone = find(/휴대폰|핸드폰|전화|연락처|폰번호/);
+    if ((col.payer < 0 && col.phone < 0) || col.amount < 0) throw new Error(bank ? '입금자 또는 입금액 칸을 찾지 못했어요' : '결제자(또는 휴대폰 번호)·결제금액 칸을 찾지 못했어요');
     const get = (r, k) => (col[k] >= 0 ? String(r[col[k]] ?? '').trim() : '');
-    return grid.slice(hi + 1)
-      .map((r) => ({ date: excelDate(get(r, 'date')), method: bank ? '계좌이체' : get(r, 'method'), payer: get(r, 'payer'), amount: get(r, 'amount'), status: get(r, 'status'), memo: get(r, 'memo') }))
-      .filter((r) => r.payer && r.amount && Number(String(r.amount).replace(/[^0-9]/g, '')) > 0);
+    const out = [];
+    grid.slice(hi + 1).forEach((r, k) => {
+      let payer = get(r, 'payer');
+      const ph = get(r, 'phone').replace(/[^0-9*]/g, '');
+      const last4 = /\d{4}$/.test(ph) ? ph.slice(-4) : '';
+      if (last4 && !/\(\d{4}\)\s*$/.test(payer)) payer = `${payer.replace(/\s+/g, '') || '***'}(${last4})`;
+      const row = { date: excelDate(get(r, 'date')), method: bank ? '계좌이체' : get(r, 'method'), payer, amount: get(r, 'amount'), status: get(r, 'status'), memo: get(r, 'memo') };
+      if (row.payer && row.amount && Number(String(row.amount).replace(/[^0-9]/g, '')) > 0) { Object.defineProperty(row, '_line', { value: hi + 1 + k }); out.push(row); }
+    });
+    Object.defineProperty(out, '_grid', { value: grid }); Object.defineProperty(out, '_head', { value: hi });
+    return out;
   }
 
   // ───────── 영주사랑 결제 대조 (원장) ─────────
@@ -5968,7 +5998,8 @@
       <div class="card">
         <div class="howto">
           <b>1.</b> 영주사랑 관리 화면의 결제 내역, 또는 은행 앱·인터넷뱅킹의 <b>입출금 거래내역</b>을 엑셀로 내려받아 주세요. (통장은 입금만 골라서 대조해요)<br>
-          <b>2.</b> 아래 <b>파일 고르기</b>를 눌러 그 파일을 골라 주세요. (같은 파일을 또 올려도 이미 기록한 결제는 다시 기록하지 않아요)
+          <b>2.</b> 아래 <b>파일 고르기</b>를 눌러 그 파일을 골라 주세요. (같은 파일을 또 올려도 이미 기록한 결제는 다시 기록하지 않아요)<br>
+          <b>3.</b> 영주사랑 <b>상품권</b> 내역처럼 부모님 이름이 <b>***</b>로 가려져 있어도 <b>핸드폰 뒷자리 4개</b>로 학생을 찾아요. <b>⬇ 학생 이름 넣은 엑셀</b>을 누르면 올린 엑셀 오른쪽에 찾은 학생을 적어서 내려받을 수 있어요.
         </div>
         <div class="row"><label class="btn primary" style="cursor:pointer">📂 파일 고르기<input type="file" id="xfile" accept=".xlsx,.csv" hidden></label>
           <span class="small muted">또는</span><button class="btn sm" id="pasteBtn">엑셀 내용 붙여 넣기</button><span class="small muted" id="fname"></span></div>
@@ -6043,7 +6074,7 @@
       box.innerHTML = `
         <div class="card mt">
           <div class="row">
-            <h2 style="margin:0">대조 결과 ${rows.length}건</h2><span class="space"></span>
+            <h2 style="margin:0">대조 결과 ${rows.length}건</h2>${original && original._grid ? '<button class="btn sm" id="pmXls" title="올린 엑셀 오른쪽에 찾은 학생을 적어서 내려받아요">⬇ 학생 이름 넣은 엑셀</button>' : ''}<span class="space"></span>
             ${[['', `전체 ${rows.length}`], ['sure', `✅ 확실 ${cnt('sure')}`], ['check', `🟡 확인 필요 ${cnt('check')}`], ['none', `🔴 못 찾음 ${cnt('none')}`], ['done', `⏭ 기록됨 ${cnt('done')}`], ['cancelled', `✖ 취소 ${cnt('cancelled')}`]]
               .filter(([k], i) => !i || cnt(k)).map(([k, l]) => `<button class="btn sm ${filter === k ? 'primary' : ''}" data-flt="${k}">${l}</button>`).join('')}
           </div>
@@ -6072,6 +6103,27 @@
             <button class="btn primary" id="commit" ${chosen.length && readyN === chosen.length ? '' : 'disabled'}>체크한 ${chosen.length}건 수납 기록하기</button></div>
         </div>`;
       $$('[data-flt]', box).forEach((b) => (b.onclick = () => { filter = b.dataset.flt; draw(); }));
+      if ($('#pmXls', box)) $('#pmXls', box).onclick = () => {
+        // 올린 엑셀 그대로 + 오른쪽에 학생·학교학년·대조 결과·찾은 근거 (화면에서 고친 학생이 들어가요)
+        const g = original._grid, hi = original._head;
+        const lab = { sure: '확실', check: '확인 필요', none: '못 찾음', done: '이미 기록됨', cancelled: '취소' };
+        const byLine = new Map();
+        rows.forEach((r, k) => { const o = original[r.i != null ? r.i : k]; if (o) byLine.set(o._line, r); });
+        const width = Math.max(...g.slice(hi).map((x) => x.length));
+        const pad = (x) => { const a = x.map((c) => (/^-?[1-9]\d{0,11}$/.test(String(c).trim()) ? Number(c) : c)); while (a.length < width) a.push(''); return a; };
+        const out = [[...pad(g[hi]), '학생', '학교·학년', '대조 결과', '찾은 근거']];
+        g.slice(hi + 1).forEach((x, k) => {
+          const r = byLine.get(hi + 1 + k);
+          if (!r) { if (x.some((c) => String(c).trim())) out.push(pad(x)); return; }
+          const sids = [...new Set(r.parts.map((pp) => pp.student_id).filter(Boolean))].map(Number);
+          const st = sids.map((id) => r.cinfo.get(id) || byId.get(id)).filter(Boolean);
+          const tied = r.siblings ? r.candidates.filter((c) => c.score === r.candidates[0].score).map((c) => c.name) : [];
+          const why = [st.map((c) => (r.cinfo.get(c.student_id || c.id) || {}).why).filter(Boolean).join(' / '), tied.length > 1 ? `형제: ${tied.join(', ')} 중 확인` : ''].filter(Boolean).join(' · ');
+          out.push([...pad(x), st.map((c) => c.name).join(', '), st.map((c) => `${c.school || ''} ${c.grade || ''}`.trim()).join(', '), st.length ? (r.siblings && st.length === 1 ? '확인 필요(형제)' : lab[r.state] === '못 찾음' ? '직접 고름' : lab[r.state]) : lab[r.state] || '', why || (st.length ? '직접 고름' : '')]);
+        });
+        downloadXlsx(`결제대조_학생이름_${todayStr()}.xlsx`, [{ name: '결제대조', rows: out }]);
+        toast('학생 이름을 넣은 엑셀을 내려받았어요');
+      };
       $$('tr[data-i]', box).forEach((tr) => {
         const r = rows.find((x) => x.i === Number(tr.dataset.i));
         const on = $('[data-on]', tr);
