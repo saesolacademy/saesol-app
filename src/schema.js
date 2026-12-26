@@ -946,6 +946,8 @@ export const MIGRATIONS = [
   // 📑 시험지 분석: 학생 한 명 한 명에게 남기는 선생님 한마디 (개인별 분석)
   'ALTER TABLE analysis_answers ADD COLUMN comment TEXT',
   // 🧮 과제반(초등연산반 등): 답지 사진 + 학생 사진 AI 채점
+  // 현금영수증 발급할 때 넣는 번호 (부모님 핸드폰·현금영수증 카드 번호 등, 매달 같은 번호)
+  'ALTER TABLE students ADD COLUMN cr_no TEXT',
   // 반 운영 기간 (예: 내신분반은 내신대비 기간에만 출결·일지)
   'ALTER TABLE courses ADD COLUMN period_start TEXT',
   'ALTER TABLE courses ADD COLUMN period_end TEXT',

@@ -2939,6 +2939,7 @@
         <label class="field"><span>어머니 성함</span><input type="text" name="mother_name" value="${h(s.mother_name)}"></label>
         <label class="field"><span>어머니 연락처</span><input type="tel" name="mother_phone" value="${h(fmtPhone(s.mother_phone))}"></label>
       </div>
+      ${isOwner() ? `<label class="field"><span>현금영수증 발급번호 <span class="small muted">(발급할 때 넣는 번호 · 부모님 핸드폰이나 현금영수증 카드 번호)</span></span><input type="text" name="cr_no" value="${h(s.cr_no || '')}" placeholder="예: 010-1234-5678"></label>` : ''}
       <label class="field"><span>학원 문자 받으실 분</span><select name="sms_target">${['어머니', '아버지', '둘 다'].map((x) => `<option ${(s.sms_target || '어머니') === x ? 'selected' : ''}>${x}</option>`).join('')}</select></label>
       <div class="form-sec">재원 상태</div>
       <div class="grid g3f">
@@ -4647,6 +4648,7 @@
       v.address && ['주소', h(s.address || '-')],
       v.parents && ['아버지', `${h(s.father_name || '')} ${h(fmtPhone(s.father_phone)) || (s.father_name ? '' : '-')}${s.sms_target === '아버지' || s.sms_target === '둘 다' ? ' <span class="chip green">문자 받음</span>' : ''}`],
       v.parents && ['어머니', `${h(s.mother_name || '')} ${h(fmtPhone(s.mother_phone)) || (s.mother_name ? '' : '-')}${(s.sms_target || '어머니') === '어머니' || s.sms_target === '둘 다' ? ' <span class="chip green">문자 받음</span>' : ''}`],
+      isOwner() && s.cr_no && ['현금영수증', `발급번호 ${h(s.cr_no)}`],
       ['등록일', h(s.enrolled_date || '-')],
       s.status !== '재원' && [`${s.status}`, `${h(s.status_date || '')} ${v.memo ? h(s.status_reason || '') : ''}`],
       v.memo && ['특이사항', `<span style="white-space:pre-wrap">${h(s.memo || '-')}</span>`],
@@ -6013,17 +6015,17 @@
     const ratioT = T.filter((t) => t.ratio);
     const head = ['번호', '학년', '이름', '과목', '국', '영', '수', '교육비', '납입날짜', '결제방법', '현금영수증', '발급', '과목 할인', '형제 할인', ...T.map((t) => t.name), '총교육비', ...ratioT.map((t) => `${t.name} 비율제`)];
     const cells = (r, i) => [i + 1, r.grade || '', r.name, r.subjects, r.subj.국 || '', r.subj.영 || '', r.subj.수 || '', r.fee || '', r.pay_dates.join(', '), r.methods.join(', '),
-      r.receipts.map((c) => c.no).filter(Boolean).join(', '), r.receipt_total || '', r.sub_disc || '', r.sib_disc || '', ...T.map((t) => r.by_teacher[t.id] || ''), r.net || '', ...ratioT.map((t) => r.ratio_amt[t.id] || '')];
+      r.cr_no || '', r.receipt_total || '', r.sub_disc || '', r.sib_disc || '', ...T.map((t) => r.by_teacher[t.id] || ''), r.net || '', ...ratioT.map((t) => r.ratio_amt[t.id] || '')];
     const draw = () => {
-      const list = d.rows.filter((r) => !flt || (flt === 'unpaid' ? r.state === '미납' || r.state === '부분' : flt === 'noreceipt' ? r.paid > r.receipt_total : true));
+      const list = d.rows.filter((r) => !flt || (flt === 'unpaid' ? r.state === '미납' || r.state === '부분' : flt === 'noreceipt' ? r.cr_need > r.receipt_total : true));
       const sum = (f) => list.reduce((a, r) => a + (Number(f(r)) || 0), 0);
       const cnt = (f) => d.rows.filter(f).length;
       el.innerHTML = `
         <div class="page-head"><div><h1>📋 교육비 납부 현황 (${yy}년 ${mm}월)</h1><p>학생 명부에 들어가지 않아도 이번 달 납부·현금영수증을 한눈에 봐요. 수강료·할인은 반 관리·학생 할인 설정에서, 납입은 수납 기록·결제 대조에서 자동으로 채워져요.</p></div>
-          <div class="row"><input type="month" id="tbM" value="${month}" style="width:170px"><button class="btn" id="tbRatio">⚙ 비율제</button><button class="btn primary" id="tbXls">⬇ 백업 엑셀</button></div></div>
+          <div class="row"><input type="month" id="tbM" value="${month}" style="width:170px"><button class="btn" id="tbCr">🧾 발급 대상 결제</button><button class="btn" id="tbRatio">⚙ 비율제</button><button class="btn primary" id="tbXls">⬇ 백업 엑셀</button></div></div>
         <div class="card">
-          <div class="row" style="gap:6px">${[['', `전체 ${d.rows.length}`], ['unpaid', `미납·부분 ${cnt((r) => r.state === '미납' || r.state === '부분')}`], ['noreceipt', `현금영수증 덜 발급 ${cnt((r) => r.paid > r.receipt_total)}`]].map(([k, l]) => `<button class="btn sm ${flt === k ? 'primary' : ''}" data-f="${k}">${l}</button>`).join('')}
-            <span class="space"></span><span class="small muted">교육비 합계 <b>${won(sum((r) => r.fee))}</b> · 받은 돈 <b>${won(sum((r) => r.paid))}</b> · 현금영수증 <b>${won(sum((r) => r.receipt_total))}</b></span></div>
+          <div class="row" style="gap:6px">${[['', `전체 ${d.rows.length}`], ['unpaid', `미납·부분 ${cnt((r) => r.state === '미납' || r.state === '부분')}`], ['noreceipt', `현금영수증 덜 발급 ${cnt((r) => r.cr_need > r.receipt_total)}`]].map(([k, l]) => `<button class="btn sm ${flt === k ? 'primary' : ''}" data-f="${k}">${l}</button>`).join('')}
+            <span class="space"></span><span class="small muted">교육비 합계 <b>${won(sum((r) => r.fee))}</b> · 받은 돈 <b>${won(sum((r) => r.paid))}</b> · 현금영수증 <b>${won(sum((r) => r.receipt_total))}</b> / 발급 대상 ${won(sum((r) => r.cr_need))}</span></div>
           <div class="table-wrap mt tb-wrap"><table class="list tb-table"><thead><tr>${head.map((x) => `<th>${h(x)}</th>`).join('')}</tr></thead>
             <tbody>${list.map((r, i) => `<tr class="${r.state === '미납' ? 'tb-unpaid' : ''}">
               <td>${i + 1}</td><td>${h(r.grade || '')}</td><td><a href="#/students/${r.id}"><b>${h(r.name)}</b></a>${r.status !== '재원' ? ` <span class="chip">${h(r.status)}</span>` : ''}</td><td>${h(r.subjects)}</td>
@@ -6031,14 +6033,14 @@
               <td class="num"><b>${n0(r.fee)}</b><div>${stChip(r)}</div></td>
               <td class="small">${r.pay_dates.map(dt).join('<br>')}<div><button class="linkbtn small" data-pay="${r.id}">＋ 수납</button></div></td>
               <td class="small">${h(r.methods.join(', '))}</td>
-              <td class="small tb-rc" data-rc="${r.id}" title="눌러서 현금영수증 번호·금액 적기">${r.receipts.length ? r.receipts.map((c) => `${h(c.no || '(번호 없음)')}${r.receipts.length > 1 ? ` <span class="muted">${n0(c.amount)}</span>` : ''}`).join('<br>') : '<span class="muted">＋ 적기</span>'}</td>
-              <td class="num tb-rc" data-rc="${r.id}">${n0(r.receipt_total)}${r.paid > r.receipt_total && r.receipts.length ? `<div class="small orange-t">${n0(r.paid - r.receipt_total)} 덜 발급</div>` : ''}</td>
+              <td class="small tb-rc" data-rc="${r.id}" title="눌러서 발급번호·발급 금액 적기">${r.cr_no ? h(r.cr_no) : '<span class="muted">＋ 번호</span>'}</td>
+              <td class="num tb-rc" data-rc="${r.id}" title="눌러서 발급 금액 적기">${r.receipt_total ? n0(r.receipt_total) : '<span class="muted small">＋ 금액</span>'}${r.receipts.length > 1 ? `<div class="small muted">${r.receipts.length}번 발급</div>` : ''}${r.cr_need > r.receipt_total ? `<div class="small orange-t">${n0(r.cr_need - r.receipt_total)} 덜 발급</div>` : ''}</td>
               <td class="num">${n0(r.sub_disc)}</td><td class="num">${n0(r.sib_disc)}</td>
               ${T.map((t) => `<td class="num">${n0(r.by_teacher[t.id])}</td>`).join('')}
               <td class="num">${n0(r.net)}</td>${ratioT.map((t) => `<td class="num" title="${r.high ? '고등' : '초중등'} ${r.high ? t.ratio.h : t.ratio.e}%">${n0(r.ratio_amt[t.id])}</td>`).join('')}</tr>`).join('')}</tbody>
             <tfoot><tr><td colspan="4"><b>합계</b></td><td class="num">${n0(sum((r) => r.subj.국))}</td><td class="num">${n0(sum((r) => r.subj.영))}</td><td class="num">${n0(sum((r) => r.subj.수))}</td><td class="num"><b>${n0(sum((r) => r.fee))}</b></td><td></td><td></td><td></td><td class="num">${n0(sum((r) => r.receipt_total))}</td><td class="num">${n0(sum((r) => r.sub_disc))}</td><td class="num">${n0(sum((r) => r.sib_disc))}</td>${T.map((t) => `<td class="num">${n0(sum((r) => r.by_teacher[t.id]))}</td>`).join('')}<td class="num">${n0(sum((r) => r.net))}</td>${ratioT.map((t) => `<td class="num">${n0(sum((r) => r.ratio_amt[t.id]))}</td>`).join('')}</tr></tfoot></table></div>
           ${list.length ? '' : '<div class="empty">해당하는 학생이 없어요</div>'}
-          <div class="small muted mt">현금영수증 칸을 누르면 번호와 금액을 적을 수 있어요 (한 달치 모아서 · 여러 줄 가능). 선생님별 칸은 그 선생님 반 수강료에서 할인을 나눠 뺀 매출이에요 (과목 할인은 과목 수대로, 3과목이면 국어 2만·나머지 똑같이 · 가족 할인은 과목 수대로 똑같이).</div>
+          <div class="small muted mt">현금영수증 칸을 누르면 발급번호(학생마다 한 번)와 이달 발급 금액을 적을 수 있어요 (여러 번 나눠 발급해도 돼요). 선생님별 칸은 그 선생님 반 수강료에서 할인을 나눠 뺀 매출이에요 (과목 할인은 과목 수대로, 3과목이면 국어 2만·나머지 똑같이 · 가족 할인은 과목 수대로 똑같이).</div>
         </div>`;
       $('#tbM').onchange = (e) => { if (e.target.value) location.hash = `#/tuition?month=${e.target.value}`; };
       $$('[data-f]', el).forEach((b) => (b.onclick = () => { flt = b.dataset.f; draw(); }));
@@ -6048,13 +6050,20 @@
         const rows = d.rows;
         const main = [[`교육비 납부 현황(${yy}년 ${mm}월)`], head, ...rows.map(cells)];
         main.push(['합계', '', '', '', ...[4, 5, 6, 7].map((k) => rows.reduce((a, r, i) => a + (Number(cells(r, i)[k]) || 0), 0)), '', '', '', rows.reduce((a, r) => a + r.receipt_total, 0), rows.reduce((a, r) => a + r.sub_disc, 0), rows.reduce((a, r) => a + r.sib_disc, 0), ...T.map((t) => rows.reduce((a, r) => a + (r.by_teacher[t.id] || 0), 0)), rows.reduce((a, r) => a + r.net, 0), ...ratioT.map((t) => rows.reduce((a, r) => a + (r.ratio_amt[t.id] || 0), 0))]);
-        const rc = [['이름', '학년', '발급일', '현금영수증 번호', '발급 금액', '메모', '그달 받은 돈']];
-        rows.forEach((r) => r.receipts.forEach((c) => rc.push([r.name, r.grade || '', c.issued_date || '', c.no || '', c.amount || 0, c.memo || '', r.paid])));
-        const py = [['이름', '학년', '납입날짜', '금액', '결제방법']];
-        rows.forEach((r) => r.payments.forEach((p) => py.push([r.name, r.grade || '', p.date, p.amount, p.method || ''])));
+        const rc = [['이름', '학년', '현금영수증 발급번호', '발급일', '발급 금액', '메모', '그달 발급 대상 금액']];
+        rows.forEach((r) => r.receipts.forEach((c) => rc.push([r.name, r.grade || '', r.cr_no || '', c.issued_date || '', c.amount || 0, c.memo || '', r.cr_need])));
+        const py = [['이름', '학년', '납입날짜', '금액', '결제방법', '현금영수증 발급 대상']];
+        rows.forEach((r) => r.payments.forEach((p) => py.push([r.name, r.grade || '', p.date, p.amount, p.method || '', p.cr ? 'O' : ''])));
         downloadXlsx(`교육비납부현황_${month}.xlsx`, [{ name: `${mm}월 납부 현황`, rows: main }, { name: '현금영수증', rows: rc }, { name: '납입 내역', rows: py }]);
         toast('백업 엑셀을 내려받았어요');
       };
+      $('#tbCr').onclick = () => modal({
+        title: '🧾 현금영수증 발급이 필요한 결제 방법', submitText: '저장',
+        body: `<div class="small muted">체크한 결제 방법으로 받은 돈만 현금영수증 발급 대상으로 세요. "○원 덜 발급"과 [현금영수증 덜 발급] 버튼이 이 기준으로 계산돼요.</div>
+          <div class="mt" style="display:flex;flex-wrap:wrap;gap:6px 16px">${d.all_methods.map((m) => `<label class="inline-check"><input type="checkbox" name="m" value="${h(m)}" ${d.cr_methods.includes(m) ? 'checked' : ''}> ${h(m)}</label>`).join('')}</div>
+          <div class="small muted mt">영주사랑 결제 대조로 넣은 결제는 엑셀의 결제구분에 따라 "영주사랑 상품권"·"영주사랑 모바일"로, 구분이 없으면 "지역화폐"로 기록돼요.</div>`,
+        onSubmit: async (v, f) => { await api('PUT', '/api/tuition-board/cr-methods', { methods: $$('[name=m]:checked', f).map((c) => c.value) }); toast('저장했어요'); pageTuition(el, parts, { ...query, f: flt }); },
+      });
       $('#tbRatio').onclick = () => modal({
         title: '⚙ 비율제 선생님', submitText: '저장',
         body: `<div class="small muted">비율제로 정산하는 선생님만 % 를 적어 주세요. 학생이 고등학생이면 고등 %, 유·초·중이면 초중등 % 로 그 선생님 매출(할인 나눠 뺀 금액)에 곱해서 "○○ 비율제" 칸에 나와요.</div>
@@ -6066,16 +6075,18 @@
       });
     };
     const receiptModal = (r) => {
-      const items = r.receipts.length ? r.receipts.map((c) => ({ ...c })) : [{ no: '', amount: r.paid || '', issued_date: todayStr(), memo: '' }];
-      const line = (c, i) => `<div class="row rc-line" style="gap:6px;margin-top:6px"><input type="date" name="d${i}" value="${h(c.issued_date || '')}" style="width:150px"><input type="text" name="n${i}" value="${h(c.no || '')}" placeholder="현금영수증 승인번호" style="flex:1"><input type="text" name="a${i}" inputmode="numeric" value="${c.amount || ''}" placeholder="발급 금액" style="width:120px"><input type="text" name="m${i}" value="${h(c.memo || '')}" placeholder="메모" style="width:120px"><button type="button" class="btn sm" data-rm="${i}">✕</button></div>`;
+      const items = r.receipts.length ? r.receipts.map((c) => ({ ...c })) : [{ no: '', amount: r.cr_need || '', issued_date: todayStr(), memo: '' }];
+      const line = (c, i) => `<div class="row rc-line" style="gap:6px;margin-top:6px"><input type="date" name="d${i}" value="${h(c.issued_date || '')}" style="width:160px"><input type="text" name="a${i}" inputmode="numeric" value="${c.amount || ''}" placeholder="발급 금액" style="width:140px"><input type="text" name="m${i}" value="${h(c.memo || '')}" placeholder="메모" style="flex:1"><input type="hidden" name="n${i}" value="${h(c.no || '')}"><button type="button" class="btn sm" data-rm="${i}">✕</button></div>`;
       modal({
         title: `🧾 ${r.name} · ${mm}월 현금영수증`, wide: true, submitText: '저장',
-        body: `<div class="small muted">${mm}월 교육비 ${won(r.fee)} · 받은 돈 <b>${won(r.paid)}</b>${r.payments.length > 1 ? ` (${r.payments.length}번 나눠 냄: ${r.payments.map((p) => `${dt(p.date)} ${won(p.amount)}`).join(', ')})` : ''}</div>
+        body: `<div class="small muted">${mm}월 교육비 ${won(r.fee)} · 받은 돈 <b>${won(r.paid)}</b> · 현금영수증 발급 대상 <b>${won(r.cr_need)}</b>${r.payments.length ? `<br>${r.payments.map((p) => `${dt(p.date)} ${won(p.amount)} ${h(p.method || '')}${p.cr ? ' 🧾' : ''}`).join(' · ')}` : ''}</div>
+          <label class="field mt-s"><span>현금영수증 발급번호 <span class="small muted">(학생 명부에 저장돼서 다음 달에도 그대로 나와요)</span></span><input type="text" name="cr_no" value="${h(r.cr_no || '')}" placeholder="예: 010-1234-5678 (부모님 핸드폰·현금영수증 카드 번호)"></label>
+          <div class="small muted mt-s">이달 발급한 금액 (여러 번 나눠 발급했으면 줄을 더해요)</div>
           <div id="rcLines">${items.map(line).join('')}</div>
           <div class="row mt-s"><button type="button" class="btn sm" id="rcAdd">＋ 한 줄 더</button><span class="space"></span><span class="small" id="rcSum"></span></div>`,
         onOpen: (f) => {
           const sync = () => { items.forEach((c, i) => { if (!$(`[name=n${i}]`, f)) return; c.issued_date = $(`[name=d${i}]`, f).value; c.no = $(`[name=n${i}]`, f).value; c.amount = $(`[name=a${i}]`, f).value; c.memo = $(`[name=m${i}]`, f).value; }); };
-          const total = () => { const t = items.reduce((a, c) => a + (Number(String(c.amount).replace(/[^0-9]/g, '')) || 0), 0); $('#rcSum', f).innerHTML = `발급 합계 <b>${won(t)}</b>${r.paid > t ? ` · <span class="orange-t">${won(r.paid - t)} 덜 발급</span>` : r.paid < t ? ` · <span class="red-t">받은 돈보다 ${won(t - r.paid)} 많아요</span>` : ' · ✅ 받은 돈과 같아요'}`; };
+          const total = () => { const t = items.reduce((a, c) => a + (Number(String(c.amount).replace(/[^0-9]/g, '')) || 0), 0); $('#rcSum', f).innerHTML = `발급 합계 <b>${won(t)}</b>${r.cr_need > t ? ` · <span class="orange-t">${won(r.cr_need - t)} 덜 발급</span>` : r.cr_need < t ? ` · <span class="red-t">발급 대상보다 ${won(t - r.cr_need)} 많아요</span>` : ' · ✅ 발급 대상과 같아요'}`; };
           const redraw = () => { $('#rcLines', f).innerHTML = items.map(line).join(''); bind(); total(); };
           const bind = () => { $$('#rcLines input', f).forEach((x) => (x.oninput = () => { sync(); total(); })); $$('[data-rm]', f).forEach((b) => (b.onclick = () => { sync(); items.splice(Number(b.dataset.rm), 1); redraw(); })); };
           $('#rcAdd', f).onclick = () => { sync(); items.push({ no: '', amount: '', issued_date: todayStr(), memo: '' }); redraw(); };
@@ -6083,7 +6094,7 @@
         },
         onSubmit: async (v, f) => {
           const out = items.map((c, i) => ({ issued_date: v['d' + i], no: v['n' + i], amount: v['a' + i], memo: v['m' + i] })).filter((c) => c.no || c.amount);
-          await api('PUT', '/api/cash-receipts', { student_id: r.id, month, items: out });
+          await api('PUT', '/api/cash-receipts', { student_id: r.id, month, items: out, cr_no: v.cr_no || '' });
           toast('현금영수증을 저장했어요'); pageTuition(el, parts, { ...query, f: flt });
         },
       });

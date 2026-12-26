@@ -346,7 +346,7 @@ function shapeStudent(s, view) {
   o.has_phone = recipients(s).length > 0;
   if (!view.birth) delete o.birth_date;
   if (!view.address) delete o.address;
-  if (!view.parents) for (const k of ['father_name', 'father_phone', 'mother_name', 'mother_phone', 'sms_target', 'student_phone']) delete o[k];
+  if (!view.parents) for (const k of ['father_name', 'father_phone', 'mother_name', 'mother_phone', 'sms_target', 'student_phone', 'cr_no']) delete o[k];
   if (!view.siblings) delete o.sibling_note, delete o.family_id;
   if (!view.memo) delete o.memo, delete o.status_reason;
   return o;
@@ -567,7 +567,7 @@ route('GET', '/api/students/:id', async ({ db, user, params }) => {
   return { student, view, month, ...out };
 });
 
-const STUDENT_FIELDS = ['name', 'birth_date', 'school', 'grade', 'address', 'student_phone', 'father_name', 'father_phone', 'mother_name', 'mother_phone', 'sms_target', 'sibling_note', 'status', 'enrolled_date', 'status_date', 'status_reason', 'memo'];
+const STUDENT_FIELDS = ['name', 'birth_date', 'school', 'grade', 'address', 'student_phone', 'father_name', 'father_phone', 'mother_name', 'mother_phone', 'sms_target', 'sibling_note', 'status', 'enrolled_date', 'status_date', 'status_reason', 'memo', 'cr_no'];
 function studentValues(body, base = {}) {
   const v = { ...base };
   for (const f of STUDENT_FIELDS) if (f in body) v[f] = f.endsWith('phone') ? phone(body[f]) : clean(body[f]);
@@ -3164,15 +3164,21 @@ route('POST', '/api/attendance', async ({ db, env, user, body }) => {
 
 // ───────── 💳 교육비 납부 현황 (원장 전용): 원장님 엑셀 항목 그대로 · 현금영수증 번호·금액 ─────────
 const SUBJ_SHORT = { 국어: '국', 영어: '영', 수학: '수' };
+const CR_METHODS_DEFAULT = ['영주사랑 상품권', '계좌', '계좌이체', '현금'];
+const PAY_METHODS_ALL = ['계좌', '계좌이체', '현금', '영주사랑 상품권', '영주사랑 모바일', '지역화폐', '신용카드', '카드', '기타'];
 route('GET', '/api/tuition-board', async ({ db, query }) => {
   const month = /^\d{4}-\d{2}$/.test(query.month || '') ? query.month : today().slice(0, 7);
   const settings = await getSettings(db);
   const di = discountItems(settings), xi = extraItems(settings);
   const ratio = (() => { try { return JSON.parse(settings.tuition_ratio || '{}') || {}; } catch { return {}; } })();
+  // 현금영수증을 발급해야 하는 결제 방법 (원장님 설정)
+  const crMethods = (() => { try { const a = JSON.parse(settings.cr_methods || 'null'); return Array.isArray(a) ? a : CR_METHODS_DEFAULT; } catch { return CR_METHODS_DEFAULT; } })();
+  const crSet = new Set(crMethods);
+  const needCr = (m) => String(m || '').split(/\s*,\s*/).some((x) => crSet.has(x));
   const owner = await q.first(db, `SELECT id, name FROM users WHERE role = 'owner' ORDER BY id LIMIT 1`);
   const pays = await q.all(db, `SELECT * FROM payments WHERE kind = '교육비' AND month = ? ORDER BY paid_date, id`, month);
   const paidIds = new Set(pays.map((p) => p.student_id));
-  const students = (await q.all(db, `SELECT id, name, school, grade, status, family_id FROM students`)).filter((s) => s.status === '재원' || paidIds.has(s.id));
+  const students = (await q.all(db, `SELECT id, name, school, grade, status, family_id, cr_no FROM students`)).filter((s) => s.status === '재원' || paidIds.has(s.id));
   const enr = await q.all(db, `SELECT e.student_id, c.id AS course_id, c.name AS course_name, c.subject, c.teacher_id, IFNULL(e.fee, c.fee) AS fee FROM enrollments e JOIN courses c ON c.id = e.course_id WHERE c.active = 1`);
   const sd = await q.all(db, 'SELECT student_id, item_id FROM student_discounts');
   const crs = await q.all(db, 'SELECT * FROM cash_receipts WHERE month = ? ORDER BY id', month);
@@ -3210,6 +3216,7 @@ route('GET', '/api/tuition-board', async ({ db, query }) => {
     const fee = Math.max(0, gross - sub - sib + extra);
     const ps = pays.filter((p) => p.student_id === s.id);
     const paid = ps.reduce((a, p) => a + (Number(p.amount) || 0), 0);
+    const cr_need = ps.filter((p) => needCr(p.method)).reduce((a, p) => a + (Number(p.amount) || 0), 0);
     // 과목 표시: 몬스터매스는 '몬매', 나머지는 국·영·수 줄임말
     const tags = [...new Set(my.map((e) => (/몬스터|몬매/.test(e.course_name || '') ? '몬매' : SUBJ_SHORT[e.subject] || (e.subject || '').slice(0, 1))))];
     const order = ['몬매', '국', '영', '수'];
@@ -3220,10 +3227,10 @@ route('GET', '/api/tuition-board', async ({ db, query }) => {
     const ratio_amt = {};
     for (const [tid, rr] of Object.entries(ratio)) { const pct = typeof rr === 'object' ? Number(high ? rr.h : rr.e) || 0 : Number(rr) || 0; if (pct && byT[tid]) ratio_amt[tid] = Math.round((byT[tid] * pct) / 100); }
     return {
-      id: s.id, name: s.name, school: s.school, grade: s.grade, status: s.status, high, ratio_amt,
+      id: s.id, name: s.name, school: s.school, grade: s.grade, status: s.status, cr_no: s.cr_no || '', high, ratio_amt,
       subjects: tags.join(''), subj, gross, net: Object.values(byT).reduce((a, v) => a + v, 0), sub_disc: sub, sib_disc: sib, extra, fee, by_teacher: byT,
-      paid, state: tuitionStatus(fee, paid).state, due: Math.max(0, fee - paid),
-      pay_dates: [...new Set(ps.map((p) => p.paid_date))], methods: [...new Set(ps.map((p) => p.method).filter(Boolean))], payments: ps.map((p) => ({ id: p.id, date: p.paid_date, amount: p.amount, method: p.method })),
+      paid, cr_need, state: tuitionStatus(fee, paid).state, due: Math.max(0, fee - paid),
+      pay_dates: [...new Set(ps.map((p) => p.paid_date))], methods: [...new Set(ps.map((p) => p.method).filter(Boolean))], payments: ps.map((p) => ({ id: p.id, date: p.paid_date, amount: p.amount, method: p.method, cr: needCr(p.method) })),
       receipts: cr.map((c) => ({ id: c.id, no: c.no, amount: c.amount, issued_date: c.issued_date, memo: c.memo })), receipt_total: cr.reduce((a, c) => a + (Number(c.amount) || 0), 0),
     };
   });
@@ -3233,7 +3240,14 @@ route('GET', '/api/tuition-board', async ({ db, query }) => {
   const rOf = (id) => { const rr = ratio[id]; if (!rr) return null; return typeof rr === 'object' ? { e: Number(rr.e) || 0, h: Number(rr.h) || 0 } : { e: Number(rr) || 0, h: Number(rr) || 0 }; };
   const teachers = [...teacherTotals.keys()].map((id) => ({ id, name: tUsers.get(id) || '담당 없음', owner: owner && id === owner.id, ratio: rOf(id) }))
     .sort((a, b) => (b.owner - a.owner) || a.name.localeCompare(b.name, 'ko'));
-  return { month, rows, teachers };
+  const used = (await q.all(db, `SELECT DISTINCT method FROM payments WHERE method IS NOT NULL`)).flatMap((r) => String(r.method).split(/\s*,\s*/));
+  const all_methods = [...new Set([...PAY_METHODS_ALL, ...used].filter(Boolean))];
+  return { month, rows, teachers, cr_methods: crMethods, all_methods };
+}, OWNER);
+route('PUT', '/api/tuition-board/cr-methods', async ({ db, body }) => {
+  const list = [...new Set((Array.isArray(body.methods) ? body.methods : []).map((x) => String(x || '').trim()).filter(Boolean))].slice(0, 30);
+  await q.run(db, 'INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)', 'cr_methods', JSON.stringify(list));
+  return { ok: true, methods: list };
 }, OWNER);
 route('PUT', '/api/tuition-board/ratio', async ({ db, body }) => {
   const out = {};
@@ -3247,6 +3261,7 @@ route('PUT', '/api/cash-receipts', async ({ db, user, body }) => {
   const sid = Number(body.student_id), month = String(body.month || '');
   if (!sid || !/^\d{4}-\d{2}$/.test(month)) fail(400, '학생과 월을 확인해 주세요');
   if (!(await q.first(db, 'SELECT id FROM students WHERE id = ?', sid))) fail(404, '학생을 찾을 수 없어요');
+  if ('cr_no' in body) await q.run(db, 'UPDATE students SET cr_no = ? WHERE id = ?', clean(body.cr_no), sid); // 발급번호는 학생 명부에 저장
   const items = (Array.isArray(body.items) ? body.items : []).slice(0, 20).map((i) => ({ no: clean(i.no), amount: won0(i.amount), issued_date: isDate(i.issued_date) ? i.issued_date : null, memo: clean(i.memo) })).filter((i) => i.no || i.amount);
   const stmts = [db.prepare('DELETE FROM cash_receipts WHERE student_id = ? AND month = ?').bind(sid, month)];
   for (const i of items) stmts.push(db.prepare('INSERT INTO cash_receipts (student_id, month, no, amount, issued_date, memo, created_by) VALUES (?, ?, ?, ?, ?, ?, ?)').bind(sid, month, i.no, i.amount, i.issued_date, i.memo, user.id));
@@ -3351,7 +3366,7 @@ route('POST', '/api/payments/import/preview', async ({ db, body }) => {
     if (top && (/교재|책/.test(memo) || (top.book_due > 0 && amount === top.book_due))) kind = '교재비';
     return {
       i, ref, date, time: String(r.date || '').slice(11, 16), payer: String(r.payer || ''), method_raw: String(r.method || ''),
-      method: /카드/.test(String(r.method || '')) ? '카드' : /계좌|이체|입금|통장|은행/.test(String(r.method || '')) ? '계좌이체' : '지역화폐', amount, memo, month, state, kind,
+      method: /상품권|지류/.test(String(r.method || '')) ? '영주사랑 상품권' : /모바일/.test(String(r.method || '')) ? '영주사랑 모바일' : /카드/.test(String(r.method || '')) ? '카드' : /계좌|이체|입금|통장|은행/.test(String(r.method || '')) ? '계좌이체' : '지역화폐', amount, memo, month, state, kind,
       student_id: state === 'sure' || state === 'check' ? top.student_id : null,
       siblings: tied.length > 1,
       candidates: cands.slice(0, 6),
@@ -3378,7 +3393,7 @@ route('POST', '/api/payments/import', async ({ db, user, body }) => {
     exist.add(ref);
     stmts.push(
       db.prepare('INSERT INTO payments (student_id, kind, month, amount, paid_date, method, memo, created_by, ref) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
-        .bind(Number(it.student_id), kind, kind === '교육비' ? month : null, amount, isDate(it.paid_date) ? it.paid_date : today(), ['카드', '계좌이체'].includes(it.method) ? it.method : '지역화폐', clean(it.memo), user.id, ref)
+        .bind(Number(it.student_id), kind, kind === '교육비' ? month : null, amount, isDate(it.paid_date) ? it.paid_date : today(), ['카드', '계좌이체', '영주사랑 상품권', '영주사랑 모바일'].includes(it.method) ? it.method : '지역화폐', clean(it.memo), user.id, ref)
     );
   }
   if (stmts.length) await db.batch(stmts);
