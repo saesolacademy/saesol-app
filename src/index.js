@@ -1630,7 +1630,7 @@ async function onlineCourses(db, user) {
   const own = seesAll(user);
   const list = await q.all(db, `SELECT c.id, c.name, c.subject, c.teacher_id, c.active, u.name AS teacher_name FROM courses c LEFT JOIN users u ON u.id = c.teacher_id
     WHERE (c.active = 1 OR EXISTS (SELECT 1 FROM online_tasks t WHERE t.course_id = c.id)) ${own ? '' : 'AND c.teacher_id = ?'} ORDER BY c.active DESC, c.name`, ...(own ? [] : [user.id]));
-  const used = new Set((await q.all(db, 'SELECT DISTINCT course_id FROM online_tasks')).map((x) => x.course_id));
+  const used = new Set((await q.all(db, 'SELECT c.id AS course_id FROM courses c WHERE EXISTS (SELECT 1 FROM online_tasks t WHERE t.course_id = c.id)')).map((x) => x.course_id)); // 색인으로 반마다 한 줄만 읽어요
   return list.filter((c) => ONLINE_RE.test(c.name) || used.has(c.id));
 }
 function monthRange(month) {
@@ -3177,6 +3177,7 @@ route('POST', '/api/attendance', async ({ db, env, user, body }) => {
 
 // ───────── 💳 교육비 납부 현황 (원장 전용): 원장님 엑셀 항목 그대로 · 현금영수증 번호·금액 ─────────
 const SUBJ_SHORT = { 국어: '국', 영어: '영', 수학: '수' };
+const addMonthsStr = (m, n) => { const d = new Date(Date.UTC(Number(m.slice(0, 4)), Number(m.slice(5)) - 1 + n, 1)); return d.toISOString().slice(0, 7); };
 const CR_METHODS_DEFAULT = ['영주사랑 상품권', '계좌', '계좌이체', '현금'];
 const PAY_METHODS_ALL = ['계좌', '계좌이체', '현금', '영주사랑 상품권', '영주사랑 모바일', '지역화폐', '신용카드', '카드', '기타'];
 route('GET', '/api/tuition-board', async ({ db, query }) => {
@@ -3258,7 +3259,7 @@ route('GET', '/api/tuition-board', async ({ db, query }) => {
   const rOf = (id) => { const rr = ratio[id]; if (!rr) return null; return typeof rr === 'object' ? { e: Number(rr.e) || 0, h: Number(rr.h) || 0 } : { e: Number(rr) || 0, h: Number(rr) || 0 }; };
   const teachers = [...teacherTotals.keys()].map((id) => ({ id, name: tUsers.get(id) || '담당 없음', owner: owner && id === owner.id, ratio: rOf(id) }))
     .sort((a, b) => (b.owner - a.owner) || a.name.localeCompare(b.name, 'ko'));
-  const used = (await q.all(db, `SELECT DISTINCT method FROM payments WHERE method IS NOT NULL`)).flatMap((r) => String(r.method).split(/\s*,\s*/));
+  const used = (await q.all(db, `SELECT DISTINCT method FROM payments WHERE month >= ? AND method IS NOT NULL`, addMonthsStr(month, -3))).flatMap((r) => String(r.method).split(/\s*,\s*/));
   const all_methods = [...new Set([...PAY_METHODS_ALL, ...used].filter(Boolean))];
   return { month, rows, teachers, cr_methods: crMethods, all_methods, calc_on: tc.on, tuition_start: tc.start };
 }, OWNER);
@@ -4232,7 +4233,7 @@ route('GET', '/api/hwchecks/pending', async ({ db, user }) => {
       AND NOT EXISTS (SELECT 1 FROM hw_checks h WHERE h.src_log_id = l.id) ${mine ? 'AND c.teacher_id = ?' : ''}
     ORDER BY l.date`, addDays(today(), -14), ...(mine ? [user.id] : []));
   // 같은 학생 최근 30일 미이행 횟수 (많을수록 위로)
-  const counts = new Map((await q.all(db, `SELECT student_id, COUNT(*) AS n FROM hw_checks WHERE status IN ('△', '×') AND check_date >= ? GROUP BY student_id`, addDays(today(), -30))).map((r) => [r.student_id, r.n]));
+  const counts = new Map((await q.all(db, `SELECT student_id, COUNT(*) AS n FROM hw_checks INDEXED BY idx_hwc_date_status WHERE status IN ('△', '×') AND check_date >= ? GROUP BY student_id`, addDays(today(), -30))).map((r) => [r.student_id, r.n]));
   return { today: today(), open: open.map((x) => ({ ...x, miss30: counts.get(x.student_id) || 0, days: diffDays(today(), x.check_date) })), unchecked };
 });
 
@@ -6311,10 +6312,13 @@ export default {
   async scheduled(event, env, ctx) {
     ctx.waitUntil(runLogReminders(env).catch((e) => console.error('일지 알림 오류', e)));
     ctx.waitUntil(runSmsQueue(env).catch((e) => console.error('예약 문자 오류', e)));
-    ctx.waitUntil(runRecCleanup(env).catch((e) => console.error('녹음 정리 오류', e)));
+    // 정리 작업은 하루 한 번(새벽 3시대)만 — D1 읽기 한도 아끼기
+    const kstH = new Date(Date.now() + 9 * 3600e3).getUTCHours();
+    const daily = kstH === 3 || event.force === true;
+    if (daily) ctx.waitUntil(runRecCleanup(env).catch((e) => console.error('녹음 정리 오류', e)));
     ctx.waitUntil(runOnlineAuto(env).then(() => runOnlineToday(env)).catch((e) => console.error('LEDDI 알림 오류', e)));
-    ctx.waitUntil(runWordPhotoCleanup(env).catch((e) => console.error('시험지 정리 오류', e)));
-    ctx.waitUntil(runHwPhotoCleanup(env).catch((e) => console.error('숙제 사진 정리 오류', e)));
+    if (daily) ctx.waitUntil(runWordPhotoCleanup(env).catch((e) => console.error('시험지 정리 오류', e)));
+    if (daily) ctx.waitUntil(runHwPhotoCleanup(env).catch((e) => console.error('숙제 사진 정리 오류', e)));
     ctx.waitUntil(runSchoolSync(env).catch((e) => console.error('학사일정 오류', e)));
     // ctx.waitUntil(runStaffLate(env)…) — '아직 출근 전' 알림은 원장님이 선생님들과 이야기한 뒤 켜요
   },

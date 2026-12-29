@@ -794,6 +794,20 @@ export const SCHEMA = [
   `CREATE INDEX IF NOT EXISTS idx_libloan_stu ON lib_loans (student_id, out_at)`,
   `CREATE INDEX IF NOT EXISTS idx_libloan_copy ON lib_loans (copy_id, in_at)`,
   `CREATE INDEX IF NOT EXISTS idx_libloan_open ON lib_loans (in_at, due_date)`,
+  // D1 무료 한도(하루 읽기 500만 줄)를 넘지 않게: 자주 찾는 칸에 색인 (2026-12-29)
+  `CREATE INDEX IF NOT EXISTS idx_enr_student ON enrollments (student_id, course_id)`,
+  `CREATE INDEX IF NOT EXISTS idx_att_date ON attendance (date, status)`,
+  `CREATE INDEX IF NOT EXISTS idx_logs_course_date ON class_logs (course_id, date)`,
+  `CREATE INDEX IF NOT EXISTS idx_pay_month ON payments (month, kind)`,
+  `CREATE INDEX IF NOT EXISTS idx_otask_date ON online_tasks (assigned_date)`,
+  `CREATE INDEX IF NOT EXISTS idx_students_status ON students (status)`,
+  `CREATE INDEX IF NOT EXISTS idx_hwc_date_status ON hw_checks (check_date, status)`,
+  `CREATE INDEX IF NOT EXISTS idx_wt_photo ON word_tests (date) WHERE photo IS NOT NULL`,
+  `CREATE INDEX IF NOT EXISTS idx_wt_parent ON word_tests (parent_id)`,
+  `CREATE INDEX IF NOT EXISTS idx_msg_student ON messages (student_id, created_at)`,
+  `CREATE INDEX IF NOT EXISTS idx_hwi_check ON hwi_subs (check_id, kind)`,
+  `CREATE INDEX IF NOT EXISTS idx_hwi_status ON hwi_subs (status, course_id)`,
+  `CREATE INDEX IF NOT EXISTS idx_sec_kind ON security_events (kind, created_at)`,
 ];
 
 export const DEFAULT_SETTINGS = {
