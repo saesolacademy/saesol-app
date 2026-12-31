@@ -814,6 +814,7 @@ export const SCHEMA = [
   `CREATE INDEX IF NOT EXISTS idx_wt_photo ON word_tests (date) WHERE photo IS NOT NULL`,
   `CREATE INDEX IF NOT EXISTS idx_wt_parent ON word_tests (parent_id)`,
   `CREATE INDEX IF NOT EXISTS idx_msg_student ON messages (student_id, created_at)`,
+  `CREATE INDEX IF NOT EXISTS idx_msg_kakao ON messages (id) WHERE kakao_state = '대기'`,
   `CREATE INDEX IF NOT EXISTS idx_hwi_check ON hwi_subs (check_id, kind)`,
   `CREATE INDEX IF NOT EXISTS idx_hwi_status ON hwi_subs (status, course_id)`,
   `CREATE INDEX IF NOT EXISTS idx_sec_kind ON security_events (kind, created_at)`,
@@ -829,6 +830,10 @@ export const DEFAULT_SETTINGS = {
   tpl_attendance: '[{학원}] {학생} 학생이 {날짜} {반} 수업에 {상태}하였습니다.{메모}',
   tpl_feedback: '[{학원}] {학생} 학생 {과목} 수업 피드백\n\n{내용}\n\n- {선생님} 드림',
   send_mode: 'preview',
+  kakao_on: '0',
+  kakao_pfid: '',
+  kakao_tpl: '{}',
+  kakao_tel: '',
   // 할인 항목 (설정에서 바꿀 수 있어요)
   discount_items: JSON.stringify([
     { id: 'd1', name: '2과목수강할인', amount: 20000 },
@@ -988,6 +993,8 @@ export const MIGRATIONS = [
   'ALTER TABLE hwi_subs ADD COLUMN ai_result TEXT',
   'ALTER TABLE hwi_subs ADD COLUMN ai_at TEXT',
   'ALTER TABLE hwi_subs ADD COLUMN ai_tries INTEGER',
+  'ALTER TABLE messages ADD COLUMN kakao_state TEXT',
+  'ALTER TABLE messages ADD COLUMN kakao_mid TEXT',
 ];
 
 let initialized = false;

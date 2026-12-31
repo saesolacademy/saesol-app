@@ -93,7 +93,7 @@
   const roleLabel = (u) => (u.role === 'owner' ? '원장' : u.staff_role === 'manager' ? '감독' : '강사');
   const roleChip = (u) => (u.role === 'owner' ? '<span class="chip gold">원장</span>' : u.staff_role === 'manager' ? '<span class="chip blue">감독</span>' : '<span class="chip">강사</span>');
   const statusChip = (s) => {
-    const map = { 출석: 'green', 지각: 'orange', 결석: 'red', 조퇴: 'blue', 미리보기: 'gold', 발송: 'green', 실패: 'red', 발송완료: 'green', 작성중: 'blue', 미작성: '', 재원: 'green', 휴원: 'orange', 퇴원: '', 높음: 'red', 주의: 'orange' };
+    const map = { 출석: 'green', 지각: 'orange', 결석: 'red', 조퇴: 'blue', 미리보기: 'gold', 발송: 'green', 알림톡: 'green', 실패: 'red', 발송완료: 'green', 작성중: 'blue', 미작성: '', 재원: 'green', 휴원: 'orange', 퇴원: '', 높음: 'red', 주의: 'orange' };
     return `<span class="chip ${map[s] || ''}">${h(s)}</span>`;
   };
   // 선생님 사진 (없으면 이름 첫 글자)
@@ -2727,7 +2727,7 @@
       <div class="card">
         <form class="row" id="filter">
           <select name="kind" style="width:auto"><option value="">모든 종류</option>${['출결', '피드백', '청구서'].map((k) => `<option ${query.kind === k ? 'selected' : ''}>${k}</option>`).join('')}</select>
-          <select name="status" style="width:auto"><option value="">모든 상태</option>${['발송', '미리보기', '실패'].map((k) => `<option ${query.status === k ? 'selected' : ''}>${k}</option>`).join('')}</select>
+          <select name="status" style="width:auto"><option value="">모든 상태</option>${['발송', '알림톡', '미리보기', '실패'].map((k) => `<option ${query.status === k ? 'selected' : ''}>${k}</option>`).join('')}</select>
           <input type="search" name="q" placeholder="학생 이름" value="${h(query.q || '')}" style="width:160px">
           <button class="btn">찾기</button>
         </form>
@@ -2737,7 +2737,7 @@
             <tr><td style="white-space:nowrap">${prettyTime(m.created_at)}</td><td>${h(m.kind)}</td>
               <td>${m.student_id ? `<a href="#/students/${m.student_id}">${h(m.student_name || '')}</a>` : ''}</td>
               <td style="white-space:nowrap">${h(fmtPhone(m.to_phone))}</td>
-              <td>${statusChip(m.status)}${m.error ? `<div class="small" style="color:var(--red)">${h(m.error)}</div>` : ''}</td>
+              <td>${statusChip(m.status)}${m.kakao_state === '받음' ? ' <span class="small muted">✓ 받음</span>' : m.kakao_state === '대기' ? ' <span class="small muted">결과 확인 중</span>' : ''}${m.error ? `<div class="small" style="color:var(--red)">${h(m.error)}</div>` : ''}</td>
               <td><details><summary class="small">${h(m.body.slice(0, 26))}…</summary><div class="preview">${h(m.body)}</div></details></td>
               ${isOwner() ? `<td>${h(m.sent_by_name || '')}</td>` : ''}</tr>`).join('')}</tbody>
         </table></div>
@@ -5373,6 +5373,13 @@
         <label class="inline-check" style="display:flex;margin-bottom:6px"><input type="radio" name="send_mode" value="preview" ${s.send_mode !== 'real' ? 'checked' : ''}> 미리보기 (연습용 — 실제로 나가지 않고 기록만 남아요)</label>
         <label class="inline-check" style="display:flex"><input type="radio" name="send_mode" value="real" ${s.send_mode === 'real' ? 'checked' : ''} ${s.solapi_ready ? '' : 'disabled'}> 실제 발송 (솔라피로 학부모님께 문자가 나가요)</label>
         <p class="small ${s.solapi_ready ? 'muted' : ''}" style="${s.solapi_ready ? '' : 'color:var(--orange)'}">${s.solapi_ready ? '✅ 솔라피 연결 준비가 끝났어요.' : '⚠️ 솔라피 키가 아직 등록되지 않았어요. Cloudflare에 키를 넣으면 "실제 발송"을 고를 수 있어요.'}</p>
+        <h2 class="mt">💬 카카오 알림톡</h2>
+        <p class="small muted" style="margin-top:-6px">켜 두면 아래에 템플릿 ID를 넣은 종류는 <b>알림톡</b>으로 보내요. 알림톡이 안 가면(카톡이 없거나 차단) <b>30분 안에 문자로 다시</b> 보내요. 템플릿 ID를 비워 둔 종류와 직접 쓰는 문자는 지금처럼 문자로 가요. "실제 발송"일 때만 나가요.</p>
+        <label class="inline-check" style="display:flex;margin-bottom:6px"><input type="checkbox" name="ka_on" ${s.kakao.on ? 'checked' : ''}> 알림톡으로 보내기</label>
+        <label style="display:block;margin-top:8px">카카오 채널 ID <span class="small muted">(pfId · 솔라피 → 카카오 채널 목록에 있어요, KA01PF로 시작)</span><input name="ka_pfid" style="display:block;width:100%;max-width:420px" value="${h(s.kakao.pfid)}" placeholder="KA01PF..." autocomplete="off"></label>
+        <label style="display:block;margin-top:8px">수납 안내에 넣을 학원 전화번호 <span class="small muted">(비우면 문자 발신번호)</span><input name="ka_tel" style="display:block;width:100%;max-width:420px" value="${h(s.kakao.tel)}" placeholder="054-000-0000"></label>
+        <div class="mt"><b>템플릿 ID</b> <span class="small muted">(솔라피 → 알림톡 템플릿 목록, <b>승인</b>된 것만 넣어 주세요)</span></div>
+        ${s.kakao_kinds.map((k) => `<label style="display:block;margin-top:8px">${h(k.label)}${k.key === 'word' ? ' <span class="small muted">(지금은 단어시험 결과를 보내지 않아서 안 써요)</span>' : ''}<div class="small muted">변수: ${k.vars.map((v) => `#{${v}}`).join(' ')}</div><input name="ka_t_${k.key}" style="display:block;width:100%;max-width:420px" value="${h(s.kakao.tpl[k.key] || '')}" placeholder="템플릿 ID" autocomplete="off"></label>`).join('')}
         <div class="err"></div>
         <div class="row mt"><span class="space"></span><button class="btn primary">저장하기</button></div>
       </form>`;
@@ -5406,7 +5413,7 @@
         const discount_items = $$('.disc-row', e.target).map((r) => ({ id: $('[data-did]', r).value, name: $('[data-dname]', r).value, amount: $('[data-damt]', r).value })).filter((x) => x.name.trim());
         const extra_items = $$('.extra-row', e.target).map((r) => ({ id: $('[data-did]', r).value, name: $('[data-dname]', r).value, amount: $('[data-damt]', r).value })).filter((x) => x.name.trim());
         const book_suppliers = String(d.suppliers || '').split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
-        await api('PUT', '/api/settings', { academy_name: d.academy_name, mottos: [d.motto0, d.motto1, d.motto2], tpl_attendance: d.tpl_attendance, send_mode: d.send_mode, teacher_view, discount_items, extra_items, book_suppliers, bank_account: d.bank_account, bank_account_book: d.bank_account_book, tpl_bill: d.tpl_bill, tpl_bill_tuition: d.tpl_bill_tuition, tpl_bill_book: d.tpl_bill_book, word_pass_pct: d.word_pass_pct, tpl_word_retest: d.tpl_word_retest, word_hw_text: d.word_hw_text, tpl_makeup: d.tpl_makeup, tpl_report: d.tpl_report, word_books: $$('.wb-row', e.target).map((r) => ({ name: $('.wb-name', r).value, days: $('.wb-days', r).value, unit: $('.wb-unit', r).value })), log_remind: { on: !!d.lr_on, after_min: 60, at: d.lr_at, sms: false, start_date: d.lr_start } });
+        await api('PUT', '/api/settings', { academy_name: d.academy_name, mottos: [d.motto0, d.motto1, d.motto2], tpl_attendance: d.tpl_attendance, send_mode: d.send_mode, teacher_view, discount_items, extra_items, book_suppliers, bank_account: d.bank_account, bank_account_book: d.bank_account_book, tpl_bill: d.tpl_bill, tpl_bill_tuition: d.tpl_bill_tuition, tpl_bill_book: d.tpl_bill_book, word_pass_pct: d.word_pass_pct, tpl_word_retest: d.tpl_word_retest, word_hw_text: d.word_hw_text, tpl_makeup: d.tpl_makeup, tpl_report: d.tpl_report, kakao: { on: !!d.ka_on, pfid: d.ka_pfid || '', tel: d.ka_tel || '', tpl: Object.fromEntries(s.kakao_kinds.map((k) => [k.key, d[`ka_t_${k.key}`] || ''])) }, word_books: $$('.wb-row', e.target).map((r) => ({ name: $('.wb-name', r).value, days: $('.wb-days', r).value, unit: $('.wb-unit', r).value })), log_remind: { on: !!d.lr_on, after_min: 60, at: d.lr_at, sms: false, start_date: d.lr_start } });
         state.academy = d.academy_name;
         toast('저장했어요');
         renderShell();

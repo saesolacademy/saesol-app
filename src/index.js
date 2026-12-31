@@ -4,7 +4,7 @@
 import { BUILTIN_TOC } from './toc.js';
 import { ensureSchema, DEFAULT_SETTINGS, TEACHER_VIEW_LABELS } from './schema.js';
 import { hashPassword, verifyPassword, createSession, sessionCookie, currentUser, newToken } from './auth.js';
-import { sendMessages, fillTemplate, solapiReady } from './sms.js';
+import { sendMessages, fillTemplate, solapiReady, kakaoFollowup, kakaoConf, KAKAO_KINDS } from './sms.js';
 import { vapidKeys, pushPing } from './push.js';
 
 // ───────── 공통 도구 ─────────
@@ -1423,7 +1423,8 @@ async function mkMessages(db, settings, m, who, sids = null) {
     const nums = [];
     if (who.student && st.student_phone) nums.push(st.student_phone);
     if (who.parent) nums.push(...recipients(st));
-    for (const n of [...new Set(nums.filter(Boolean))]) msgs.push({ kind: '보강 안내', student_id: st.id, to: n, text, ref_type: 'makeup', ref_id: m.id });
+    const ka = { key: 'makeup', vars: { ...base, 학생: st.name } };
+    for (const n of [...new Set(nums.filter(Boolean))]) msgs.push({ kind: '보강 안내', student_id: st.id, to: n, text, ref_type: 'makeup', ref_id: m.id, ka });
   }
   if (who.owner) {
     const owner = await q.first(db, `SELECT phone FROM users WHERE role = 'owner' AND active = 1 AND IFNULL(phone, '') != '' ORDER BY id LIMIT 1`);
@@ -1604,7 +1605,11 @@ route('DELETE', '/api/makeups/:id', async ({ env, db, user, body, params }) => {
     const nums = new Set((await q.all(db, `SELECT to_phone FROM messages WHERE ref_type = 'makeup' AND ref_id = ? AND kind = '보강 안내'`, m.id)).map((x) => x.to_phone));
     const cm = msgs.filter((x) => nums.has(x.to)).map((x) => ({ ...x, kind: '보강 취소', ref_type: 'makeup_cancel', text: `[${settings.academy_name}] ${mkWhen(m)} 보강 수업이 취소되었어요.` }));
     const stuName = new Map((await q.all(db, `SELECT s.id, s.name FROM makeup_students ms JOIN students s ON s.id = ms.student_id WHERE ms.makeup_id = ?`, m.id)).map((x) => [x.id, x.name]));
-    for (const x of cm) x.text = `[${settings.academy_name}] ${stuName.get(x.student_id) || ''} 학생 ${mkWhen(m)} 보강 수업이 취소되었어요.`;
+    for (const x of cm) {
+      x.text = `[${settings.academy_name}] ${stuName.get(x.student_id) || ''} 학생 ${mkWhen(m)} 보강 수업이 취소되었어요.`;
+      const v = (x.ka && x.ka.vars) || {};
+      x.ka = { key: 'makeup_cancel', vars: { 학원: settings.academy_name, 학생: stuName.get(x.student_id) || v.학생 || '', 일시: mkWhen(m), 반: v.반 || '' } };
+    }
     if (cm.length) cancel = (await sendMessages(env, db, settings, user.id, cm)).length;
   }
   await db.batch([
@@ -2217,7 +2222,7 @@ route('POST', '/api/reports/send', async ({ env, db, user, body, url }) => {
     repIds.push(r.id);
     const tpl = P.kind === 'month' ? settings.tpl_report : String(settings.tpl_report).replace(/\{월\}월/g, '{기간}');
     const text = fillTemplate(tpl, { 학원: settings.academy_name, 학생: s.name, 월: P.kind === 'month' ? mm : P.label, 기간: P.label, 링크: `${url.origin}/r/${r.token}` });
-    const base = { kind: '월간 보고서', text, ref_type: 'report', ref_id: r.id };
+    const base = { kind: '월간 보고서', text, ref_type: 'report', ref_id: r.id, ka: { key: 'report', vars: { 학원: settings.academy_name, 학생: s.name, 기간: P.label, 코드: r.token } } };
     msgs.push(...messagesFor(s, base).filter((m) => m.to));
     if (body.to === 'both' && s.student_phone) msgs.push({ ...base, student_id: s.id, to: s.student_phone });
   }
@@ -2579,7 +2584,7 @@ route('POST', '/api/students/:id/app', async ({ db, env, user, body, params, req
     else {
       const settings = await getSettings(db);
       const url = `${new URL(request.url).origin}/study`;
-      const r = await sendMessages(env, db, settings, user.id, [{ kind: '학생 앱 안내', student_id: s.id, to: s.student_phone, text: `[${settings.academy_name}] ${s.name} 학생 앱 「새솔 노트」\n${url}\n아이디: ${loginId}\n비밀번호: ${pw}\n처음 들어가면 비밀번호를 바꿔 주세요.` }]);
+      const r = await sendMessages(env, db, settings, user.id, [{ kind: '학생 앱 안내', student_id: s.id, to: s.student_phone, text: `[${settings.academy_name}] ${s.name} 학생 앱 「새솔 노트」\n${url}\n아이디: ${loginId}\n비밀번호: ${pw}\n처음 들어가면 비밀번호를 바꿔 주세요.`, ka: { key: 'app_info', vars: { 학원: settings.academy_name, 학생: s.name, 아이디: loginId, 비밀번호: pw } } }]);
       sent = r[0].status;
     }
   }
@@ -3158,6 +3163,7 @@ route('POST', '/api/attendance', async ({ db, env, user, body }) => {
         ...messagesFor(st, {
           kind: '출결',
           ref_type: 'attendance',
+          ka: { key: 'attendance', vars: { 학원: settings.academy_name, 학생: st.name, 날짜: prettyDate(date), 반: course.name, 상태: r.status, 메모: memo || '' } },
           text: fillTemplate(settings.tpl_attendance, {
             학원: settings.academy_name,
             학생: st.name,
@@ -3793,7 +3799,7 @@ route('POST', '/api/bills/send', async ({ db, env, user, body }) => {
     if (useB) lines.push(`· 교재비 ${t.book_due.toLocaleString('ko-KR')}원${t.recent_books ? ` (${t.recent_books})` : ''}`);
     const tpl = kind === 'tuition' ? settings.tpl_bill_tuition : kind === 'book' ? settings.tpl_bill_book : settings.tpl_bill;
     const text = fillTemplate(tpl, { 학원: settings.academy_name, 학생: t.name, 월: mm, 내역: lines.join('\n'), 합계: `${t.total.toLocaleString('ko-KR')}원`, 계좌: accountText(settings, useT, useB) });
-    const parts = messagesFor(t._r, { kind: '청구서', text, ref_type: 'bill' });
+    const parts = messagesFor(t._r, { kind: '청구서', text, ref_type: 'bill', ka: { key: 'bill', vars: { 학원: settings.academy_name, 학생: t.name, 구분: kind === 'tuition' ? `${mm}월 교육비` : kind === 'book' ? '교재비' : `${mm}월 수납`, 내역: lines.join('\n'), 합계: `${t.total.toLocaleString('ko-KR')}원` } } });
     msgs.push(...parts);
     billInfo.push({ t, lines, n: parts.length });
   }
@@ -3804,7 +3810,7 @@ route('POST', '/api/bills/send', async ({ db, env, user, body }) => {
   for (const bi of billInfo) {
     const rs = results.slice(k, k + bi.n);
     k += bi.n;
-    const status = rs.some((x) => x.status === '발송') ? '발송' : rs.some((x) => x.status === '미리보기') ? '미리보기' : '실패';
+    const status = rs.some((x) => x.status === '발송' || x.status === '알림톡') ? '발송' : rs.some((x) => x.status === '미리보기') ? '미리보기' : '실패';
     stmts.push(db.prepare('INSERT INTO bills (student_id, month, kind, items, total, status, sent_by) VALUES (?, ?, ?, ?, ?, ?, ?)').bind(bi.t.id, month, kind, JSON.stringify({ tuition: kind === 'book' ? 0 : bi.t.tuition_due, book: kind === 'tuition' ? 0 : bi.t.book_due, discount: bi.t.discount, lines: bi.lines }), bi.t.total, status, user.id));
     out.push({ student_id: bi.t.id, name: bi.t.name, total: bi.t.total, status, error: (rs.find((x) => x.error) || {}).error || null });
   }
@@ -4373,7 +4379,7 @@ route('POST', '/api/word/tests', async ({ db, env, user, body, url }) => {
     const tchId = course && course.teacher_id ? course.teacher_id : user.id;
     const tch = await q.first(db, 'SELECT name, phone FROM users WHERE id = ?', tchId);
     const msgs = [];
-    if (s.student_phone) msgs.push({ kind: '단어시험', student_id: sid, to: s.student_phone, text, ref_type: 'word', ref_id: id });
+    if (s.student_phone) msgs.push({ kind: '단어시험', student_id: sid, to: s.student_phone, text, ref_type: 'word', ref_id: id, ka: { key: 'word', vars: { 학원: settings.academy_name, 학생: s.name, 차수: attemptLabel(attempt), 교재: clean(body.book) || '', 범위: clean(body.range) || '', 점수: `${score}/${total}`, 결과: score >= pass ? '통과' : `불통 · 통과 기준 ${pass}개`, 코드: token } } });
     if (tch && tch.phone) msgs.push({ kind: '단어시험', student_id: sid, to: phone(tch.phone), text: `[담당 선생님용] ${text}`, ref_type: 'word', ref_id: id });
     if (msgs.length) {
       const res = await sendMessages(env, db, settings, user.id, msgs);
@@ -4462,7 +4468,7 @@ route('PUT', '/api/word/tests/:id/retest', async ({ db, env, user, body, params 
     if (s && s.student_phone) {
       const settings = await getSettings(db);
       const text = fillTemplate(settings.tpl_word_retest, { 학원: settings.academy_name, 학생: s.name, 일시: retestText(at), 교재: t.book || '', 범위: t.range || '', 메모: clean(body.memo) ? `\n${clean(body.memo)}` : '' });
-      const res = await sendMessages(env, db, settings, user.id, [{ kind: '재시험 안내', student_id: t.student_id, to: s.student_phone, text, ref_type: 'word', ref_id: t.id }]);
+      const res = await sendMessages(env, db, settings, user.id, [{ kind: '재시험 안내', student_id: t.student_id, to: s.student_phone, text, ref_type: 'word', ref_id: t.id, ka: { key: 'retest', vars: { 학원: settings.academy_name, 학생: s.name, 일시: retestText(at), 교재: t.book || '', 범위: t.range || '', 메모: clean(body.memo) || '' } } }]);
       sent = res[0].status;
     } else sent = '학생 번호 없음';
   }
@@ -5528,7 +5534,7 @@ route('GET', '/api/settings', async ({ db, env, user }) => {
   const view = await viewOf(db, { role: 'teacher' });
   if (user.role !== 'owner') return { academy_name: s.academy_name, mottos: parseMottos(s), teacher_view: view };
   delete s.neis_key;
-  return { ...s, mottos: parseMottos(s), teacher_view: view, teacher_view_labels: TEACHER_VIEW_LABELS, solapi_ready: solapiReady(env), discount_items: discountItems(s), extra_items: extraItems(s), book_suppliers: suppliersOf(s), log_remind: remindSettings(s), word_books: wordBooks(s) };
+  return { ...s, mottos: parseMottos(s), teacher_view: view, teacher_view_labels: TEACHER_VIEW_LABELS, solapi_ready: solapiReady(env), kakao: kakaoConf(s), kakao_kinds: KAKAO_KINDS, discount_items: discountItems(s), extra_items: extraItems(s), book_suppliers: suppliersOf(s), log_remind: remindSettings(s), word_books: wordBooks(s) };
 });
 
 // 📒 교습비등 영수증 원부 (학원 보관용): 교육비 수납 기록으로 원할 때 출력해요
@@ -5601,6 +5607,14 @@ route('PUT', '/api/settings', async ({ db, env, body }) => {
   if ('teacher_view' in body) {
     const tv = body.teacher_view || {};
     set.push(['teacher_view', JSON.stringify(Object.fromEntries(Object.keys(TEACHER_VIEW_LABELS).map((k) => [k, !!tv[k]])))]);
+  }
+  if (body.kakao && typeof body.kakao === 'object') {
+    const k = body.kakao;
+    const tpl = {};
+    for (const d of KAKAO_KINDS) { const v = String((k.tpl || {})[d.key] || '').trim(); if (v) tpl[d.key] = v.slice(0, 80); }
+    const pfid = String(k.pfid || '').trim().slice(0, 80);
+    if (k.on && !pfid) fail(400, '알림톡을 켜려면 카카오 채널 ID(pfId)를 넣어 주세요');
+    set.push(['kakao_on', k.on ? '1' : '0'], ['kakao_pfid', pfid], ['kakao_tpl', JSON.stringify(tpl)], ['kakao_tel', String(k.tel || '').replace(/[^\d-]/g, '').slice(0, 20)]);
   }
   if ('send_mode' in body) {
     const mode = body.send_mode === 'real' ? 'real' : 'preview';
@@ -6331,6 +6345,7 @@ export default {
   async scheduled(event, env, ctx) {
     ctx.waitUntil(runLogReminders(env).catch((e) => console.error('일지 알림 오류', e)));
     ctx.waitUntil(runSmsQueue(env).catch((e) => console.error('예약 문자 오류', e)));
+    ctx.waitUntil(ensureSchema(env.DB).then(() => kakaoFollowup(env, env.DB)).catch((e) => console.error('알림톡 확인 오류', e)));
     // 정리 작업은 하루 한 번(새벽 3시대)만 — D1 읽기 한도 아끼기
     const kstH = new Date(Date.now() + 9 * 3600e3).getUTCHours();
     const daily = kstH === 3 || event.force === true;
