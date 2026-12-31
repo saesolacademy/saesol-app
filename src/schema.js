@@ -7,6 +7,15 @@
 //   student = 학생 (나중에 학생 앱을 붙일 때 사용. users.student_id 로 학생과 연결)
 
 export const SCHEMA = [
+  // 밀린 교육비 (퇴원생 등 · 앱이 계산하지 않는 달도 직접 적어 둬요) — 그달 교육비 수납만큼 줄어요
+  `CREATE TABLE IF NOT EXISTS tuition_dues (
+    student_id INTEGER NOT NULL,
+    month TEXT NOT NULL,
+    amount INTEGER NOT NULL,
+    memo TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (student_id, month)
+  )`,
   // 이달 교육비를 직접 정한 경우 (예: 달 중간에 들어온 첫 달)
   `CREATE TABLE IF NOT EXISTS tuition_overrides (
     student_id INTEGER NOT NULL,

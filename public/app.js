@@ -1968,7 +1968,12 @@
     const from = query.from || t.slice(0, 7) + '-01', to = query.to || t;
     const pickQ = query.courses || '';
     const d = await api('GET', `/api/word/rank?from=${from}&to=${to}&courses=${pickQ}`);
-    const sort = query.sort === 'all' ? 'all' : 'class';
+    const sort = query.sort === 'all' ? 'all' : query.sort === 'sum' ? 'sum' : 'class';
+    // 반별 합계: 고른 반마다 맞은 개수를 다 더해요 (첫 시험만)
+    const sums = d.picked.map((cid) => { const c = d.courses.find((x) => x.id === cid) || {}; const rs = d.rows.filter((r) => r.course_id === cid); const score = rs.reduce((a, r) => a + r.score, 0), total = rs.reduce((a, r) => a + r.total, 0), n = rs.reduce((a, r) => a + r.n, 0);
+      return { id: cid, name: c.name || '', students: rs.length, n, score, total, rate: total ? Math.round((score / total) * 1000) / 10 : 0, avg: rs.length ? Math.round((score / rs.length) * 10) / 10 : 0 }; })
+      .sort((a, b) => b.score - a.score || b.rate - a.rate);
+    { let prev = null, rk = 0; sums.forEach((x, i) => { if (!prev || prev.score !== x.score || prev.rate !== x.rate) rk = i + 1; x.rank = rk; prev = x; }); }
     const rows = [...d.rows].sort((a, b) => (sort === 'all' ? a.all_rank - b.all_rank : a.course_name.localeCompare(b.course_name, 'ko', { numeric: true }) || a.class_rank - b.class_rank));
     const medal = (n) => (n === 1 ? '🥇' : n === 2 ? '🥈' : n === 3 ? '🥉' : '');
     const lm = (y, m) => { const a = new Date(Date.UTC(y, m, 1)).toISOString().slice(0, 10); const b = new Date(Date.UTC(y, m + 1, 0)).toISOString().slice(0, 10); return [a, b]; };
@@ -1981,14 +1986,18 @@
         <div class="row"><input type="date" id="wrFrom" value="${from}" style="width:auto"> ~ <input type="date" id="wrTo" value="${to}" style="width:auto"><button class="btn primary sm" id="wrGo">보기</button>
           <span class="seg sm">${quick.map(([n, a, b]) => `<button type="button" data-wq="${a}|${b}" class="${a === from && b === to ? 'on' : ''}">${n}</button>`).join('')}</span></div>
         <div class="course-pick mt-s">${d.courses.map((c) => `<label class="inline-check"><input type="checkbox" data-wrc="${c.id}" ${d.picked.includes(c.id) ? 'checked' : ''}> ${h(c.name)}</label>`).join('')}</div>
-        <div class="row mt-s"><span class="small muted">보기</span><span class="seg sm"><button type="button" data-wsort="class" class="${sort === 'class' ? 'on' : ''}">반별 등수</button><button type="button" data-wsort="all" class="${sort === 'all' ? 'on' : ''}">전체 등수 순</button></span></div>
+        <div class="row mt-s"><span class="small muted">보기</span><span class="seg sm"><button type="button" data-wsort="sum" class="${sort === 'sum' ? 'on' : ''}">반별 합계</button><button type="button" data-wsort="class" class="${sort === 'class' ? 'on' : ''}">반별 등수</button><button type="button" data-wsort="all" class="${sort === 'all' ? 'on' : ''}">전체 등수 순</button></span></div>
       </div>
-      <div class="card"><div class="table-wrap"><table class="list" id="wrTable"><thead><tr><th>반</th><th style="text-align:center">반 등수</th><th style="text-align:center">전체 등수</th><th>학생</th><th style="text-align:right">시험</th><th style="text-align:right">맞은 개수 합계</th><th style="text-align:right">정답률</th><th style="text-align:right">통과</th></tr></thead><tbody>
+      ${sort === 'sum' ? `<div class="card"><div class="row"><h2 style="margin:0">반별 맞은 개수 합계</h2><span class="small muted">${from.slice(5).replace('-', '/')} ~ ${to.slice(5).replace('-', '/')} · 첫 시험만 · 재원생</span><span class="space"></span><button class="btn sm" id="wrXls">⬇ 엑셀</button></div>
+        <div class="table-wrap mt-s"><table class="list"><thead><tr><th style="text-align:center">순위</th><th>반</th><th style="text-align:right">시험 본 학생</th><th style="text-align:right">시험 횟수</th><th style="text-align:right">맞은 개수 합계</th><th style="text-align:right">문제 수 합계</th><th style="text-align:right">정답률</th><th style="text-align:right">학생 1명 평균</th><th></th></tr></thead><tbody>
+        ${sums.map((x) => `<tr><td style="text-align:center"><b>${medal(x.rank)} ${x.rank}</b>등</td><td><b>${h(x.name)}</b></td><td style="text-align:right">${x.students}명</td><td style="text-align:right">${x.n}회</td><td style="text-align:right"><b style="font-size:16px">${x.score.toLocaleString('ko-KR')}</b>개</td><td style="text-align:right" class="muted">${x.total.toLocaleString('ko-KR')}</td><td style="text-align:right">${x.rate}%</td><td style="text-align:right">${x.avg}개</td><td><button class="linkbtn small" data-wsee="${x.id}">학생 보기 →</button></td></tr>`).join('') || '<tr><td colspan="9" class="muted">반을 골라 주세요</td></tr>'}
+        </tbody>${sums.length > 1 ? `<tfoot><tr><td></td><td><b>전체</b></td><td style="text-align:right">${sums.reduce((a, x) => a + x.students, 0)}명</td><td style="text-align:right">${sums.reduce((a, x) => a + x.n, 0)}회</td><td style="text-align:right"><b>${sums.reduce((a, x) => a + x.score, 0).toLocaleString('ko-KR')}</b>개</td><td style="text-align:right" class="muted">${sums.reduce((a, x) => a + x.total, 0).toLocaleString('ko-KR')}</td><td></td><td></td><td></td></tr></tfoot>` : ''}</table></div>
+        <div class="small muted mt-s">반 사람 수가 달라서 비교할 땐 <b>학생 1명 평균</b>도 같이 보세요.</div></div>` : `<div class="card"><div class="table-wrap"><table class="list" id="wrTable"><thead><tr><th>반</th><th style="text-align:center">반 등수</th><th style="text-align:center">전체 등수</th><th>학생</th><th style="text-align:right">시험</th><th style="text-align:right">맞은 개수 합계</th><th style="text-align:right">정답률</th><th style="text-align:right">통과</th></tr></thead><tbody>
         ${rows.map((r, i) => `${sort === 'class' && (i === 0 || rows[i - 1].course_id !== r.course_id) ? `<tr class="lib-grp"><td colspan="8">${h(r.course_name)} <span class="small muted">${rows.filter((x) => x.course_id === r.course_id).length}명</span></td></tr>` : ''}<tr>
           <td class="small">${h(r.course_name)}</td><td style="text-align:center"><b>${medal(r.class_rank)} ${r.class_rank}</b>등</td><td style="text-align:center">${r.all_rank}등</td>
           <td><b>${h(r.name)}</b> <span class="small muted">${h(r.grade || '')}</span></td><td style="text-align:right">${r.n}회</td>
           <td style="text-align:right"><b>${r.score}</b> <span class="small muted">/ ${r.total}</span></td><td style="text-align:right">${r.rate}%</td><td style="text-align:right">${r.passed}/${r.n}</td></tr>`).join('') || '<tr><td colspan="8" class="muted">이 기간에 본 단어시험이 없어요</td></tr>'}
-      </tbody></table></div></div>`;
+      </tbody></table></div></div>`}`;
     const go = (a, b, extra = {}) => {
       const cs = $$('[data-wrc]').filter((x) => x.checked).map((x) => x.dataset.wrc);
       const all = cs.length === d.courses.length;
@@ -2001,6 +2010,8 @@
     $$('[data-wrc]').forEach((x) => (x.onchange = () => go(from, to)));
     $$('[data-wsort]').forEach((b) => (b.onclick = () => go(from, to, { sort: b.dataset.wsort })));
     $('#wrPrint').onclick = () => window.print();
+    $$('[data-wsee]').forEach((b) => (b.onclick = () => { const p = new URLSearchParams({ from, to, sort: 'class', courses: b.dataset.wsee }); location.hash = '#/wordrank?' + p.toString(); }));
+    if ($('#wrXls')) $('#wrXls').onclick = () => downloadXlsx(`영단어_반별합계_${from}_${to}.xlsx`, [{ name: '반별 합계', rows: [[`영단어 반별 맞은 개수 합계 (${from} ~ ${to}, 첫 시험만)`], ['순위', '반', '시험 본 학생', '시험 횟수', '맞은 개수 합계', '문제 수 합계', '정답률(%)', '학생 1명 평균'], ...sums.map((x) => [x.rank, x.name, x.students, x.n, x.score, x.total, x.rate, x.avg])] }]);
   }
   async function pageWord(el, _p, query) {
     const date = query.date || todayStr();
@@ -4448,8 +4459,9 @@
     const st = query.status ?? '재원';
     const qs = new URLSearchParams(Object.entries({ status: st, q: query.q }).filter(([, v]) => v)).toString();
     const [{ students, view, month }, { courses }] = await Promise.all([api('GET', '/api/students' + (qs ? '?' + qs : '')), api('GET', '/api/courses').catch(() => ({ courses: [] }))]);
-    const showT = students.some((x) => x.tuition), showB = view.bookpay;
-    const tUnpaid = (x) => x.tuition && (x.tuition.state === '미납' || x.tuition.state === '부분');
+    const showT = students.some((x) => x.tuition || x.old_due), showB = view.bookpay;
+    // 교육비 미납 = 이번 달 미납 + 밀린 교육비(퇴원생 등 직접 적어 둔 달)
+    const tUnpaid = (x) => (x.tuition && (x.tuition.state === '미납' || x.tuition.state === '부분')) || !!x.old_due;
     const bUnpaid = (x) => x.book_due > 0;
     const pay = query.pay || (query.unpaid ? 'any' : '');
     const ko = (a, b) => String(a).localeCompare(String(b), 'ko', { numeric: true });
@@ -4498,7 +4510,7 @@
           <select id="fGrade"><option value="">학년 전체</option>${grades.map((x) => `<option value="${x}" ${query.grade === x ? 'selected' : ''}>${x} (${nOf((s2) => s2._g === x)}명)</option>`).join('')}</select>
           <select id="fSchool"><option value="">학교 전체</option>${schools.map((x) => `<option ${query.school === x ? 'selected' : ''}>${h(x)}</option>`).join('')}</select>
           <select id="fCourse"><option value="">반 전체</option>${myCourses.map((c) => `<option value="${c.id}" ${String(query.course) === String(c.id) ? 'selected' : ''}>${h(c.subject)} · ${h(c.name)}</option>`).join('')}</select>
-          ${showT || showB ? `<div class="tabs">${[['', '전체'], ...(showT ? [['tuition', `교육비 미납 ${nT}`]] : []), ...(showB ? [['book', `교재비 미납 ${nB}`]] : [])].map(([v, l]) => `<button type="button" class="btn sm ${pay === v || (pay === 'any' && !v && false) ? 'primary' : ''} ${v ? 'warn-tab' : ''}" data-pay="${v}">${l}</button>`).join('')}</div>` : ''}
+          ${showT || showB || isOwner() ? `<div class="tabs">${[['', '전체'], ...(showT ? [['tuition', `교육비 미납 ${nT}`]] : []), ...(showB ? [['book', `교재비 미납 ${nB}`]] : [])].map(([v, l]) => `<button type="button" class="btn sm ${pay === v || (pay === 'any' && !v && false) ? 'primary' : ''} ${v ? 'warn-tab' : ''}" data-pay="${v}">${l}</button>`).join('')}${isOwner() ? `<button type="button" class="btn sm warn-tab ${st === '퇴원' && pay === 'any' ? 'primary' : ''}" id="leftUnpaid" title="퇴원한 학생 중 교재비·교육비가 남은 학생">🚪 퇴원생 미납</button>` : ''}</div>` : ''}
           ${lvSel || query.school || query.grade || query.course || pay ? '<button type="button" class="btn sm" id="fReset">조건 지우기</button>' : ''}
         </div>
         <div class="table-wrap mt"><table class="list">
@@ -4512,7 +4524,7 @@
             ${view.birth ? `<td class="small" style="white-space:nowrap">${h(s.birth_date || '')}</td>` : ''}
             <td class="small" style="min-width:180px">${h(s.courses || '-')}${s.extras ? s.extras.map((x) => ` <span class="chip">🧮 ${h(x)}</span>`).join('') : ''}</td>
             ${view.parents ? `<td class="small" style="white-space:nowrap">${s.mother_name ? `<b>${h(s.mother_name)}</b> ` : ''}${h(fmtPhone(s.mother_phone)) || '-'}<br>${s.father_name ? `<b>${h(s.father_name)}</b> ` : ''}${h(fmtPhone(s.father_phone)) || '-'}</td>` : ''}
-            ${showT ? `<td style="white-space:nowrap">${tChip(s.tuition)}${isOwner() && s.tuition ? ` <button class="btn sm paybtn" data-payt="${s.id}">수납</button>` : ''}</td>` : ''}
+            ${showT ? `<td style="white-space:nowrap">${tChip(s.tuition)}${s.old_due ? ` <a class="chip red" href="#/students/${s.id}" title="밀린 교육비: ${s.old_due.months.map((m) => Number(m.slice(5)) + '월').join(', ')}">밀린 ${won(s.old_due.total)}</a>` : ''}${isOwner() && s.tuition ? ` <button class="btn sm paybtn" data-payt="${s.id}">수납</button>` : ''}</td>` : ''}
             ${showB ? `<td style="white-space:nowrap">${s.book_due ? `<span class="chip red">${won(s.book_due)} 미납</span>` : s.book_total ? '<span class="chip green">정산</span>' : '<span class="muted small">-</span>'}${isOwner() ? ` <button class="btn sm paybtn" data-payb="${s.id}">수납</button>` : ''}</td>` : ''}
             <td>${statusChip(s.status)}${s.has_phone ? '' : ' <span class="chip red">번호 없음</span>'}</td></tr>`).join('')}</tbody>
         </table></div>
@@ -4528,6 +4540,7 @@
     $('#fGrade').onchange = (e) => go({ grade: e.target.value, school: '' });
     $('#fSchool').onchange = (e) => go({ school: e.target.value });
     $('#fCourse').onchange = (e) => go({ course: e.target.value });
+    if ($('#leftUnpaid')) $('#leftUnpaid').onclick = () => go({ status: '퇴원', pay: 'any' });
     if ($('#fReset')) $('#fReset').onclick = () => go({ level: '', school: '', grade: '', course: '', pay: '' });
     $('#filter').onsubmit = (e) => { e.preventDefault(); go({ q: new FormData(e.target).get('q') }); };
     $$('tr[data-id]', el).forEach((tr) => (tr.onclick = (e) => { if (e.target.closest('.nosel')) return; location.hash = `#/students/${tr.dataset.id}`; }));
@@ -4855,6 +4868,8 @@
       ${v.tuition || v.bookpay ? `<div class="grid g2 mt">
         ${v.tuition ? `<div class="card"><div class="row"><h2 style="margin:0">교육비</h2><span class="space"></span>${own ? '<button class="btn sm no-print" data-addpay="교육비">＋ 수납 기록</button>' : ''}</div>
           ${ts && ts.fee ? `<div class="small mt">${mm}월: 수강료 ${won(ts.fee)} 중 <b>${won(ts.paid)}</b> 납부${ts.due ? ` · <b style="color:var(--red)">${won(ts.due)} 남음</b>` : ' · ✅ 완납'}</div>` : ''}
+          ${(d.old_dues || []).length || own ? `<div class="mt"><div class="row"><b class="small">💸 밀린 교육비</b><span class="small muted">(퇴원생·지난 달 미납을 적어 두면 그달 수납만큼 줄어요)</span><span class="space"></span>${own ? '<button class="btn sm no-print" id="addDue">＋ 밀린 교육비 적기</button>' : ''}</div>
+            ${(d.old_dues || []).length ? `<table class="list mt-s"><thead><tr><th>달</th><th>받을 돈</th><th>받은 돈</th><th>남은 돈</th><th>메모</th>${own ? '<th></th>' : ''}</tr></thead><tbody>${d.old_dues.map((x) => `<tr><td>${Number(x.month.slice(0, 4)) % 100}년 ${Number(x.month.slice(5))}월</td><td>${won(x.amount)}</td><td>${won(x.paid)}</td><td>${x.left ? `<b class="red-t">${won(x.left)}</b>` : '✅ 다 받음'}</td><td class="small">${h(x.memo || '')}</td>${own ? `<td><button class="btn sm no-print" data-due="${x.month}">고치기</button></td>` : ''}</tr>`).join('')}</tbody></table>` : ''}</div>` : ''}
           <div class="mt">${monthTable}${payTable(d.tuition, '교육비')}</div></div>` : '<div></div>'}
         ${v.bookpay ? `<div class="card"><div class="row"><h2 style="margin:0">교재비</h2><span class="space"></span>${own ? '<button class="btn sm no-print" data-addpay="교재비">＋ 수납 기록</button>' : ''}</div>
           <div class="small mt">배부한 교재 ${won(bs.total)} · 납부 ${won(bs.paid)}${bs.due ? ` · <b style="color:var(--red)">${won(bs.due)} 미납</b>` : ' · ✅ 정산 완료'}${bs.over ? ` · <span class="chip blue">${won(bs.over)} 더 냄</span>` : ''}</div>
@@ -4996,6 +5011,16 @@
       });
     };
     $$('[data-unsib]', el).forEach((b) => (b.onclick = async (e) => { e.preventDefault(); if (!confirm('형제·자매 연결을 끊을까요?')) return; await api('DELETE', `/api/students/${id}/siblings/${b.dataset.unsib}`); reload(); }));
+    const dueModal = (x) => modal({
+      title: x ? `💸 밀린 교육비 고치기 · ${Number(x.month.slice(5))}월` : '💸 밀린 교육비 적기', submitText: '저장',
+      body: `<div class="small muted">받지 못한 달과 받을 금액을 적어 주세요. 나중에 그달 교육비로 수납을 기록하면 남은 돈이 저절로 줄어요. 금액을 비우면 지워져요.</div>
+        <label class="field mt"><span>몇 월 교육비</span><input type="month" name="month" value="${x ? x.month : thisMonth()}" ${x ? 'readonly' : ''} required></label>
+        <label class="field"><span>받을 금액</span><input type="text" inputmode="numeric" name="amount" value="${x ? x.amount : ''}" placeholder="예: 250000"></label>
+        <label class="field"><span>메모</span><input type="text" name="memo" value="${h((x && x.memo) || '')}" placeholder="예: 12/20 퇴원, 12월분 미납"></label>`,
+      onSubmit: async (v) => { await api('PUT', `/api/students/${id}/dues`, v); toast(v.amount ? '저장했어요' : '지웠어요'); pageStudent(el, id); },
+    });
+    if ($('#addDue', el)) $('#addDue', el).onclick = () => dueModal(null);
+    $$('[data-due]', el).forEach((b) => (b.onclick = () => dueModal((d.old_dues || []).find((x) => x.month === b.dataset.due))));
     $$('[data-addpay]', el).forEach((b) => (b.onclick = () => {
       const kind = b.dataset.addpay;
       payModal({ sid: id, name: s.name, kind, amount: kind === '교육비' ? (ts && ts.due) || d.monthly_fee || '' : (bs && bs.due) || '', done: reload });

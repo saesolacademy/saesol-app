@@ -411,6 +411,13 @@ function tuitionStatus(fee, paid) {
 // 💳 교육비 계산 시작 달 (그 전 달은 앱에서 교육비·미납을 계산하지 않아요) + 달마다 직접 정한 교육비
 const TUITION_START_DEFAULT = '2027-01';
 const tuitionStart = (settings) => (/^\d{4}-\d{2}$/.test(settings.tuition_start || '') ? settings.tuition_start : TUITION_START_DEFAULT);
+// 밀린 교육비: 적어 둔 금액 − 그달 교육비 수납 (학생별 합계·달 목록)
+async function oldDues(db, sid = null) {
+  const rows = await q.all(db, `SELECT d.student_id, d.month, d.amount, d.memo, (SELECT IFNULL(SUM(p.amount), 0) FROM payments p WHERE p.student_id = d.student_id AND p.kind = '교육비' AND p.month = d.month) AS paid FROM tuition_dues d ${sid ? 'WHERE d.student_id = ?' : ''} ORDER BY d.month`, ...(sid ? [sid] : []));
+  const by = new Map();
+  for (const r of rows) { const left = Math.max(0, r.amount - r.paid); const o = by.get(r.student_id) || { total: 0, months: [], list: [] }; o.list.push({ month: r.month, amount: r.amount, paid: r.paid, memo: r.memo, left }); if (left > 0) { o.total += left; o.months.push(r.month); } by.set(r.student_id, o); }
+  return by;
+}
 async function tuitionCtx(db, month) {
   const start = tuitionStart(await getSettings(db));
   const on = month >= start;
@@ -470,6 +477,7 @@ route('GET', '/api/students', async ({ db, user, query }) => {
   const view = view0;
   const disc = view.fees ? await discountTotals(db) : new Map();
   const tc = await tuitionCtx(db, today().slice(0, 7));
+  const dues = view.fees ? await oldDues(db) : new Map();
   const xNames = new Map(extraItems(await getSettings(db)).map((i) => [i.id, i.name]));
   const xOf = new Map();
   for (const r of await q.all(db, "SELECT student_id, item_id FROM student_discounts WHERE item_id LIKE 'x%'")) if (xNames.has(r.item_id)) xOf.set(r.student_id, [...(xOf.get(r.student_id) || []), xNames.get(r.item_id)]);
@@ -479,6 +487,7 @@ route('GET', '/api/students', async ({ db, user, query }) => {
     if (xOf.has(s.id)) o.extras = xOf.get(s.id);
     if (view.tuition && view.fees && tc.on) o.tuition = tuitionStatus(tc.fee(s.id, Math.max(0, s.fee_month - (disc.get(s.id) || 0))), s.tuition_paid);
     if (view.bookpay) o.book_due = Math.max(0, s.book_total - s.book_paid), o.book_total = s.book_total, o.book_paid = s.book_paid;
+    if (dues.has(s.id) && dues.get(s.id).total) o.old_due = { total: dues.get(s.id).total, months: dues.get(s.id).months };
     for (const k of ['fee_month', 'tuition_paid']) delete o[k];
     if (!view.bookpay) delete o.book_total, delete o.book_paid;
     return o;
@@ -556,8 +565,9 @@ route('GET', '/api/students/:id', async ({ db, user, params }) => {
   if (view.tuition) {
     out.tuition_paid_this_month = out.tuition.some((p) => p.month === month);
     const tc = await tuitionCtx(db, month);
-    if (view.fees && tc.on) out.tuition_status = tuitionStatus(tc.fee(out.id, out.monthly_fee), out.tuition.filter((p) => p.month === month).reduce((a, p) => a + p.amount, 0));
-    if (view.fees && tc.ov.has(out.id)) out.tuition_override = tc.ov.get(out.id);
+    if (view.fees && tc.on) out.tuition_status = tuitionStatus(tc.fee(id, out.monthly_fee), out.tuition.filter((p) => p.month === month).reduce((a, p) => a + p.amount, 0));
+    if (view.fees && tc.ov.has(id)) out.tuition_override = tc.ov.get(id);
+    if (view.fees) out.old_dues = ((await oldDues(db, id)).get(id) || { list: [] }).list;
     // 달마다 합계 (나눠 낸 경우를 한 줄로)
     const byMonth = {};
     for (const p of out.tuition) if (p.month) (byMonth[p.month] = byMonth[p.month] || { month: p.month, paid: 0, count: 0 }), (byMonth[p.month].paid += p.amount), byMonth[p.month].count++;
@@ -3279,6 +3289,15 @@ route('PUT', '/api/tuition-override', async ({ db, body }) => {
   return { ok: true };
 }, OWNER);
 // 첫 달 교육비 추천: 들어온 날부터 그달 남은 수업 횟수 ÷ 그달 전체 수업 횟수 (반마다)
+// 밀린 교육비 적기·지우기 (원장) — amount 비우면 지워요
+route('PUT', '/api/students/:id/dues', async ({ db, params, body }) => {
+  const sid = Number(params.id), month = String(body.month || '');
+  if (!(await q.first(db, 'SELECT id FROM students WHERE id = ?', sid))) fail(404, '학생을 찾을 수 없어요');
+  if (!/^\d{4}-\d{2}$/.test(month)) fail(400, '몇 월 교육비인지 골라 주세요');
+  if (body.amount === '' || body.amount == null || won0(body.amount) <= 0) { await q.run(db, 'DELETE FROM tuition_dues WHERE student_id = ? AND month = ?', sid, month); return { ok: true, cleared: true }; }
+  await q.run(db, 'INSERT OR REPLACE INTO tuition_dues (student_id, month, amount, memo) VALUES (?, ?, ?, ?)', sid, month, won0(body.amount), clean(body.memo));
+  return { ok: true };
+}, OWNER);
 route('GET', '/api/tuition-override/suggest', async ({ db, query }) => {
   const sid = Number(query.student_id), month = String(query.month || ''), from = isDate(query.from) ? query.from : null;
   if (!sid || !/^\d{4}-\d{2}$/.test(month)) fail(400, '학생과 달을 확인해 주세요');
